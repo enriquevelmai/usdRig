@@ -56,6 +56,12 @@ RigExecSolveTwoBoneIk(const RrPointFrame &rootFrame,
                       const std::array<std::array<RrVec3r, 4>, 3> &restPoints,
                       const RrTwoBoneIkParams &params);
 
+std::array<RrPointFrame, 4> RigExecSolveSpringIk(
+    const RrPointFrame &rootFrame, const RrPointFrame &effectorFrame,
+    const RrPointFrame &poleFrame,
+    const std::array<std::array<RrVec3r, 4>, 4> &restPoints,
+    const RrMat4r &space, RigExecReal bias, RigExecReal maxReach);
+
 enum class RigExecRotationBlend {
     ShortestArc,
 };

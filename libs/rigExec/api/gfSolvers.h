@@ -335,6 +335,25 @@ RigExecSolveTwoBoneIk(const RigExecPointFrame &rootFrame,
             RigExecToGf(solved[2])};
 }
 
+inline std::array<RigExecPointFrame, 4>
+RigExecSolveSpringIk(const RigExecPointFrame &rootFrame,
+                     const RigExecPointFrame &effectorFrame,
+                     const RigExecPointFrame &poleFrame,
+                     const std::array<std::array<GfVec3d, 4>, 4> &restPoints,
+                     const GfMatrix4d &space, double bias, double maxReach)
+{
+    const std::array<RrPointFrame, 4> solved = RigExecSolveSpringIk(
+        RigExecToRr(rootFrame), RigExecToRr(effectorFrame),
+        RigExecToRr(poleFrame),
+        {RigExecLandmarksToRr(restPoints[0]),
+         RigExecLandmarksToRr(restPoints[1]),
+         RigExecLandmarksToRr(restPoints[2]),
+         RigExecLandmarksToRr(restPoints[3])},
+        RigExecToRr(space), RigExecToReal(bias), RigExecToReal(maxReach));
+    return {RigExecToGf(solved[0]), RigExecToGf(solved[1]),
+            RigExecToGf(solved[2]), RigExecToGf(solved[3])};
+}
+
 inline RigExecPointFrame
 RigExecBlendFrames(
     const RigExecPointFrame &a, const RigExecPointFrame &b,

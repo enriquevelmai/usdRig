@@ -488,6 +488,307 @@ TestTwoBoneIk()
     CHECK(std::abs(su - sl) < RigExecTestTol::Solve); // uniformSegments
 }
 
+static std::array<GfVec3d, 4>
+RestAt(const GfVec3d &origin)
+{
+    return {origin, origin + GfVec3d(1, 0, 0), origin + GfVec3d(0, 1, 0),
+            origin + GfVec3d(0, 0, 1)};
+}
+
+// The bend at inner joint \p j: the angle between the bones it joins.
+static double
+SpringBend(const std::array<RigExecPointFrame, 4> &frames, size_t j)
+{
+    const GfVec3d a = frames[j].Origin() - frames[j - 1].Origin();
+    const GfVec3d b = frames[j + 1].Origin() - frames[j].Origin();
+    return std::acos(
+        GfClamp(GfDot(a, b) / (a.GetLength() * b.GetLength()), -1.0, 1.0));
+}
+
+static void
+TestSpringIk()
+{
+    // A zig-zag chain in the XY plane, hanging from (0, 10, 0).
+    const std::array<std::array<GfVec3d, 4>, 4> rests = {
+        RestAt(GfVec3d(0, 10, 0)), RestAt(GfVec3d(2, 7, 0)),
+        RestAt(GfVec3d(0, 4, 0)), RestAt(GfVec3d(1.5, 1, 0))};
+    const double lengths[3] = {std::sqrt(13.0), std::sqrt(13.0),
+                               std::sqrt(11.25)};
+    const double chain = lengths[0] + lengths[1] + lengths[2];
+    const double restBends[2] = {std::acos(5.0 / 13.0),
+                                 std::acos(6.0 / (lengths[1] * lengths[2]))};
+    const GfMatrix4d unspaced(1.0);
+    RigExecPointFrame root, effector, pole;
+    root.points = rests[0];
+    effector.points = rests[3];
+    // The pole is in the rest plane, on the first inner joint's side.
+    pole.points = RestAt(GfVec3d(8, 6, 0));
+    const auto goal = [&](const GfVec3d &at) {
+        effector.points = RestAt(at);
+        return at;
+    };
+    const auto reached = [&](const std::array<RigExecPointFrame, 4> &frames) {
+        for (size_t i = 0; i < 3; ++i)
+            CHECK(
+                std::abs(
+                    (frames[i + 1].Origin() - frames[i].Origin()).GetLength() -
+                    lengths[i]) < RigExecTestTol::Solve);
+        return frames[3].Origin();
+    };
+
+    // The effector at its rest place returns the rest pose, whatever the
+    // bias.
+    for (const double bias : {0.0, 0.3, 1.0}) {
+        const auto frames = RigExecSolveSpringIk(root, effector, pole, rests,
+                                                 unspaced, bias, 1.0);
+        for (size_t i = 0; i < 4; ++i)
+            for (size_t p = 0; p < 4; ++p)
+                CHECK(Near(frames[i].points[p], rests[i][p],
+                           RigExecTestTol::Solve));
+    }
+
+    // Nearer than at rest the chain folds and farther it straightens, with
+    // its end on the goal. Both inner joints move the same fraction f of
+    // the way to the limit, each scaled by its weight.
+    for (const double bias : {0.0, 0.3, 0.5, 1.0}) {
+        const double weights[2] = {1.0 + bias, 2.0 - bias};
+        for (const bool fold : {true, false}) {
+            const GfVec3d at =
+                goal(fold ? GfVec3d(1, 3, 2) : GfVec3d(2, 0.5, 1));
+            const double limit = fold ? kPi : 0.0;
+            const auto frames = RigExecSolveSpringIk(
+                root, effector, pole, rests, unspaced, bias, 1.0);
+            CHECK(Near(frames[0].Origin(), GfVec3d(0, 10, 0)));
+            CHECK(Near(reached(frames), at, RigExecTestTol::Solve));
+            double f[2];
+            for (size_t j = 0; j < 2; ++j)
+                f[j] = (SpringBend(frames, j + 1) - restBends[j]) /
+                       (weights[j] * (limit - restBends[j]));
+            CHECK(f[0] > 0.0 && f[0] < 1.0);
+            CHECK(std::abs(f[0] - f[1]) < RigExecTestTol::Loose);
+        }
+    }
+
+    // The first inner joint follows the pole out of the rest plane.
+    goal(GfVec3d(1.5, 1, 0));
+    pole.points = RestAt(GfVec3d(0, 6, 8));
+    auto frames =
+        RigExecSolveSpringIk(root, effector, pole, rests, unspaced, 0.5, 1.0);
+    CHECK(Near(reached(frames), GfVec3d(1.5, 1, 0), RigExecTestTol::Solve));
+    CHECK(frames[1].Origin()[2] > 1.0);
+    pole.points = RestAt(GfVec3d(8, 6, 0));
+
+    // Past the chain's length the chain is straight along the aim, and
+    // maxReach holds the end that fraction of the length from the root.
+    // The end keeps the effector's orientation.
+    goal(GfVec3d(0, -10, 0));
+    frames =
+        RigExecSolveSpringIk(root, effector, pole, rests, unspaced, 0.5, 1.0);
+    CHECK(Near(reached(frames), GfVec3d(0, 10 - chain, 0),
+               RigExecTestTol::Solve));
+    frames =
+        RigExecSolveSpringIk(root, effector, pole, rests, unspaced, 0.5, 0.9);
+    CHECK(Near(reached(frames), GfVec3d(0, 10 - 0.9 * chain, 0),
+               RigExecTestTol::Solve));
+    CHECK(Near(frames[3].X() - frames[3].Origin(), GfVec3d(1, 0, 0)));
+
+    // Nearer than the folded chain can be, the chain folds as near as it
+    // comes. Its first two bones are as long as each other, so the first
+    // inner joint folded flat puts the second on the root and the end no
+    // nearer whatever the second does: it stops where the first got there.
+    goal(GfVec3d(0, 9.5, 0));
+    for (const double bias : {0.0, 0.5, 1.0}) {
+        frames = RigExecSolveSpringIk(root, effector, pole, rests, unspaced,
+                                      bias, 1.0);
+        CHECK(std::abs((reached(frames) - GfVec3d(0, 10, 0)).GetLength() -
+                       (lengths[0] - lengths[1] + lengths[2])) <
+              RigExecTestTol::Solve);
+        CHECK(std::abs(SpringBend(frames, 1) - kPi) < RigExecTestTol::Loose);
+        const double second =
+            bias < 1.0 ? kPi : restBends[1] + 0.5 * (kPi - restBends[1]);
+        CHECK(std::abs(SpringBend(frames, 2) - second) < RigExecTestTol::Loose);
+    }
+
+    // A rest chain without length has nothing to solve.
+    const std::array<std::array<GfVec3d, 4>, 4> collapsed = {
+        kUnitRest, kUnitRest, kUnitRest, kUnitRest};
+    frames = RigExecSolveSpringIk(root, effector, pole, collapsed, unspaced,
+                                  0.5, 1.0);
+    for (const RigExecPointFrame &frame : frames)
+        CHECK(frame.IsDegenerate());
+
+    // A pole on the root's line to the goal leaves the plane to the root
+    // rest's own Y axis: the chain still reaches, in the XY plane.
+    goal(GfVec3d(5, 10, 0));
+    pole.points = RestAt(GfVec3d(9, 10, 0));
+    frames =
+        RigExecSolveSpringIk(root, effector, pole, rests, unspaced, 0.5, 1.0);
+    CHECK(Near(reached(frames), GfVec3d(5, 10, 0), RigExecTestTol::Solve));
+    for (const RigExecPointFrame &frame : frames) {
+        CHECK(!frame.IsDegenerate());
+        CHECK(std::abs(frame.Origin()[2]) < RigExecTestTol::Solve);
+    }
+    pole.points = RestAt(GfVec3d(8, 6, 0));
+
+    // A goal on the root is aimed along the root's own X axis and solved
+    // as near as the chain folds; a root without that axis has no aim.
+    goal(GfVec3d(0, 10, 0));
+    frames =
+        RigExecSolveSpringIk(root, effector, pole, rests, unspaced, 0.5, 1.0);
+    const GfVec3d folded = reached(frames) - GfVec3d(0, 10, 0);
+    CHECK(!frames[0].IsDegenerate());
+    CHECK(folded.GetLength() > 0.1 && folded.GetLength() < lengths[0]);
+    CHECK(
+        Near(folded.GetNormalized(), GfVec3d(1, 0, 0), RigExecTestTol::Solve));
+    RigExecPointFrame flatRoot = root;
+    flatRoot.points[1] = flatRoot.points[0];
+    frames = RigExecSolveSpringIk(flatRoot, effector, pole, rests, unspaced,
+                                  0.5, 1.0);
+    for (const RigExecPointFrame &frame : frames)
+        CHECK(frame.IsDegenerate());
+
+    // A chain straight at rest has no side of its own: its first inner
+    // joint bends towards the pole and the second against the first.
+    const std::array<std::array<GfVec3d, 4>, 4> straight = {
+        RestAt(GfVec3d(0, 10, 0)), RestAt(GfVec3d(0, 7, 0)),
+        RestAt(GfVec3d(0, 4, 0)), RestAt(GfVec3d(0, 1, 0))};
+    goal(GfVec3d(0, 4, 0));
+    frames = RigExecSolveSpringIk(root, effector, pole, straight, unspaced, 0.5,
+                                  1.0);
+    CHECK(Near(frames[3].Origin(), GfVec3d(0, 4, 0), RigExecTestTol::Solve));
+    CHECK(frames[1].Origin()[0] > 0.5);
+    CHECK(frames[2].Origin()[0] < frames[1].Origin()[0]);
+    CHECK(std::abs(frames[1].Origin()[2]) < RigExecTestTol::Solve);
+
+    // A bias or a reach that is no number takes the fallback, and one
+    // outside [0, 1] the nearer end.
+    goal(GfVec3d(1, 3, 2));
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const auto same = [&](double bias, double maxReach, double asBias,
+                          double asMaxReach) {
+        const auto got = RigExecSolveSpringIk(root, effector, pole, rests,
+                                              unspaced, bias, maxReach);
+        const auto want = RigExecSolveSpringIk(root, effector, pole, rests,
+                                               unspaced, asBias, asMaxReach);
+        for (size_t i = 0; i < 4; ++i)
+            CHECK(Near(got[i].Origin(), want[i].Origin()));
+    };
+    same(nan, 1.0, 0.5, 1.0);
+    same(7.0, 1.0, 1.0, 1.0);
+    same(-3.0, 1.0, 0.0, 1.0);
+    same(0.5, nan, 0.5, 1.0);
+    same(0.5, 4.0, 0.5, 1.0);
+    same(0.5, -1.0, 0.5, 0.0);
+
+    // A rest chain that leaves its plane a little keeps what it leaves it
+    // by: the rest goal returns the rest, and a moved one is reached.
+    std::array<std::array<GfVec3d, 4>, 4> bowed = rests;
+    for (GfVec3d &point : bowed[1])
+        point += GfVec3d(0, 0, 0.3);
+    for (GfVec3d &point : bowed[2])
+        point += GfVec3d(0, 0, -0.2);
+    goal(GfVec3d(1.5, 1, 0));
+    pole.points = RestAt(2.0 * bowed[1][0] - bowed[0][0]);
+    frames =
+        RigExecSolveSpringIk(root, effector, pole, bowed, unspaced, 0.5, 1.0);
+    for (size_t i = 0; i < 4; ++i)
+        for (size_t p = 0; p < 4; ++p)
+            CHECK(
+                Near(frames[i].points[p], bowed[i][p], RigExecTestTol::Solve));
+    for (const GfVec3d &at : {GfVec3d(1, 3, 2), GfVec3d(2, 0.5, 1)}) {
+        goal(at);
+        frames = RigExecSolveSpringIk(root, effector, pole, bowed, unspaced,
+                                      0.5, 1.0);
+        CHECK(Near(frames[3].Origin(), at, RigExecTestTol::Solve));
+    }
+    pole.points = RestAt(GfVec3d(8, 6, 0));
+
+    // In a space twice the size the chain is twice as long: a goal twice
+    // as far from the root as at rest gives the rest shape at that size,
+    // and maxReach is a fraction of the longer chain.
+    GfMatrix4d doubled(1.0);
+    doubled.SetScale(2.0);
+    goal(GfVec3d(3, -8, 0));
+    frames =
+        RigExecSolveSpringIk(root, effector, pole, rests, doubled, 0.5, 1.0);
+    for (size_t i = 0; i < 4; ++i)
+        CHECK(Near(frames[i].Origin(),
+                   rests[0][0] + 2.0 * (rests[i][0] - rests[0][0]),
+                   RigExecTestTol::Solve));
+    CHECK(Near(frames[1].X() - frames[1].Origin(), GfVec3d(2, 0, 0),
+               RigExecTestTol::Solve));
+    goal(GfVec3d(0, -40, 0));
+    frames =
+        RigExecSolveSpringIk(root, effector, pole, rests, doubled, 0.5, 0.9);
+    CHECK(Near(frames[3].Origin(), GfVec3d(0, 10 - 1.8 * chain, 0),
+               RigExecTestTol::Solve));
+}
+
+// A chain from the origin along X whose inner joints bend \p first and
+// \p second degrees, counterclockwise positive, with a pole on +Y.
+static std::array<std::array<GfVec3d, 4>, 4>
+SpringChain(const double lengths[3], double first, double second)
+{
+    std::array<std::array<GfVec3d, 4>, 4> rests;
+    GfVec3d at(0.0);
+    double angle = 0.0;
+    const double turns[3] = {0.0, first, second};
+    for (size_t i = 0; i < 4; ++i) {
+        rests[i] = RestAt(at);
+        if (i == 3)
+            break;
+        angle += turns[i] * kPi / 180.0;
+        at += GfVec3d(std::cos(angle), std::sin(angle), 0) * lengths[i];
+    }
+    return rests;
+}
+
+// The end's distance from the root need not move one way as the joints
+// go to their limit, so the first fraction that reaches is the one taken
+// and a goal just out of reach stays beside the last one in reach.
+static void
+TestSpringIkReachTurnsBack()
+{
+    const GfMatrix4d unspaced(1.0);
+    RigExecPointFrame root, effector, pole;
+    pole.points = RestAt(GfVec3d(0.5, 4, 0));
+    const auto solve = [&](const std::array<std::array<GfVec3d, 4>, 4> &rests,
+                           double distance, double bias) {
+        root.points = rests[0];
+        const GfVec3d aim = (rests[3][0] - rests[0][0]).GetNormalized();
+        effector.points = RestAt(aim * distance);
+        return RigExecSolveSpringIk(root, effector, pole, rests, unspaced, bias,
+                                    1.0);
+    };
+
+    // A zig-zag whose first joint folds twice as fast as the second: the
+    // end comes within 1.069 of the root halfway and then goes back out.
+    const double zigzag[3] = {1.2, 1.0, 1.0};
+    const auto z = SpringChain(zigzag, 30.0, -30.0);
+    const auto in = solve(z, 1.07, 1.0);
+    const auto out = solve(z, 1.06, 1.0);
+    CHECK(std::abs(in[3].Origin().GetLength() - 1.07) < RigExecTestTol::Solve);
+    CHECK(std::abs(out[3].Origin().GetLength() - 1.069) < 1e-3);
+    for (size_t i = 0; i < 4; ++i)
+        CHECK(Near(in[i].Origin(), out[i].Origin(), 0.1));
+    // The same the other way round, the second joint the fast one.
+    const double mirrored[3] = {1.0, 1.0, 1.3};
+    const auto m = SpringChain(mirrored, 30.0, -30.0);
+    CHECK(std::abs(solve(m, 1.11, 0.0)[3].Origin().GetLength() - 1.116) < 1e-3);
+    for (size_t i = 0; i < 4; ++i)
+        CHECK(Near(solve(m, 1.12, 0.0)[i].Origin(),
+                   solve(m, 1.11, 0.0)[i].Origin(), 0.1));
+
+    // A chain bent one way closes on its root and opens again: the goal
+    // is reached the first time, not left for the far side.
+    const double even[3] = {1.0, 1.0, 1.0};
+    const auto c = SpringChain(even, 60.0, 60.0);
+    const auto closed = solve(c, 0.5, 0.5);
+    CHECK(std::abs(closed[3].Origin().GetLength() - 0.5) <
+          RigExecTestTol::Solve);
+    CHECK(SpringBend(closed, 1) < 120.0 * kPi / 180.0);
+}
+
 static void
 TestBlendFrames()
 {
@@ -3989,6 +4290,8 @@ main()
     TestDegenerateFallbacks();
     TestFkChain();
     TestTwoBoneIk();
+    TestSpringIk();
+    TestSpringIkReachTurnsBack();
     TestBlendFrames();
     TestTwistDistribution();
     TestParamsRoundTrip();
