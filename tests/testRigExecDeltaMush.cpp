@@ -12,6 +12,7 @@
 #include "pxr/usd/usdGeom/mesh.h"
 #include <cmath>
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -349,7 +350,8 @@ CheckMaskedMatchesFull()
          {RigExecDeltaMushSmoothing::Rest, RigExecDeltaMushSmoothing::Simple,
           RigExecDeltaMushSmoothing::LengthWeighted})
         for (auto transport : {RigExecDeltaMushFrameTransport::Corner,
-                               RigExecDeltaMushFrameTransport::Vertex})
+                               RigExecDeltaMushFrameTransport::Vertex,
+                               RigExecDeltaMushFrameTransport::Triangle})
             for (bool onlySmooth : {false, true})
                 for (bool pin : {true, false})
                     for (bool weighted : {false, true})
@@ -523,7 +525,7 @@ CheckMaskedMatchesFull()
 
     // Two disconnected triangles, only vertex 0 active, the second triangle
     // collapsed to a point. The collapsed vertices' frames are degenerate:
-    // under either transport they keep their entering positions and every
+    // under any transport they keep their entering positions and every
     // other point applies, and the masked result at vertex 0 is the full one.
     const std::vector<GfVec3f> twoRest{{0, 0, 0}, {1, 0, 0}, {0, 1, 0},
                                        {3, 0, 0}, {4, 0, 0}, {3, 1, 0}};
@@ -536,7 +538,8 @@ CheckMaskedMatchesFull()
     std::vector<char> first(6, 0);
     first[0] = 1;
     for (auto transport : {RigExecDeltaMushFrameTransport::Vertex,
-                           RigExecDeltaMushFrameTransport::Corner}) {
+                           RigExecDeltaMushFrameTransport::Corner,
+                           RigExecDeltaMushFrameTransport::Triangle}) {
         RigExecDeltaMushSettings settings;
         settings.frameTransport = transport;
         RigExecDeltaMushRestData<GfVec3f, GfVec3d> twoData;
@@ -554,7 +557,7 @@ CheckMaskedMatchesFull()
             if (kept[size_t(i)])
                 CHECK(std::memcmp(&full[size_t(i)], &twoPosed[size_t(i)],
                                   sizeof(GfVec3f)) == 0);
-        if (transport == RigExecDeltaMushFrameTransport::Vertex)
+        if (transport != RigExecDeltaMushFrameTransport::Corner)
             CHECK(kept[3] && kept[4] && kept[5]);
         CHECK(RigExecDeltaMushMaskPreservesVerdict(twoPosed, twoData, 1.0));
     }
@@ -652,6 +655,86 @@ CheckMaskedMatchesFull()
         CHECK(std::memcmp(&dirty.back(), &clean.back(), sizeof(GfVec3f)) == 0);
     }
 }
+// Triangle transport. The rest pose and a rigid motion of it come back as
+// they entered. A quad with one nearly straight corner, beside a triangle:
+// that corner's own triangle is a sliver, so its normal term is the larger
+// triangle on the quad's diagonal, chosen on the reference points whatever
+// surface carries the frames, and the vertex takes its edge from the
+// triangle's corner, the first whose triangle still starts at its next
+// vertex. The masked kernel gives the full one's bytes there too.
+static void
+CheckTriangleTransport()
+{
+    RigExecDeltaMushSettings settings;
+    settings.frameTransport = RigExecDeltaMushFrameTransport::Triangle;
+    const std::vector<GfVec3f> rest{{1, 0, 0},  {0, 1.2f, 0}, {-1, 0, 0},
+                                    {0, -1, 0}, {0, 0, 1},    {0, 0, -1}};
+    const std::vector<int> counts(8, 3),
+        indices{0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4,
+                1, 0, 5, 2, 1, 5, 3, 2, 5, 0, 3, 5};
+    auto saved = rest;
+    CHECK(RigExecApplyDeltaMush(&saved, rest, counts, indices, 3, 0.5, true, 0,
+                                1, settings));
+    CHECK(Near(saved, rest));
+    GfMatrix4d matrix(1);
+    matrix.SetRotate(GfRotation(GfVec3d(1, 2, 3), 37));
+    matrix.SetTranslateOnly(GfVec3d(4, 2, -3));
+    auto rigid = rest;
+    for (auto &p : rigid)
+        p = GfVec3f(matrix.Transform(GfVec3d(p)));
+    const auto expected = rigid;
+    CHECK(RigExecApplyDeltaMush(&rigid, rest, counts, indices, 3, 0.5, true, 0,
+                                1, settings));
+    CHECK(Near(rigid, expected));
+    auto posed = rest;
+    posed[4] += GfVec3f(0.7f, 0, 0.2f);
+    auto vertex = posed, triangle = posed;
+    CHECK(RigExecApplyDeltaMush(&vertex, rest, counts, indices, 3));
+    CHECK(RigExecApplyDeltaMush(&triangle, rest, counts, indices, 3, 0.5, true,
+                                0, 1, settings));
+    CHECK(!Near(triangle, posed, 0.01));
+    CHECK(!Near(triangle, vertex));
+
+    const std::vector<GfVec3f> flat{
+        {0, 0, 0}, {1, -0.1f, 0}, {2, 0, 0}, {1.2f, 2, 0}, {1, -1, 0}};
+    const std::vector<int> flatCounts{4, 3}, flatIndices{0, 1, 2, 3, 1, 0, 4};
+    auto bumpy = flat;
+    for (size_t i = 0; i < bumpy.size(); ++i)
+        bumpy[i][2] = 0.2f * std::sin(1.3f * float(i));
+    RigExecTransportRestData<GfVec3f, GfVec3d> transport;
+    CHECK((RigExecBuildTriangleTransportRestData<GfVec3f, GfVec3d>(
+        flat, bumpy, flatCounts, flatIndices, &transport)));
+    const std::vector<std::array<int, 2>> triangles{
+        {1, 3}, {3, 0}, {3, 1}, {0, 2}, {0, 4}, {4, 1}, {1, 0}};
+    CHECK(transport.cornerTriangles == triangles);
+    CHECK(transport.neighbor == std::vector<int>({1, 0, 3, 0, 1}));
+    CHECK(transport.Covers(flat.size(), flatIndices.size()));
+    CHECK(!transport.Covers(flat.size(), flatIndices.size() + 1));
+    const GfVec3d corner(bumpy[1]);
+    const GfVec3d normal =
+        GfCross(GfVec3d(bumpy[3]) - corner, GfVec3d(bumpy[0]) - corner) +
+        GfCross(GfVec3d(bumpy[0]) - corner, GfVec3d(bumpy[4]) - corner);
+    CHECK((transport.restNormals[1] - normal).GetLength() < 1e-6);
+    for (size_t i = 0; i < flat.size(); ++i)
+        CHECK(transport.restOk[i]);
+    CHECK(!(RigExecBuildTriangleTransportRestData<GfVec3f, GfVec3d>(
+        rest, bumpy, flatCounts, flatIndices, &transport)));
+
+    RigExecDeltaMushRestData<GfVec3f, GfVec3d> restData;
+    CHECK((RigExecBuildDeltaMushRestData<GfVec3f, GfVec3d>(
+        bumpy, flatCounts, flatIndices, 2, 0.5, false, 0, settings,
+        &restData)));
+    CHECK(restData.transport.cornerTriangles == triangles);
+    auto full = bumpy;
+    for (size_t i = 0; i < full.size(); ++i)
+        full[i] += GfVec3f(0.05f * float(i), 0, 0.1f * std::cos(float(i)));
+    auto masked = full;
+    CHECK(RigExecApplyDeltaMushWithRestData(&full, restData, 1.0));
+    CHECK(RigExecApplyDeltaMushWithRestDataMasked(
+        &masked, restData, 1.0, std::vector<char>(bumpy.size(), 1)));
+    CHECK(SameBytes(full, masked));
+}
+
 int
 main(int argc, char **argv)
 {
@@ -660,6 +743,7 @@ main(int argc, char **argv)
         PlugRegistry::GetInstance().RegisterPlugins(argv[1]);
         CheckReferenceFixtures();
         CheckMaskedMatchesFull();
+        CheckTriangleTransport();
         CheckFloatEnvironment();
         std::vector<GfVec3f> rest{{1, 0, 0},  {0, 1.2f, 0}, {-1, 0, 0},
                                   {0, -1, 0}, {0, 0, 1},    {0, 0, -1}};

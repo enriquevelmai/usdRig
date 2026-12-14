@@ -13,7 +13,11 @@ enum class RigExecDeltaMushSmoothing {
     Simple = 1,
     LengthWeighted = 2
 };
-enum class RigExecDeltaMushFrameTransport { Vertex = 0, Corner = 1 };
+enum class RigExecDeltaMushFrameTransport {
+    Vertex = 0,
+    Corner = 1,
+    Triangle = 2
+};
 
 // Text parsers take a view so token text, strings and literals parse
 // without building a temporary or touching a token registry.
@@ -39,6 +43,8 @@ RigExecParseDeltaMushFrameTransport(std::string_view token,
         *out = RigExecDeltaMushFrameTransport::Vertex;
     else if (token == "corner")
         *out = RigExecDeltaMushFrameTransport::Corner;
+    else if (token == "triangle")
+        *out = RigExecDeltaMushFrameTransport::Triangle;
     else
         return false;
     return true;

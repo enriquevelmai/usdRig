@@ -76,8 +76,13 @@ BuildAdjacency(size_t pointCount, const std::vector<int> &faceVertexCounts,
 /// or nodes; the posed half reads it, it never re-derives it.
 template <class Point, class Wide> struct RigExecTransportRestData {
     size_t pointCount = 0;
-    /// Unnormalized Newell area sums over the rest surface.
+    /// Unnormalized area sums over the rest surface: Newell's per face, or
+    /// the corner triangles' when cornerTriangles is set.
     std::vector<Wide> restNormals;
+    /// Per face corner, the two face vertices (a, b) whose triangle with the
+    /// corner's vertex gives its normal term, cross(a - v, b - v). Empty for
+    /// Newell face normals.
+    std::vector<std::array<int, 2>> cornerTriangles;
     std::vector<std::vector<int>> adjacency;
     /// Per-vertex longest projected rest edge (see the kernel contract)
     /// and the rest frame it spans. Meaningful only where restOk holds.
@@ -90,14 +95,16 @@ template <class Point, class Wide> struct RigExecTransportRestData {
     /// instead of returning one preserves the kernel's skip-then-fail
     /// behavior exactly.
     std::vector<bool> restOk;
-    /// Whether every member covers \p n vertices, so the apply half fails
-    /// closed on a hand-built entry instead of indexing past an end.
-    bool Covers(size_t n) const
+    /// Whether every member covers \p n vertices and the corner triangles,
+    /// when set, \p corners face corners, so the apply half fails closed on
+    /// a hand-built entry instead of indexing past an end.
+    bool Covers(size_t n, size_t corners) const
     {
         return pointCount == n && restNormals.size() == n &&
                adjacency.size() == n && neighbor.size() == n &&
                nr.size() == n && tr.size() == n && br.size() == n &&
-               restOk.size() == n;
+               restOk.size() == n &&
+               (cornerTriangles.empty() || cornerTriangles.size() == corners);
     }
 };
 
@@ -193,6 +200,117 @@ RigExecBuildTransportRestData(const std::vector<Point> &rest,
     return true;
 }
 
+/// RigExecBuildTransportRestData with corner-triangle normals: a vertex's
+/// normal sums, over its face corners, the cross product of the corner's two
+/// edges, and its tangent is the edge to the next vertex of its first corner
+/// in face order. A quad corner whose own triangle has less than half the
+/// area of the larger triangle the quad's diagonal makes at it takes that
+/// triangle instead, and a vertex prefers the first corner whose triangle
+/// still starts at the next vertex. The triangles are chosen once on
+/// \p reference, the surface before smoothing; the frames are taken on
+/// \p rest.
+template <class Point, class Wide>
+bool
+RigExecBuildTriangleTransportRestData(
+    const std::vector<Point> &reference, const std::vector<Point> &rest,
+    const std::vector<int> &faceCounts, const std::vector<int> &faceIndices,
+    RigExecTransportRestData<Point, Wide> *data)
+{
+    if (!data || reference.size() != rest.size())
+        return false;
+    RigExecTransportRestData<Point, Wide> built;
+    built.pointCount = rest.size();
+    for (size_t i = 0; i < rest.size(); ++i) {
+        for (int axis = 0; axis < 3; ++axis) {
+            if (!std::isfinite(rest[i][axis]) ||
+                !std::isfinite(reference[i][axis]))
+                return false;
+        }
+    }
+    size_t offset = 0;
+    built.restNormals.assign(rest.size(), Wide(0));
+    built.neighbor.assign(rest.size(), -1);
+    built.cornerTriangles.reserve(faceIndices.size());
+    std::vector<bool> startsAtNext(rest.size(), false);
+    for (int count : faceCounts) {
+        if (count < 3 ||
+            static_cast<size_t>(count) > faceIndices.size() - offset)
+            return false;
+        for (int corner = 0; corner < count; ++corner) {
+            const int index = faceIndices[offset + corner];
+            if (index < 0 || static_cast<size_t>(index) >= rest.size())
+                return false;
+        }
+        for (int corner = 0; corner < count; ++corner) {
+            const int index = faceIndices[offset + corner];
+            const int next = faceIndices[offset + (corner + 1) % count];
+            int a = next;
+            int b = faceIndices[offset + (corner + count - 1) % count];
+            if (count == 4) {
+                const int opposite = faceIndices[offset + (corner + 2) % 4];
+                const Wide origin =
+                    deltaMushDetail::Convert<Wide>(reference[index]);
+                const Wide toNext =
+                    deltaMushDetail::Convert<Wide>(reference[a]) - origin;
+                const Wide toOpposite =
+                    deltaMushDetail::Convert<Wide>(reference[opposite]) -
+                    origin;
+                const Wide toPrevious =
+                    deltaMushDetail::Convert<Wide>(reference[b]) - origin;
+                const RigExecReal own = RigExecToReal(
+                    deltaMushDetail::Cross(toNext, toPrevious).GetLength());
+                const RigExecReal leading = RigExecToReal(
+                    deltaMushDetail::Cross(toNext, toOpposite).GetLength());
+                const RigExecReal trailing = RigExecToReal(
+                    deltaMushDetail::Cross(toOpposite, toPrevious).GetLength());
+                if (own < RigExecReal(0.5) * std::max(leading, trailing)) {
+                    if (leading >= trailing)
+                        b = opposite;
+                    else
+                        a = opposite;
+                }
+            }
+            built.cornerTriangles.push_back({a, b});
+            built.restNormals[index] += deltaMushDetail::Cross(
+                deltaMushDetail::Convert<Wide>(rest[a]) -
+                    deltaMushDetail::Convert<Wide>(rest[index]),
+                deltaMushDetail::Convert<Wide>(rest[b]) -
+                    deltaMushDetail::Convert<Wide>(rest[index]));
+            if (built.neighbor[index] < 0 ||
+                (!startsAtNext[index] && a == next)) {
+                built.neighbor[index] = next;
+                startsAtNext[index] = a == next;
+            }
+        }
+        offset += static_cast<size_t>(count);
+    }
+    if (offset != faceIndices.size())
+        return false;
+    built.adjacency =
+        deltaMushDetail::BuildAdjacency(rest.size(), faceCounts, faceIndices);
+    built.nr.assign(rest.size(), Wide(0));
+    built.tr.assign(rest.size(), Wide(0));
+    built.br.assign(rest.size(), Wide(0));
+    built.restOk.assign(rest.size(), false);
+    for (size_t i = 0; i < rest.size(); ++i) {
+        Wide nr = built.restNormals[i];
+        const int neighbor = built.neighbor[i];
+        if (neighbor < 0 || !deltaMushDetail::Normalize(&nr))
+            continue;
+        const Wide edge = deltaMushDetail::Convert<Wide>(rest[neighbor]) -
+                          deltaMushDetail::Convert<Wide>(rest[i]);
+        Wide tr = edge - deltaMushDetail::Dot(edge, nr) * nr;
+        if (!deltaMushDetail::Normalize(&tr))
+            continue;
+        built.nr[i] = nr;
+        built.tr[i] = tr;
+        built.br[i] = deltaMushDetail::Cross(nr, tr);
+        built.restOk[i] = true;
+    }
+    *data = std::move(built);
+    return true;
+}
+
 /// Apply a transport to \p posed with prebuilt rest state: accumulate
 /// posed normals, then rotate each nonzero offset through its rest/posed
 /// frame pair. The same arithmetic the single-call kernel performs, with
@@ -208,7 +326,8 @@ RigExecApplyTransportWithRestData(
     const RigExecTransportRestData<Point, Wide> &restData,
     std::vector<Point> *out, std::vector<char> *failed = nullptr)
 {
-    if (!out || !restData.Covers(posed.size()) || posed.size() != deltas.size())
+    if (!out || !restData.Covers(posed.size(), faceIndices.size()) ||
+        posed.size() != deltas.size())
         return false;
     if (failed)
         failed->assign(posed.size(), 0);
@@ -239,6 +358,23 @@ RigExecApplyTransportWithRestData(
             const int index = faceIndices[offset + corner];
             if (index < 0 || static_cast<size_t>(index) >= posed.size())
                 return false;
+        }
+        if (!restData.cornerTriangles.empty()) {
+            for (int corner = 0; corner < count; ++corner) {
+                const int index = faceIndices[offset + corner];
+                const int a = restData.cornerTriangles[offset + corner][0];
+                const int b = restData.cornerTriangles[offset + corner][1];
+                if (a < 0 || b < 0 || static_cast<size_t>(a) >= posed.size() ||
+                    static_cast<size_t>(b) >= posed.size())
+                    return false;
+                posedNormals[index] += deltaMushDetail::Cross(
+                    deltaMushDetail::Convert<Wide>(posed[a]) -
+                        deltaMushDetail::Convert<Wide>(posed[index]),
+                    deltaMushDetail::Convert<Wide>(posed[b]) -
+                        deltaMushDetail::Convert<Wide>(posed[index]));
+            }
+            offset += static_cast<size_t>(count);
+            continue;
         }
         const int origin = faceIndices[offset];
         Wide posedArea(0);
@@ -434,7 +570,7 @@ RigExecTransportCornerOffsetsKernel(const std::vector<Point> &rest,
 }
 
 /// The rest half of a delta-mush deformation: the smoothing table, the
-/// border pins, the smoothed rest surface, and the vertex transport rest
+/// border pins, the smoothed rest surface, and the frame transport rest
 /// state over it. The inputs the derived state was built from are echoed so
 /// a cache can compare candidates by value (see RigExecSkinTopology): the
 /// derived state is a pure function of exactly the echo. The smoothing
@@ -455,7 +591,7 @@ struct RigExecDeltaMushRestData {
     std::vector<bool> pinned;
     /// Empty when the settings only smooth.
     std::vector<Point> smoothRest;
-    /// Built for the vertex frame transport only.
+    /// Built for the vertex and triangle frame transports only.
     RigExecTransportRestData<Point, Wide> transport;
     /// The rest-side validation passed; only the posed points and the
     /// displacement are still frame business.
@@ -544,7 +680,8 @@ SettingsValid(const Settings &settings, size_t pointCount)
          settings.smoothing != RigExecDeltaMushSmoothing::Simple &&
          settings.smoothing != RigExecDeltaMushSmoothing::LengthWeighted) ||
         (settings.frameTransport != RigExecDeltaMushFrameTransport::Vertex &&
-         settings.frameTransport != RigExecDeltaMushFrameTransport::Corner) ||
+         settings.frameTransport != RigExecDeltaMushFrameTransport::Corner &&
+         settings.frameTransport != RigExecDeltaMushFrameTransport::Triangle) ||
         (!settings.smoothWeights.empty() &&
          settings.smoothWeights.size() != pointCount) ||
         settings.edges.size() % 2) {
@@ -561,7 +698,7 @@ SettingsValid(const Settings &settings, size_t pointCount)
 /// Build the rest half of a delta-mush deformation: validate the
 /// rest-side inputs, derive the smoothing table (from the polygon edges,
 /// or from the explicit edge pairs, which must include every polygon edge),
-/// smooth the rest surface, and build the vertex transport rest state over
+/// smooth the rest surface, and build the frame transport rest state over
 /// it. The input echo is filled whatever the outcome, so a cache can keep a
 /// rejected build as its candidate; the derived state is meaningful only on
 /// true. A step outside [0, 1] is refused only for rest-weighted smoothing.
@@ -715,6 +852,12 @@ RigExecBuildDeltaMushRestData(
         *data = std::move(built);
         return false;
     }
+    if (settings.frameTransport == RigExecDeltaMushFrameTransport::Triangle &&
+        !RigExecBuildTriangleTransportRestData(rest, built.smoothRest, counts,
+                                               indices, &built.transport)) {
+        *data = std::move(built);
+        return false;
+    }
     built.validated = true;
     *data = std::move(built);
     return true;
@@ -797,7 +940,7 @@ RigExecApplyDeltaMushWithRestData(
                 restData.indices, detail, &rotated, &failed))
             return false;
     } else {
-        if (!restData.transport.Covers(n))
+        if (!restData.transport.Covers(n, restData.indices.size()))
             return false;
         if (!RigExecApplyTransportWithRestData(
                 smoothPosed, restData.counts, restData.indices, detail,
@@ -1227,10 +1370,10 @@ RigExecApplyDeltaMushWithRestDataMasked(
         }
     } else {
         // RigExecApplyTransportWithRestData over the active vertices: posed
-        // normals from the faces that touch them, in face order.
+        // normals from the faces that touch them, in face and corner order.
         const RigExecTransportRestData<Point, Wide> &transport =
             restData.transport;
-        if (!transport.Covers(n))
+        if (!transport.Covers(n, indices.size()))
             return false;
         std::vector<Wide> posedNormals(n, Wide(0));
         size_t offset = 0;
@@ -1238,7 +1381,18 @@ RigExecApplyDeltaMushWithRestDataMasked(
             bool touches = false;
             for (int c = 0; c < count; ++c)
                 touches = touches || active[size_t(indices[offset + c])];
-            if (touches) {
+            if (touches && !transport.cornerTriangles.empty()) {
+                for (int c = 0; c < count; ++c) {
+                    const int v = indices[offset + c];
+                    const int a = transport.cornerTriangles[offset + c][0],
+                              b = transport.cornerTriangles[offset + c][1];
+                    posedNormals[size_t(v)] += deltaMushDetail::Cross(
+                        deltaMushDetail::Convert<Wide>(smoothPosed[a]) -
+                            deltaMushDetail::Convert<Wide>(smoothPosed[v]),
+                        deltaMushDetail::Convert<Wide>(smoothPosed[b]) -
+                            deltaMushDetail::Convert<Wide>(smoothPosed[v]));
+                }
+            } else if (touches) {
                 const int origin = indices[offset];
                 Wide posedArea(0);
                 for (int c = 1; c + 1 < count; ++c) {
@@ -1469,10 +1623,13 @@ template <class Point> struct RigExecDeltaMushGroupPlan {
     std::vector<std::vector<std::pair<int, RigExecReal>>> memberNeighbors;
     /// Per group point, its local index.
     std::vector<int> active;
-    /// Vertex transport: the faces touching the group in face order, their
-    /// corners local, and per group point its transport neighbor (-1 when
-    /// it lies outside the table).
+    /// Vertex and triangle transport: the faces touching the group in face
+    /// order, their corners local, and per group point its transport
+    /// neighbor (-1 when it lies outside the table).
     std::vector<int> faceCounts, faceCorners, transportNeighbor;
+    /// Triangle transport: per entry of faceCorners, its corner triangle,
+    /// local.
+    std::vector<std::array<int, 2>> faceTriangles;
     /// Corner transport: the group points' corners (previous, vertex, next)
     /// in face order, local and global.
     std::vector<std::array<int, 3>> corners, cornerGlobals;
@@ -1605,6 +1762,11 @@ RigExecBuildDeltaMushGroupPlan(
             offset += size_t(count);
         }
     } else if (!settings.onlySmooth) {
+        const RigExecTransportRestData<Point, Wide> &transport =
+            restData.transport;
+        const bool triangles =
+            transport.cornerTriangles.size() == indices.size() &&
+            !indices.empty();
         size_t offset = 0;
         for (int count : counts) {
             bool touches = false;
@@ -1614,13 +1776,16 @@ RigExecBuildDeltaMushGroupPlan(
             }
             if (touches) {
                 plan->faceCounts.push_back(count);
-                for (int c = 0; c < count; ++c)
+                for (int c = 0; c < count; ++c) {
                     plan->faceCorners.push_back(local(indices[offset + c]));
+                    if (triangles)
+                        plan->faceTriangles.push_back(
+                            {local(transport.cornerTriangles[offset + c][0]),
+                             local(transport.cornerTriangles[offset + c][1])});
+                }
             }
             offset += size_t(count);
         }
-        const RigExecTransportRestData<Point, Wide> &transport =
-            restData.transport;
         for (size_t i = begin; i < end; ++i) {
             const int neighbor =
                 i < transport.neighbor.size() ? transport.neighbor[i] : -1;
@@ -1692,7 +1857,8 @@ RigExecApplyDeltaMushGroup(
           restData.smoothRest.size() != restData.rest.size()) ||
          (!settings.onlySmooth &&
           settings.frameTransport != RigExecDeltaMushFrameTransport::Corner &&
-          !restData.transport.Covers(restData.rest.size())))) {
+          !restData.transport.Covers(restData.rest.size(),
+                                     restData.indices.size())))) {
         return false;
     }
     if (!smooths && !mapped)
@@ -1892,12 +2058,27 @@ RigExecApplyDeltaMushGroup(
         }
         return true;
     }
-    // Vertex transport: posed normals from the faces touching the group.
+    // Vertex and triangle transport: posed normals from the faces touching
+    // the group.
     const RigExecTransportRestData<Point, Wide> &transport = restData.transport;
     std::vector<Wide> &posedNormals = state->posedNormals;
     posedNormals.assign(m, Wide(0));
     size_t offset = 0;
     for (int count : plan.faceCounts) {
+        if (!plan.faceTriangles.empty()) {
+            for (int c = 0; c < count; ++c) {
+                const size_t v = size_t(plan.faceCorners[offset + c]);
+                const size_t a = size_t(plan.faceTriangles[offset + c][0]),
+                             b = size_t(plan.faceTriangles[offset + c][1]);
+                posedNormals[v] += deltaMushDetail::Cross(
+                    deltaMushDetail::Convert<Wide>(smoothPosed[a]) -
+                        deltaMushDetail::Convert<Wide>(smoothPosed[v]),
+                    deltaMushDetail::Convert<Wide>(smoothPosed[b]) -
+                        deltaMushDetail::Convert<Wide>(smoothPosed[v]));
+            }
+            offset += size_t(count);
+            continue;
+        }
         const int origin = plan.faceCorners[offset];
         Wide posedArea(0);
         for (int c = 1; c + 1 < count; ++c) {
