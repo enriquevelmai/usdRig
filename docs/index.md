@@ -52,6 +52,7 @@ Storm viewport with the rig guides on.
 |---|---|---|
 | ![FK Chain](../icons/fk_chain.png) | [FK Chain](nodes/fk_chain.md) | Composes per-control local animation down a joint hierarchy. |
 | ![Two-Bone IK](../icons/two_bone_ik.png) | [Two-Bone IK](nodes/two_bone_ik.md) | Aims a two-segment limb at an effector with pole-vector control. |
+| ![Spring IK](../icons/spring_ik.png) | [Spring IK](nodes/spring_ik.md) | Folds a three-segment leg at an effector, its two inner joints sharing the bend. |
 | ![Spline IK](../icons/spline_ik.png) | [Spline IK](nodes/spline_ik.md) | Lays a joint chain along a curve built from three controls. |
 | ![Blend Point Frames](../icons/blend_point_frames.png) | [Blend Point Frames](nodes/blend_point_frames.md) | Blends two solver poses per joint under one weight. |
 | ![Twist Distribution](../icons/twist_distribution.png) | [Twist Distribution](nodes/twist_distribution.md) | Unwinds roll between two frames across N interpolated frames. |

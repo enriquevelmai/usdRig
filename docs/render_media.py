@@ -1233,7 +1233,8 @@ def prepare_stage(src, samples=None, schema=None):
         raise ValueError("no authored geometry to frame")
     scene.diag = max(geometry.GetSize().GetLength(), 1e-4)
     scene.is_mover = bool(moved) and not any(
-        p.GetTypeName() in ("RigExecTwoBoneIk", "RigExecFkChain")
+        p.GetTypeName() in ("RigExecTwoBoneIk", "RigExecSpringIk",
+                            "RigExecFkChain")
         for p in stage.Traverse())
 
     scene.cages = _cages(stage)

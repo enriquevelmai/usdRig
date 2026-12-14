@@ -18,7 +18,7 @@ CATEGORIES = [
     ("Transform providers", ["control", "joint", "space_switch", "auto_clavicle",
                              "bone_frame", "copy_frame", "mapped_frame",
                              "skin_influence", "armature_parent"]),
-    ("Solvers", ["fk_chain", "two_bone_ik", "spline_ik",
+    ("Solvers", ["fk_chain", "two_bone_ik", "spring_ik", "spline_ik",
                  "blend_point_frames", "twist_distribution", "ribbon",
                  "joint_group"]),
     ("2D skeletons", ["skeleton_2d", "bone_2d"]),
@@ -588,6 +588,80 @@ bend; the pole above the elbow keeps the bend plane facing the camera.""",
             ("fk_chain", "FK Chain"),
             ("blend_point_frames", "Blend Point Frames"),
             ("aim_constraint", "Aim Constraint"),
+        ],
+    },
+    "spring_ik": {
+        "title": "Spring IK",
+        "schema": "RigExecSpringIk",
+        "summary": "Folds a three-segment leg at an effector, its two inner joints sharing the bend.",
+        "description": """Planar inverse kinematics for a chain of three bones, such as a
+quadruped's hind leg. The root stays planted on its control, the end joint
+reaches for the effector control, and the pole control picks the plane the
+leg folds in. Unlike a [Two-Bone IK](two_bone_ik.md) the chain has a joint
+to spare, so the solver decides how the two inner joints share the bend:
+both move together from their rest angles, and `inputs:bias` says which of
+the two moves more. The leg keeps the zig-zag it has at rest, and every
+joint keeps its rest orientation, turned in the plane. The bones keep their
+lengths: this solver has no stretch, no softness near full reach and no
+twist about the leg, which a Two-Bone IK has.""",
+        "how_it_works": """Each evaluation measures the three bones and the two inner joints'
+rest bends from the frames the joints carry on entry to this solver — their
+`rest:space` rests unless a step below it in the pose stack already wrote
+them. The bend at a joint is the angle between the two bones it joins. With
+the effector farther from the root than the rest end, both bends move
+towards 0 (straight); with it nearer, towards 180 degrees (folded):
+
+`bend = rest + f * w * (limit - rest)`, with `w = (1 + bias, 2 - bias)`
+
+for the first and second inner joint, each bend held between 0 and 180
+degrees. The solver takes the first `f` between 0 and 1 that puts the end
+joint at the effector's distance, after holding that distance within
+`inputs:maxReach` times the summed bone lengths; an effector nearer than the
+folding leg ever comes takes the `f` that comes nearest. The lengths are
+measured in `rigExec:space`, as a Two-Bone IK's are, so a leg under a scaled
+master scales with it. The rest chain's plane is then carried onto the plane
+through the root, the effector and the pole, the side of the rest chain that
+faced its first inner joint turned to the pole. The result is published as
+`computePointFrameArray`, one frame per `rigExec:joints` entry; the end
+frame takes the effector's orientation.""",
+        "wiring": [
+            ("`rigExec:effectorControl`", "Control supplying the end-goal position.", "yes"),
+            ("`rigExec:poleControl`", "Control defining the bend plane.", "yes"),
+            ("`rigExec:rootControl`", "Control planting the chain root.", "yes"),
+            ("`rigExec:joints`", "Four joints in chain order: root, the two inner "
+             "joints, end — the chain this solver measures and writes. A joint's "
+             "list position is its element, so `rigExec:jointElements` is not "
+             "read. It is an ordered write, not an exclusive claim: another "
+             "step may write the same joints, and the last writer in the stack "
+             "supplies their base frame.", "yes"),
+        ],
+        "example": """A three-card hind leg follows its foot effector. The foot lifts and the
+leg folds, the stifle taking more of the bend than the hock under a bias of
+0.7; then the foot drops past the leg's length and the leg stops at 0.95 of
+it, just short of straight. The pole in front of the stifle keeps the fold
+in the plane of the cards.""",
+        "tips": [
+            "`inputs:bias` 0.5 moves both inner joints alike; 0 moves the "
+            "second twice as far as the first, and 1 the first twice as far as "
+            "the second. It is an ordinary input: key it or connect it.",
+            "Keep `inputs:maxReach` a little under 1 so the leg never locks "
+            "out straight; at 1 the end follows the effector to the full "
+            "length of the chain.",
+            "With the effector at its rest distance the solver returns the "
+            "rest pose, whatever the bias, so the rest angles are the leg's "
+            "neutral shape — unless `inputs:maxReach` times the leg's length "
+            "is less than that distance, which holds the leg short of its "
+            "rest.",
+            "Put the pole on the side the first inner joint is on at rest, "
+            "seen from the line from the root to the end. A leg whose first "
+            "inner joint sits on that line at rest takes its side from the "
+            "next bone, and a straight one has none: its first inner joint "
+            "bends towards the pole and the second against the first.",
+        ],
+        "see_also": [
+            ("two_bone_ik", "Two-Bone IK"),
+            ("spline_ik", "Spline IK"),
+            ("fk_chain", "FK Chain"),
         ],
     },
     "spline_ik": {
