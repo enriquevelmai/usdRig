@@ -214,7 +214,7 @@ SettingsOf(const rigExec::RigExecOpBatch &batch, size_t k,
         smoothing > int32_t(rigExec::RigExecDeltaMushSmoothing::LengthWeighted))
         return Fail(error, "DeltaMush", "inputs:smoothing names no smoothing");
     if (transport < 0 ||
-        transport > int32_t(rigExec::RigExecDeltaMushFrameTransport::Corner))
+        transport > int32_t(rigExec::RigExecDeltaMushFrameTransport::Triangle))
         return Fail(error, "DeltaMush",
                     "inputs:frameTransport names no frame transport");
     s.smoothing = rigExec::RigExecDeltaMushSmoothing(smoothing);
@@ -469,7 +469,8 @@ const rigExecStd::RigExecArray<int32_t> kNoInts;
 const rigExecStd::Mat4r kIdentity(1.0);
 const char *const kSmoothings[] = {values::rest, values::simple,
                                    values::lengthWeighted};
-const char *const kTransports[] = {values::vertex, values::corner};
+const char *const kTransports[] = {values::vertex, values::corner,
+                                   values::triangle};
 
 const rigExec::RigExecPropertyInfo kRestPoints =
     authoring::WithRole(authoring::Property(names::inputsRestPoints, nullptr),
@@ -497,7 +498,10 @@ const rigExec::RigExecPropertyInfo kFrameTransportProperty = authoring::Tokens(
     names::inputsFrameTransport, &kVertexTransport, kTransports,
     R"(Vertex uses an averaged surface normal and reference edge. Corner
 transports detail in each directed face-corner frame and combines posed
-corner-angle weights. Degenerate corners contribute zero weight.)");
+corner-angle weights. Degenerate corners contribute zero weight. Triangle
+is a vertex frame whose normal sums the triangle at each face corner and
+whose edge is the first corner's; a quad corner under half the area of a
+triangle on its diagonal, on the reference points, uses that triangle.)");
 const rigExec::RigExecPropertyInfo kSmoothWeightsProperty = authoring::Property(
     names::inputsSmoothWeights, &kNoFloats,
     R"(Empty means one at every vertex; otherwise one finite value in [0,1] per
@@ -536,9 +540,9 @@ const rigExec::RigExecFieldDesc kFields[] = {
     Authored(
         Enum("smoothing", rigExec::RigExecDeltaMushSmoothing::LengthWeighted),
         kSmoothingProperty),
-    Authored(
-        Enum("frameTransport", rigExec::RigExecDeltaMushFrameTransport::Corner),
-        kFrameTransportProperty),
+    Authored(Enum("frameTransport",
+                  rigExec::RigExecDeltaMushFrameTransport::Triangle),
+             kFrameTransportProperty),
     Count("smoothWeightCount"),
     Authored(
         Items("smoothWeights", rigExecStd::FloatType(), kSmoothWeightCount),

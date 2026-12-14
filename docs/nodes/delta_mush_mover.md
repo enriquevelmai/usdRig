@@ -40,7 +40,9 @@ vertex group runs on its own and reads only the groups its smoothing reaches.
 The defaults are rest-weighted smoothing (`smoothing = rest`) and
 vertex-frame transport (`frameTransport = vertex`). Choose `smoothing = simple` or `lengthWeighted` with
 `frameTransport = corner` for deformation-dependent smoothing and corner-frame
-detail restoration.
+detail restoration. `frameTransport = triangle` keeps the vertex frame but sums
+its normal over the triangle at each face corner, which in a quad leaves out
+the opposite vertex, and takes its edge from the vertex's first corner.
 `smoothWeights` participates inside every smoothing iteration, separate from
 the final envelope. Explicit `edges` preserve loose edges, `onlySmooth`
 disables detail restoration, and `displacement` scales restored detail.
@@ -137,9 +139,9 @@ Rest uses fixed reference edge weights, each edge's reference length to the powe
 
 *Type:* `uniform token`. *Default:* `"vertex"`.
 
-Valid values: `vertex`, `corner`.
+Valid values: `vertex`, `corner`, `triangle`.
 
-Vertex uses an averaged surface normal and reference edge. Corner transports detail in each directed face-corner frame and combines posed corner-angle weights. Degenerate corners contribute zero weight.
+Vertex uses an averaged surface normal and reference edge. Corner transports detail in each directed face-corner frame and combines posed corner-angle weights. Degenerate corners contribute zero weight. Triangle is a vertex frame whose normal sums the triangle at each face corner and whose edge is the first corner's; a quad corner under half the area of a triangle on its diagonal, on the reference points, uses that triangle.
 
 #### `inputs:smoothWeights`
 

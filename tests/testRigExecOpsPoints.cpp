@@ -609,7 +609,7 @@ TestDeltaMush()
     const auto indices = ToArray(rest.indices);
     const auto envelopeArray = ToArray(envelope);
 
-    std::vector<RigExecDeltaMushSettings> settings(6);
+    std::vector<RigExecDeltaMushSettings> settings(7);
     settings[1].smoothing = RigExecDeltaMushSmoothing::Simple;
     settings[2].smoothing = RigExecDeltaMushSmoothing::LengthWeighted;
     settings[2].frameTransport = RigExecDeltaMushFrameTransport::Corner;
@@ -628,6 +628,7 @@ TestDeltaMush()
             if (x + 1 < 8 && y + 1 < 8)
                 settings[5].edges.insert(settings[5].edges.end(), {i, i + 9});
         }
+    settings[6].frameTransport = RigExecDeltaMushFrameTransport::Triangle;
     GfMatrix4d rotated(1.0);
     rotated.SetRotate(GfRotation(GfVec3d(0.2, 1, 0.1), 35.0));
     rotated.SetTranslateOnly(GfVec3d(0.5, -1, 2));

@@ -344,6 +344,8 @@ TestFilledPayloads()
         p.settings.edges = {0, 1, 1, 2};
         p.settings.onlySmooth = true;
         CheckRoundTrip(Op(DeltaMush()), &p);
+        p.settings.frameTransport = RigExecDeltaMushFrameTransport::Triangle;
+        CheckRoundTrip(Op(DeltaMush()), &p);
     }
     {
         NormalsPayload p;

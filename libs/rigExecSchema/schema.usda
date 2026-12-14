@@ -3563,8 +3563,8 @@ class RigExecDeltaMushMover "RigExecDeltaMushMover" (
         doc = "Rest uses fixed reference edge weights, each edge's reference length to the power -distanceWeight (uniform at the default 0), and needs step and displacement in [0,1]. Simple averages incident edge displacements. LengthWeighted recomputes current edge lengths per iteration and divides by length sum times edge valence, using twice the step. The latter modes permit any finite step and detail scale."
     )
     uniform token inputs:frameTransport = "vertex" (
-        allowedTokens = ["vertex", "corner"]
-        doc = "Vertex uses an averaged surface normal and reference edge. Corner transports detail in each directed face-corner frame and combines posed corner-angle weights. Degenerate corners contribute zero weight."
+        allowedTokens = ["vertex", "corner", "triangle"]
+        doc = "Vertex uses an averaged surface normal and reference edge. Corner transports detail in each directed face-corner frame and combines posed corner-angle weights. Degenerate corners contribute zero weight. Triangle is a vertex frame whose normal sums the triangle at each face corner and whose edge is the first corner's; a quad corner under half the area of a triangle on its diagonal, on the reference points, uses that triangle."
     )
     float[] inputs:smoothWeights = [] (
         doc = "Empty means one at every vertex; otherwise one finite value in [0,1] per vertex, multiplying the smoothing step in both reference and incoming iterations. Distinct from the common final envelope."

@@ -2261,7 +2261,9 @@ vertex group runs on its own and reads only the groups its smoothing reaches.
 The defaults are rest-weighted smoothing (`smoothing = rest`) and
 vertex-frame transport (`frameTransport = vertex`). Choose `smoothing = simple` or `lengthWeighted` with
 `frameTransport = corner` for deformation-dependent smoothing and corner-frame
-detail restoration.
+detail restoration. `frameTransport = triangle` keeps the vertex frame but sums
+its normal over the triangle at each face corner, which in a quad leaves out
+the opposite vertex, and takes its edge from the vertex's first corner.
 `smoothWeights` participates inside every smoothing iteration, separate from
 the final envelope. Explicit `edges` preserve loose edges, `onlySmooth`
 disables detail restoration, and `displacement` scales restored detail.

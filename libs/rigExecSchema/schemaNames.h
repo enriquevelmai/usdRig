@@ -1030,6 +1030,7 @@ inline constexpr const char *const rest = "rest";
 inline constexpr const char *const simple = "simple";
 inline constexpr const char *const smooth = "smooth";
 inline constexpr const char *const surfaceStruts = "surfaceStruts";
+inline constexpr const char *const triangle = "triangle";
 inline constexpr const char *const vertex = "vertex";
 } // namespace SchemaValueText
 

@@ -3538,7 +3538,7 @@ class RigExecDeltaMushMover "RigExecDeltaMushMover" (
         }
     )
     uniform token inputs:frameTransport = "vertex" (
-        allowedTokens = ["vertex", "corner"]
+        allowedTokens = ["vertex", "corner", "triangle"]
         customData = {
             string userDocBrief = "Vertex uses an averaged surface normal and reference edge."
         }

@@ -4985,8 +4985,9 @@ _StageFromText(const std::string &text)
 // every independent reference rig (regular-grid lattices with each
 // interpolation family, surface snaps under each policy), a lattice whose
 // strength is animated and whose cage frame provider moves, and a Delta
-// Mush with every setting. A legacy Delta Mush's format-20 file, its
-// settings taken out, plays the same points as its format-21 file.
+// Mush with every setting, under corner and triangle transport. A legacy
+// Delta Mush's format-20 file, its settings taken out, plays the same points
+// as its format-21 file.
 static void
 TestExtendedDeformerSettingsPlay()
 {
@@ -5007,6 +5008,9 @@ TestExtendedDeformerSettingsPlay()
              surfaceReferenceCases[i].stage, {1});
     }
     play("extended delta mush", _kExtendedMushStage, {1});
+    std::string triangleMush = _kExtendedMushStage;
+    triangleMush.replace(triangleMush.find("\"corner\""), 8, "\"triangle\"");
+    play("triangle delta mush", triangleMush, {1});
 
     if (const UsdStageRefPtr stage =
             _StageFromText(latticeReferenceCases[0].stage)) {
