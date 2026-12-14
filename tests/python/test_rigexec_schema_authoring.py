@@ -165,6 +165,7 @@ CONCRETE_SCHEMA_TYPES = (
     "RigExecWrinkleMover",
     "RigExecSphereWeight",
     "RigExecSplineIk",
+    "RigExecSpringIk",
     "RigExecStaticWeight",
     "RigExecSurfaceMover",
     "RigExecTwistDistribution",
@@ -204,7 +205,7 @@ class SchemaFacadeTests(_ContractTestCase):
         self.stage = Usd.Stage.CreateInMemory()
 
     def test_all_concrete_types_define_and_get(self):
-        self.assertEqual(len(CONCRETE_SCHEMA_TYPES), 43)
+        self.assertEqual(len(CONCRETE_SCHEMA_TYPES), 44)
         self.assertEqual(
             set(rigexec.schema.names()), set(CONCRETE_SCHEMA_TYPES))
         self.assertFalse(hasattr(rigexec.schema, "CustomConstraint"))

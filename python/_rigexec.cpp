@@ -1748,6 +1748,33 @@ PYBIND11_MODULE(_rigexec, m)
             },
             py::arg("policy"));
 
+    py::class_<rigExec::RigExecSpringIkHandle, rigExec::RigExecSolverHandle>(
+        m, "SpringIk",
+        "Spring IK: a planar solve over four ordered joints whose two inner "
+        "joints share the bend.")
+        .def(
+            "set_root_control",
+            [](rigExec::RigExecSpringIkHandle &h, py::object p) {
+                h.SetRootControl(_PythonToDependencyPath(p, h.GetStage()));
+            },
+            py::arg("path"))
+        .def(
+            "set_effector_control",
+            [](rigExec::RigExecSpringIkHandle &h, py::object p) {
+                h.SetEffectorControl(_PythonToDependencyPath(p, h.GetStage()));
+            },
+            py::arg("path"))
+        .def(
+            "set_pole_control",
+            [](rigExec::RigExecSpringIkHandle &h, py::object p) {
+                h.SetPoleControl(_PythonToDependencyPath(p, h.GetStage()));
+            },
+            py::arg("path"))
+        .def("set_bias", &rigExec::RigExecSpringIkHandle::SetBias,
+             py::arg("bias"))
+        .def("set_max_reach", &rigExec::RigExecSpringIkHandle::SetMaxReach,
+             py::arg("max_reach"));
+
     py::class_<rigExec::RigExecBlendPointFramesHandle,
                rigExec::RigExecSolverHandle>(m, "BlendPointFrames")
         .def(
@@ -3773,6 +3800,30 @@ PYBIND11_MODULE(_rigexec, m)
             },
             py::arg("name"), py::arg("root_control"),
             py::arg("effector_control"), py::arg("pole_control") = py::none())
+        .def(
+            "add_spring_ik",
+            [](rigExec::RigExecRigBuilder &b, std::string name,
+               py::object rootControl, py::object effectorControl,
+               py::object poleControl, const py::object &joints) {
+                auto handle = b.AddSpringIk(
+                    name,
+                    _PythonToDependencyPath(rootControl, b.GetStage(),
+                                            TfToken("RigExecControl"), false),
+                    _PythonToDependencyPath(effectorControl, b.GetStage(),
+                                            TfToken("RigExecControl"), false),
+                    _PythonToDependencyPath(poleControl, b.GetStage(),
+                                            TfToken("RigExecControl"), false));
+                if (!joints.is_none()) {
+                    handle.SetJoints(_PythonToDependencyPaths(
+                        joints, b.GetStage(), TfToken("RigExecJoint")));
+                }
+                return handle;
+            },
+            py::arg("name"), py::arg("root_control"),
+            py::arg("effector_control"), py::arg("pole_control"),
+            py::arg("joints") = py::none(),
+            "Create a spring IK solver from three controls and optionally "
+            "wire its four ordered joints (root to end).")
         .def(
             "add_blend_point_frames",
             [](rigExec::RigExecRigBuilder &b, std::string name,

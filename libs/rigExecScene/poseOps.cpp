@@ -400,6 +400,8 @@ RigExecSolverOpSupported(const RigExecSolverRecord &s)
         return s.splineCount > 0;
     case RigExecSolverKind::Skeleton2d:
         return true;
+    case RigExecSolverKind::SpringIk:
+        return s.jointRests.size() == 4;
     }
     return false;
 }
@@ -613,6 +615,19 @@ RigExecAddSolverOp(const RigExecSolverRecord &s,
         r.selectors = b.BindInput(id, Skeleton2dSelectors());
         r.groupSelectors = b.BindInput(id, Skeleton2dGroupSelectors());
         r.out = b.BindOutput(id, Skeleton2dOut());
+        break;
+    }
+    case RigExecSolverKind::SpringIk: {
+        using namespace rigExecOps;
+        const RigExecNodeId id = b.AddOp(SpringIk());
+        r.root = b.BindInput(id, SpringIkRoot());
+        r.effector = b.BindInput(id, SpringIkEffector());
+        r.pole = b.BindInput(id, SpringIkPole());
+        r.rests = b.BindInput(id, SpringIkRests());
+        r.space = b.BindInput(id, SpringIkSpace());
+        r.bias = b.BindInput(id, SpringIkBias());
+        r.maxReach = b.BindInput(id, SpringIkMaxReach());
+        r.out = b.BindOutput(id, SpringIkOut());
         break;
     }
     }
@@ -842,6 +857,23 @@ RigExecWriteSolverOpInputs(const RigExecSolverRecord &s,
             return false;
         Assign(input.jointGroupSelectors, &v.reals);
         return Set(e, node.groupSelectors, v.reals, error);
+    }
+    case RigExecSolverKind::SpringIk: {
+        GfMatrix4d space = input.ikSpace;
+        if (input.hasSpace) {
+            RrMat4r delta(1);
+            if (RigExecPointsToMatrix(input.spaceRest,
+                                      RigExecToRr(input.space).points, &delta))
+                space = RigExecToGf(delta) * space;
+        }
+        Landmarks(s.jointRests, &v.landmarks);
+        return Set(e, node.root, ToStd(input.root), error) &&
+               Set(e, node.effector, ToStd(input.end), error) &&
+               Set(e, node.pole, ToStd(input.pole), error) &&
+               Set(e, node.rests, v.landmarks, error) &&
+               Set(e, node.space, ToStd(space), error) &&
+               Set(e, node.bias, input.springBias, error) &&
+               Set(e, node.maxReach, input.springMaxReach, error);
     }
     }
     return Fail(error, "solver kind has no op");

@@ -199,6 +199,27 @@ main()
     }));
     CHECK(!stage->GetPrimAtPath(SdfPath("/Rig/Solvers/BadTwoBone")));
 
+    RigExecSpringIkHandle spring =
+        builder.AddSpringIk("Spring", rootControl.GetPath(),
+                            endControl.GetPath(), poleControl.GetPath());
+    CHECK(spring.GetPrim().GetTypeName() == "RigExecSpringIk");
+    CHECK(Targets(spring.GetPrim(), "rigExec:effectorControl") ==
+          SdfPathVector({endControl.GetPath()}));
+    spring.SetBias(0.25f);
+    spring.SetMaxReach(0.9f);
+    float bias = 0.0f, maxReach = 0.0f;
+    CHECK(spring.GetPrim().GetAttribute(TfToken("inputs:bias")).Get(&bias));
+    CHECK(bias == 0.25f);
+    CHECK(spring.GetPrim()
+              .GetAttribute(TfToken("inputs:maxReach"))
+              .Get(&maxReach));
+    CHECK(maxReach == 0.9f);
+    CHECK(Throws([&] {
+        builder.AddSpringIk("BadSpring", rootJoint.GetPath(),
+                            endControl.GetPath(), poleControl.GetPath());
+    }));
+    CHECK(!stage->GetPrimAtPath(SdfPath("/Rig/Solvers/BadSpring")));
+
     RigExecTwistDistributionHandle twist = builder.AddTwistDistribution(
         "Twist", rootControl.GetPath(), endControl.GetPath(), 2);
     twist.SetJoints(SdfPathVector{rootJoint.GetPath(), endJoint.GetPath()});

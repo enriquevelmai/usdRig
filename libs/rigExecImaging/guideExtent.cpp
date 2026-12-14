@@ -681,6 +681,7 @@ TF_REGISTRY_FUNCTION(UsdGeomBoundable)
                              rigExec::SchemaTypeName::RigExecClothConstraintSet,
                              rigExec::SchemaTypeName::RigExecFkChain,
                              rigExec::SchemaTypeName::RigExecTwoBoneIk,
+                             rigExec::SchemaTypeName::RigExecSpringIk,
                              rigExec::SchemaTypeName::RigExecBlendPointFrames,
                              rigExec::SchemaTypeName::RigExecTwistDistribution,
                              rigExec::SchemaTypeName::RigExecRibbon,

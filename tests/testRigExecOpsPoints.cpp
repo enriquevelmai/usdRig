@@ -4202,6 +4202,69 @@ TestChainSolvers()
         RigExecArray<rigExecRig::PointLandmarks> two(2);
         CHECK(!node.Run({&r, &e, &p, &two}, &actual, &error));
     }
+
+    // Spring IK: folded and past its reach, in a space.
+    std::array<std::array<GfVec3d, 4>, 4> gfSpringRests;
+    RigExecArray<rigExecRig::PointLandmarks> springRests(4);
+    const GfVec3d springJoints[4] = {GfVec3d(0, 0, 0), GfVec3d(1.5, -2.6, 0.1),
+                                     GfVec3d(0.2, -5.2, 0),
+                                     GfVec3d(1.0, -7.0, 0.1)};
+    for (size_t i = 0; i < 4; ++i) {
+        gfSpringRests[i] = MakeFrame(springJoints[i], GfVec3d(0, 0, 1),
+                                     -90.0 + 20.0 * double(i), GfVec3d(1.0))
+                               .points;
+        springRests[i] = ToRigLandmarks(gfSpringRests[i]);
+    }
+    const float bias = 0.3f, maxReach = 0.9f;
+    for (const double reach : {3.5, 12.0}) {
+        const RigExecPointFrame effector = MakeFrame(
+            GfVec3d(0.4, -reach, 0.8), GfVec3d(1, 0, 0), 30.0, GfVec3d(1.0));
+        const auto expected = RigExecSolveSpringIk(
+            root, effector, pole, gfSpringRests, gfSpace, bias, maxReach);
+        Node node(SpringIk(),
+                  {&SpringIkRoot(), &SpringIkEffector(), &SpringIkPole(),
+                   &SpringIkRests(), &SpringIkSpace(), &SpringIkBias(),
+                   &SpringIkMaxReach()},
+                  SpringIkOut());
+        const rigExecRig::PointFrame r = ToRig(root), e = ToRig(effector),
+                                     p = ToRig(pole);
+        CHECK(node.Run({&r, &e, &p, &springRests, &space, &bias, &maxReach},
+                       &actual));
+        CHECK(actual.frames.Size() == 4);
+        for (size_t i = 0; i < 4 && i < actual.frames.Size(); ++i)
+            CHECK(SameBits(expected[i], actual.frames[i]));
+        rigExecRig::PointFrame reaching = e;
+        CHECK(opAllocationCount::SteadyFrameAllocations(
+                  SpringIk(), nullptr,
+                  {&SpringIkRoot(), &SpringIkEffector(), &SpringIkPole(),
+                   &SpringIkRests(), &SpringIkSpace(), &SpringIkBias(),
+                   &SpringIkMaxReach()},
+                  {&r, &e, &p, &springRests, &space, &bias, &maxReach},
+                  SpringIkOut(), 1,
+                  [&](int frame) {
+                      reaching.points[0][0] = 0.4 + 0.1 * double(frame);
+                      return &reaching;
+                  },
+                  &error) == 0);
+    }
+    // Defaults match the native defaults; three rests refuse.
+    {
+        const RigExecPointFrame effector = MakeFrame(
+            GfVec3d(0.4, -3.5, 0.8), GfVec3d(1, 0, 0), 30.0, GfVec3d(1.0));
+        const auto expected = RigExecSolveSpringIk(
+            root, effector, pole, gfSpringRests, GfMatrix4d(1.0), 0.5, 1.0);
+        Node node(SpringIk(),
+                  {&SpringIkRoot(), &SpringIkEffector(), &SpringIkPole(),
+                   &SpringIkRests()},
+                  SpringIkOut());
+        const rigExecRig::PointFrame r = ToRig(root), e = ToRig(effector),
+                                     p = ToRig(pole);
+        CHECK(node.Run({&r, &e, &p, &springRests}, &actual));
+        for (size_t i = 0; i < 4 && i < actual.frames.Size(); ++i)
+            CHECK(SameBits(expected[i], actual.frames[i]));
+        RigExecArray<rigExecRig::PointLandmarks> three(3);
+        CHECK(!node.Run({&r, &e, &p, &three}, &actual, &error));
+    }
 }
 
 bool

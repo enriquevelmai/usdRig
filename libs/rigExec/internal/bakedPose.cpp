@@ -128,6 +128,8 @@ TF_DEFINE_PRIVATE_TOKENS(
     ((inputsRoll, SchemaAttrText::inputsRoll))
     ((inputsMinLengthRatio, SchemaAttrText::inputsMinLengthRatio))
     ((inputsTwistTurns, SchemaAttrText::inputsTwistTurns))
+    ((inputsBias, SchemaAttrText::inputsBias))
+    ((inputsMaxReach, SchemaAttrText::inputsMaxReach))
     ((inputsEnabled, SchemaAttrText::inputsEnabled))
     ((inputsDefaultWeight, SchemaAttrText::inputsDefaultWeight))
     ((inputsSourceWeights, SchemaAttrText::inputsSourceWeights))
@@ -503,6 +505,31 @@ RigExecBakedBuildWalk(RigExecBakedBuildContext *ctx,
                 s.ikRests, s.ikSpace.constant, s.upperOffset.constant,
                 s.lowerOffset.constant, &s.ikParams.upperLength,
                 &s.ikParams.lowerLength);
+        } else if (s.type == SchemaTypeName::RigExecSpringIk) {
+            const auto r = targets(prim, _tokens->rigExecRootControl);
+            const auto e = targets(prim, _tokens->rigExecEffectorControl);
+            const auto p = targets(prim, _tokens->rigExecPoleControl);
+            s.root = r.empty() ? -1 : providerSlot(r[0]);
+            s.end = e.empty() ? -1 : providerSlot(e[0]);
+            s.pole = p.empty() ? -1 : providerSlot(p[0]);
+            if (s.root < 0 || s.end < 0 || s.pole < 0)
+                degenerate("spring IK needs root, effector and pole "
+                           "controls that are pose providers");
+            // The bone lengths and the rest angles are MEASURED from the
+            // rests of the joints this solver binds, in list order, so it
+            // has to bind the whole chain.
+            if (restRefs.size() != 4)
+                degenerate("spring IK joints do not bind the four joints of "
+                           "its chain");
+            s.ikSpace =
+                bind(prim, _tokens->rigExecSpaceMatrix, GfMatrix4d(1.0));
+            const auto sp = targets(prim, _tokens->rigExecSpace);
+            s.spaceSlot = sp.empty() ? -1 : providerSlot(sp[0]);
+            if (s.spaceSlot >= 0) {
+                s.spaceRest = B.restPts[foldRest(s.spaceSlot)];
+            }
+            s.springBias = bind(prim, _tokens->inputsBias, 0.5f);
+            s.springMaxReach = bind(prim, _tokens->inputsMaxReach, 1.0f);
         } else if (s.type == SchemaTypeName::RigExecBlendPointFrames) {
             // Aggregate inputs bind after every solver descriptor exists.
             // Missing inputs retain the kernel's null-input behavior.
@@ -3197,6 +3224,8 @@ NoteSolverInputs(const RigExecBakedProgramImpl::Solver &solver,
     NoteInput(solver.lowerScale, sink);
     NoteInput(solver.softDistance, sink);
     NoteInput(solver.limbTwist, sink);
+    NoteInput(solver.springBias, sink);
+    NoteInput(solver.springMaxReach, sink);
     NoteInput(solver.blendWeight, sink);
     NoteInput(solver.preserveVolume, sink);
     NoteInput(solver.midFollowWeight, sink);

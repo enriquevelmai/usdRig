@@ -473,6 +473,15 @@ SolveInputs(const B &b, int index)
                                            : SchemaValueText::none);
         Attr(in, path, SchemaAttrText::rigExecScaleCalibration,
              VtValue(s.ikParams.limb.scaleCalibration));
+    } else if (s.type == SchemaTypeName::RigExecSpringIk) {
+        SolverFrame(in, b, s.root, s.rootRead);
+        SolverFrame(in, b, s.end, s.endRead);
+        SolverFrame(in, b, s.pole, s.poleRead);
+        if (s.spaceSlot >= 0)
+            SolverFrame(in, b, s.spaceSlot, uint32_t(s.spaceRead));
+        Leaf(in, b, path, SchemaAttrText::rigExecSpaceMatrix, s.ikSpace);
+        Leaf(in, b, path, SchemaAttrText::inputsBias, s.springBias);
+        Leaf(in, b, path, SchemaAttrText::inputsMaxReach, s.springMaxReach);
     } else if (s.type == SchemaTypeName::RigExecBlendPointFrames) {
         if (s.inA >= 0)
             Put(in, b.solvers[size_t(s.inA)].path,

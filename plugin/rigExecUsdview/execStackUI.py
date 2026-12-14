@@ -27,8 +27,8 @@ _GROUPS = {
                   "MlMover", "VolumeCorrectMover"),
     "Constraints": ("Constraint",),
     "Solvers": ("FkChain", "TwoBoneIk", "BlendPointFrames",
-                "TwistDistribution", "Ribbon", "SplineIk"),
-    "IK": ("TwoBoneIk", "SingleChainIk", "SplineIk"),
+                "TwistDistribution", "Ribbon", "SplineIk", "SpringIk"),
+    "IK": ("TwoBoneIk", "SingleChainIk", "SplineIk", "SpringIk"),
     "FK": ("FkChain",),
     "Weights": ("Weight",),
     "Movers only": ("Mover",),
@@ -36,7 +36,7 @@ _GROUPS = {
 
 _SOLVER_TYPES = ("RigExecFkChain", "RigExecTwoBoneIk",
                  "RigExecBlendPointFrames", "RigExecTwistDistribution",
-                 "RigExecRibbon", "RigExecSplineIk")
+                 "RigExecRibbon", "RigExecSplineIk", "RigExecSpringIk")
 def _tail(path, keep=1):
     parts = str(path).split("/")
     return "/".join(parts[-keep:]) if len(parts) > keep else str(path)

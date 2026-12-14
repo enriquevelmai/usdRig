@@ -36,6 +36,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((rigExecSampleCount,SchemaAttrText::rigExecSampleCount)) ((inputsPreserveVolume,SchemaAttrText::inputsPreserveVolume))
     ((inputsMidFollowWeight,SchemaAttrText::inputsMidFollowWeight)) ((inputsRoll,SchemaAttrText::inputsRoll))
     ((inputsMinLengthRatio,SchemaAttrText::inputsMinLengthRatio))
+    ((inputsBias,SchemaAttrText::inputsBias)) ((inputsMaxReach,SchemaAttrText::inputsMaxReach))
 );
 namespace {
 bool
@@ -78,6 +79,8 @@ RigExecTranslateSceneSolver(const RigExecSceneDescriptors &scene,
         s.kind = RigExecSolverKind::SplineIk;
     else if (type == SchemaTypeName::RigExecSkeleton2d)
         s.kind = RigExecSolverKind::Skeleton2d;
+    else if (type == SchemaTypeName::RigExecSpringIk)
+        s.kind = RigExecSolverKind::SpringIk;
     else
         return Fail(error, "unsupported solver: " + type.GetString());
     auto targets = [&](const TfToken &name) {
@@ -422,6 +425,20 @@ RigExecTranslateSceneSolver(const RigExecSceneDescriptors &scene,
         result.bone2dChannelReads = std::move(skeleton.channelReads);
         result.bone2dSelectorReads = std::move(skeleton.selectorReads);
         result.bone2dSelectorFallbacks = std::move(skeleton.selectorFallbacks);
+    } else if (s.kind == RigExecSolverKind::SpringIk) {
+        // The chain is rigExec:joints in list order: its four rests are
+        // jointRests.
+        result.root = first(_tokens->rigExecRootControl, true);
+        result.end = first(_tokens->rigExecEffectorControl, true);
+        result.pole = first(_tokens->rigExecPoleControl, true);
+        s.degenerate = s.degenerate || result.root.IsEmpty() ||
+                       result.end.IsEmpty() || result.pole.IsEmpty() ||
+                       result.joints.size() != 4;
+        result.space = first(_tokens->rigExecSpace, true);
+        if (!bind(_tokens->rigExecSpaceMatrix, GfMatrix4d(1.0)) ||
+            !bind(_tokens->inputsBias, 0.5f) ||
+            !bind(_tokens->inputsMaxReach, 1.0f))
+            return false;
     }
     if (s.kind == RigExecSolverKind::FkChain ||
         s.kind == RigExecSolverKind::Skeleton2d) {

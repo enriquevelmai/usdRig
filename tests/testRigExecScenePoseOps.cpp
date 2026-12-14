@@ -523,6 +523,51 @@ TestSplineIk()
                 }
 }
 
+RigExecSolverRecord
+SpringRecord()
+{
+    RigExecSolverRecord s;
+    s.kind = RigExecSolverKind::SpringIk;
+    s.jointRests = {Axes(RestAt(GfVec3d(0, 0, 0), 3)),
+                    Axes(RestAt(GfVec3d(1.5, -2.6, 0.1), 8)),
+                    Axes(RestAt(GfVec3d(0.2, -5.2, 0), -4)),
+                    Axes(RestAt(GfVec3d(1.0, -7.0, 0.1), 15))};
+    return s;
+}
+
+RigExecSolverInputs
+SpringInputs(const GfVec3d &goal, float bias, float maxReach, bool space)
+{
+    RigExecSolverInputs in;
+    in.root = Frame(GfVec3d(0.1, 0, 0), GfVec3d(0, 0, 1), 4);
+    in.end = Frame(goal, GfVec3d(1, 0.2, 0), 30);
+    in.pole = Frame(GfVec3d(4, -3, 0.5));
+    in.springBias = bias;
+    in.springMaxReach = maxReach;
+    in.ikSpace.SetScale(GfVec3d(1.2, 1.2, 1.2));
+    in.hasSpace = space;
+    in.spaceRest = Axes(RestAt(GfVec3d(0), 0));
+    in.space = Frame(GfVec3d(0.5, -0.25, 0), GfVec3d(0, 1, 0), 15.0);
+    return in;
+}
+
+void
+TestSpringIk()
+{
+    RigExecPoseOpRunner runner;
+    const RigExecSolverRecord s = SpringRecord();
+    // Folded, near the rest distance, near full reach and past it.
+    for (const GfVec3d &goal :
+         {GfVec3d(0.5, -3.0, 1.0), GfVec3d(1.0, -7.0, 0.0),
+          GfVec3d(1.5, -8.2, -0.5), GfVec3d(2.0, -12.0, 1.0)})
+        for (const float bias : {0.0f, 0.3f, 1.0f})
+            for (const float maxReach : {1.0f, 0.9f})
+                for (const bool space : {false, true})
+                    CompareSolver("spring", s,
+                                  SpringInputs(goal, bias, maxReach, space),
+                                  runner);
+}
+
 /// A one-bone 2D skeleton: solved, out of the plane (the setup frames), with
 /// a non-finite channel (an error of the evaluation), with a malformed order (a compile
 /// error) and with a channel missing (refused before any node is built).
@@ -1966,6 +2011,7 @@ main()
     TestTwist();
     TestRibbon();
     TestSplineIk();
+    TestSpringIk();
     TestSkeleton2d();
     TestStaleSettings();
     TestConstraints();
@@ -1978,7 +2024,7 @@ main()
     TestIkFkMatch();
     // Each kind's comparisons include solved frames, not only empty ones.
     for (const char *kind : {"fk", "two-bone", "blend", "twist", "ribbon",
-                             "spline", "skeleton2d", "constraint"}) {
+                             "spline", "spring", "skeleton2d", "constraint"}) {
         std::printf("%s: %d solved comparisons\n", kind, solvedFrames[kind]);
         CHECK(solvedFrames[kind] > 0);
     }

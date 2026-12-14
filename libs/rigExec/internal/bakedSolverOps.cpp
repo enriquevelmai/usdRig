@@ -132,6 +132,8 @@ SolverOut(const Solver &s)
         return s.jointGroups.empty() ? FkChainOut() : FkJointGroupsOut();
     if (s.type == SchemaTypeName::RigExecTwoBoneIk)
         return TwoBoneIkOut();
+    if (s.type == SchemaTypeName::RigExecSpringIk)
+        return SpringIkOut();
     if (s.type == SchemaTypeName::RigExecTwistDistribution)
         return DistributeTwistOut();
     if (s.type == SchemaTypeName::RigExecRibbon)
@@ -165,6 +167,7 @@ size_t
 RigExecBakedSolverNodeCount(const RigExecBakedProgramImpl::Solver &s)
 {
     if (s.type == SchemaTypeName::RigExecTwoBoneIk ||
+        s.type == SchemaTypeName::RigExecSpringIk ||
         s.type == SchemaTypeName::RigExecBlendPointFrames ||
         s.type == SchemaTypeName::RigExecTwistDistribution ||
         s.type == SchemaTypeName::RigExecRibbon ||
@@ -358,6 +361,20 @@ RigExecBakedAddSolverOp(const RigExecBakedProgramImpl &B,
         read(node, TwoBoneIkSoftDistance(), Read::SoftDistance);
         read(node, TwoBoneIkTwist(), Read::Twist);
         publish(node, TwoBoneIkOut());
+        return true;
+    }
+    if (s.type == SchemaTypeName::RigExecSpringIk) {
+        const RigExecNodeId node = builder->AddOp(SpringIk());
+        if (!placed(node))
+            return false;
+        version(node, SpringIkRoot(), s.rootRead);
+        version(node, SpringIkEffector(), s.endRead);
+        version(node, SpringIkPole(), s.poleRead);
+        read(node, SpringIkRests(), Read::JointRests);
+        read(node, SpringIkSpace(), Read::IkSpace);
+        read(node, SpringIkBias(), Read::SpringBias);
+        read(node, SpringIkMaxReach(), Read::SpringMaxReach);
+        publish(node, SpringIkOut());
         return true;
     }
     const bool start = s.start >= 0;
@@ -593,6 +610,12 @@ RigExecBakedLookUpSolver(const RigExecBakedProgramImpl &B,
     case Read::Twist:
         return Scalar(type, RigExecBakedLeafRead(B, s.limbTwist), value) ||
                Fail(error, s.pathText + " has no twist of that type");
+    case Read::SpringBias:
+        return Scalar(type, RigExecBakedLeafRead(B, s.springBias), value) ||
+               Fail(error, s.pathText + " has no bias of that type");
+    case Read::SpringMaxReach:
+        return Scalar(type, RigExecBakedLeafRead(B, s.springMaxReach), value) ||
+               Fail(error, s.pathText + " has no max reach of that type");
     case Read::JointRests: {
         if (!Is(type, rigExecRig::PointLandmarksList()))
             break;

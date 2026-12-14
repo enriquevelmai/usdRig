@@ -18,7 +18,8 @@ enum class RigExecSolverKind {
     TwistDistribution,
     Ribbon,
     SplineIk,
-    Skeleton2d
+    Skeleton2d,
+    SpringIk
 };
 /// Schema relationships that declare solver input prerequisites. A target
 /// solver remains a structural dependency even when its numerical frame/curve
@@ -53,6 +54,11 @@ RigExecSolverRelationshipPorts(RigExecSolverKind kind)
         // Its avars are per-bone typed reads; the start frame is its only
         // solver-input relationship.
         return {SchemaAttrText::rigExecStartFrame};
+    case RigExecSolverKind::SpringIk:
+        return {SchemaAttrText::rigExecRootControl,
+                SchemaAttrText::rigExecEffectorControl,
+                SchemaAttrText::rigExecPoleControl,
+                SchemaAttrText::rigExecSpace};
     }
     return {};
 }
@@ -121,6 +127,8 @@ RigExecSolverOwnFrameCount(const RigExecSolverRecord &s)
         return s.splineCount;
     case RigExecSolverKind::Skeleton2d:
         return s.bone2dOrder.size();
+    case RigExecSolverKind::SpringIk:
+        return 4;
     case RigExecSolverKind::BlendPointFrames:
         return 0;
     }
@@ -138,6 +146,9 @@ struct RigExecSolverInputs {
     double bend = 0, upperOffset = 0, lowerOffset = 0;
     float stretch = 1, softness = 0, pin = 0, softDistance = 0, limbTwist = 0;
     double upperScale = 1, lowerScale = 1;
+    /// SpringIk: inputs:bias and inputs:maxReach. Its root, effector and
+    /// pole are `root`, `end` and `pole`, and its space `ikSpace`.
+    float springBias = 0.5f, springMaxReach = 1;
     GfMatrix4d ikSpace = GfMatrix4d(1.0);
     bool hasSpace = false;
     RigExecSolverRest spaceRest{};

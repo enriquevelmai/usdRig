@@ -1,0 +1,239 @@
+#usda 1.0
+(
+    """
+    Docs example: RigExecSpringIk.
+
+    A three-card hind leg folds as its foot effector lifts and straightens
+    as it drops. The two inner joints share the bend under inputs:bias,
+    here favouring the upper one; the pole in front of the leg picks the
+    plane. The drop goes past inputs:maxReach of the leg's length, where
+    the leg stops short of straight.
+    """
+    defaultPrim = "SpringAsset"
+    endTimeCode = 1018
+    metersPerUnit = 0.01
+    startTimeCode = 1001
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def Xform "SpringAsset"
+{
+    def RigExecRoot "Rig"
+    {
+        uniform token rigExec:partition = "SpringAsset"
+
+        def Scope "Controls"
+        {
+            def RigExecControl "HipRoot" (
+                prepend apiSchemas = ["RigExecControlAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 6, 0, 1) )
+                uniform asset ui:nodegraph:node:icon = @../../icons/control.png@
+            }
+
+            def RigExecControl "FootIK" (
+                prepend apiSchemas = ["RigExecControlAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                double avars:tx = 0
+                double avars:ty = 0
+                double avars:ty.spline = {
+                    1001: 0; pre (0, 0); post linear,
+                    1006: 2.6; post linear,
+                    1012: -1.5; post linear,
+                    1018: 0; post linear,
+                }
+                matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.6, 0.4, 0, 1) )
+                uniform asset ui:nodegraph:node:icon = @../../icons/control.png@
+            }
+
+            def RigExecControl "StiflePole" (
+                prepend apiSchemas = ["RigExecControlAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (4, 4, 0, 1) )
+                uniform asset ui:nodegraph:node:icon = @../../icons/control.png@
+            }
+        }
+
+        def Scope "Solvers"
+        {
+            def RigExecSpringIk "LegIK" (
+                prepend apiSchemas = ["NodeGraphNodeAPI"]
+            )
+            {
+                float inputs:bias = 0.7
+                float inputs:maxReach = 0.95
+                rel rigExec:effectorControl = </SpringAsset/Rig/Controls/FootIK>
+                rel rigExec:joints = [
+                    </SpringAsset/Rig/Joints/Hip>,
+                    </SpringAsset/Rig/Joints/Hip/Stifle>,
+                    </SpringAsset/Rig/Joints/Hip/Stifle/Hock>,
+                    </SpringAsset/Rig/Joints/Hip/Stifle/Hock/Foot>,
+                ]
+                rel rigExec:poleControl = </SpringAsset/Rig/Controls/StiflePole>
+                rel rigExec:rootControl = </SpringAsset/Rig/Controls/HipRoot>
+                uniform asset ui:nodegraph:node:icon = @../../icons/spring_ik.png@
+            }
+        }
+
+        def Scope "Joints"
+        {
+            def RigExecJoint "Hip" (
+                prepend apiSchemas = ["NodeGraphNodeAPI"]
+            )
+            {
+                matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 6, 0, 1) )
+                uniform asset ui:nodegraph:node:icon = @../../icons/joint.png@
+
+                def RigExecJoint "Stifle" (
+                    prepend apiSchemas = ["NodeGraphNodeAPI"]
+                )
+                {
+                    matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (1.2, -2, 0, 1) )
+                    uniform asset ui:nodegraph:node:icon = @../../icons/joint.png@
+
+                    def RigExecJoint "Hock" (
+                        prepend apiSchemas = ["NodeGraphNodeAPI"]
+                    )
+                    {
+                        matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-1.4, -2, 0, 1) )
+                        uniform asset ui:nodegraph:node:icon = @../../icons/joint.png@
+
+                        def RigExecJoint "Foot" (
+                            prepend apiSchemas = ["NodeGraphNodeAPI"]
+                        )
+                        {
+                            matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.8, -1.6, 0, 1) )
+                            uniform asset ui:nodegraph:node:icon = @../../icons/joint.png@
+                        }
+                    }
+                }
+            }
+        }
+
+        def Scope "Weights"
+        {
+            def RigExecStaticWeight "ThighW" (
+                prepend apiSchemas = ["NodeGraphNodeAPI"]
+            )
+            {
+                uniform float rigExec:defaultWeight = 1
+                uniform token rigExec:rangePolicy = "strict"
+                uniform token rigExec:representation = "constant"
+                rel rigExec:weightTarget = </SpringAsset/Geom/Thigh.points>
+                uniform asset ui:nodegraph:node:icon = @../../icons/static_weight.png@
+            }
+
+            def RigExecStaticWeight "ShankW" (
+                prepend apiSchemas = ["NodeGraphNodeAPI"]
+            )
+            {
+                uniform float rigExec:defaultWeight = 1
+                uniform token rigExec:rangePolicy = "strict"
+                uniform token rigExec:representation = "constant"
+                rel rigExec:weightTarget = </SpringAsset/Geom/Shank.points>
+                uniform asset ui:nodegraph:node:icon = @../../icons/static_weight.png@
+            }
+
+            def RigExecStaticWeight "CannonW" (
+                prepend apiSchemas = ["NodeGraphNodeAPI"]
+            )
+            {
+                uniform float rigExec:defaultWeight = 1
+                uniform token rigExec:rangePolicy = "strict"
+                uniform token rigExec:representation = "constant"
+                rel rigExec:weightTarget = </SpringAsset/Geom/Cannon.points>
+                uniform asset ui:nodegraph:node:icon = @../../icons/static_weight.png@
+            }
+        }
+
+        def Scope "Movers"
+        {
+            def Scope "Geometry"
+            {
+                def RigExecMatrixMover "ThighSkin" (
+                    prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+                )
+                {
+                    rel rigExec:moves = </SpringAsset/Geom/Thigh.points>
+                    rel rigExec:transform = </SpringAsset/Rig/Joints/Hip> (
+                        rigExecReadPhase = "final"
+                    )
+                    rel rigExec:weightObject = </SpringAsset/Rig/Weights/ThighW>
+                    uniform asset ui:nodegraph:node:icon = @../../icons/matrix_mover.png@
+                }
+
+                def RigExecMatrixMover "ShankSkin" (
+                    prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+                )
+                {
+                    rel rigExec:moves = </SpringAsset/Geom/Shank.points>
+                    rel rigExec:transform = </SpringAsset/Rig/Joints/Hip/Stifle> (
+                        rigExecReadPhase = "final"
+                    )
+                    rel rigExec:weightObject = </SpringAsset/Rig/Weights/ShankW>
+                    uniform asset ui:nodegraph:node:icon = @../../icons/matrix_mover.png@
+                }
+
+                def RigExecMatrixMover "CannonSkin" (
+                    prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+                )
+                {
+                    rel rigExec:moves = </SpringAsset/Geom/Cannon.points>
+                    rel rigExec:transform = </SpringAsset/Rig/Joints/Hip/Stifle/Hock> (
+                        rigExecReadPhase = "final"
+                    )
+                    rel rigExec:weightObject = </SpringAsset/Rig/Weights/CannonW>
+                    uniform asset ui:nodegraph:node:icon = @../../icons/matrix_mover.png@
+                }
+            }
+        }
+    }
+
+    def Scope "Geom"
+    {
+        def Mesh "Thigh"
+        {
+            color3f[] primvars:displayColor = [(1, 0.6, 0.15)]
+            float3[] extent = [(-0.214, 3.871, 0), (1.414, 6.129, 0)]
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.214, 5.871, 0), (0.986, 3.871, 0), (1.414, 4.129, 0), (0.214, 6.129, 0)]
+            uniform token subdivisionScheme = "none"
+        }
+
+        def Mesh "Shank"
+        {
+            color3f[] primvars:displayColor = [(0.25, 0.8, 0.35)]
+            float3[] extent = [(-0.364, 1.885, 0), (1.364, 4.115, 0)]
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(1.036, 4.115, 0), (-0.364, 2.115, 0), (-0.036, 1.885, 0), (1.364, 3.885, 0)]
+            uniform token subdivisionScheme = "none"
+        }
+
+        def Mesh "Cannon"
+        {
+            color3f[] primvars:displayColor = [(0.3, 0.55, 1)]
+            float3[] extent = [(-0.334, 0.333, 0), (0.734, 2.067, 0)]
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.334, 1.933, 0), (0.466, 0.333, 0), (0.734, 0.467, 0), (-0.066, 2.067, 0)]
+            uniform token subdivisionScheme = "none"
+        }
+    }
+
+    def Camera "MainCam"
+    {
+        float2 clippingRange = (0.1536, 130.1)
+        float focalLength = 35
+        float horizontalAperture = 20.95
+        float verticalAperture = 11.79
+        double3 xformOp:rotateXYZ = (-8, 20, 0)
+        double3 xformOp:translate = (6.2, 5.2, 15.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}

@@ -380,6 +380,17 @@ RigExecRigEvaluator::_CompileBindSolverJoints(_CompileAttempt &attempt)
                                         "list position is its element",
                                 {solver.GetPath()});
                         }
+                    } else if (type == SchemaTypeName::RigExecSpringIk) {
+                        // The chain is the list: root, the two inner joints
+                        // and the end, measured in that order.
+                        knownCount = 4;
+                        if (!jointElements.empty()) {
+                            return attempt.Fail(
+                                who() + ": rigExec:jointElements is not "
+                                        "read by a spring IK; a joint's "
+                                        "list position is its element",
+                                {solver.GetPath()});
+                        }
                     }
 
                     for (size_t i = 0; i < jointTargets.size(); ++i) {

@@ -1741,6 +1741,7 @@ set(_rigexec_op_parity_rigs
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/skin_mover.usda"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/smooth_mover.usda"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/spline_ik.usda"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/spring_ik.usda"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/surface_mover.usda"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/twist_distribution.usda"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/two_bone_ik.usda"
@@ -2272,6 +2273,12 @@ rigexec_add_verify_binary_test(NAME docs_joint_group
     STAGE "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/joint_group.usda"
     FRAMES 1001,1011,1012,1024 CLASS inputs
     DRAGS "/JointGroupAsset/Rig/Groups/Fingers.rigExec:activeMember,/JointGroupAsset/Rig/Controls/Arm.avars:tx")
+# A spring IK leg, folded, at rest and held at its reach: the drags move the
+# effector and the share of the bend between the two inner joints.
+rigexec_add_verify_binary_test(NAME docs_spring_ik
+    STAGE "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/spring_ik.usda"
+    FRAMES 1001,1006,1009,1012 CLASS inputs
+    DRAGS "/SpringAsset/Rig/Controls/FootIK.avars:ty,/SpringAsset/Rig/Solvers/LegIK.inputs:bias")
 
 add_executable(testRigExecWeightFields tests/testRigExecWeightFields.cpp)
 target_link_libraries(testRigExecWeightFields PRIVATE rigExecMathKernels gf)
@@ -3030,6 +3037,10 @@ if (RIGEXEC_BUILD_PYTHON AND RIGEXEC_BUILD_TESTS AND Python3_FOUND)
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_rigexec_spline_ik.py"
             "${CMAKE_CURRENT_BINARY_DIR}/usd/rigExecSchema/resources")
+    rigexec_add_test(NAME testRigExecSpringIkPython
+        COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_rigexec_spring_ik.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/usd/rigExecSchema/resources")
     rigexec_add_test(NAME testRigExecFkControlSpacePython
         COMMAND ${Python3_EXECUTABLE}
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_rigexec_fk_control_space.py"
@@ -3363,7 +3374,8 @@ if (RIGEXEC_BUILD_PYTHON AND RIGEXEC_BUILD_TESTS AND Python3_FOUND)
 
     foreach(_python_test testRigExecPython testRigExecPythonSchemaAuthoring
                          testRigExecGenerateSkinWeights
-                         testRigExecSplineIkPython testRigExecPatchMouthPython
+                         testRigExecSplineIkPython testRigExecSpringIkPython
+                         testRigExecPatchMouthPython
                          testRigExecFkControlSpacePython
                          testRigExecBake testRigExecInverse
                          testRigExecPsdNumeric testRigExecStepMapsPython
@@ -3827,8 +3839,9 @@ string(REPLACE "\"Type\": \"resource\"" "\"Type\": \"library\""
 foreach(_rigexec_boundable
         RigExecXformable RigExecControl RigExecJoint RigExecFkChain
         RigExecTwoBoneIk RigExecBlendPointFrames RigExecTwistDistribution
-        RigExecRibbon RigExecSplineIk RigExecVolumeWeight RigExecSphereWeight
-        RigExecPlaneWeight RigExecCurveWeight RigExecClothConstraintSet)
+        RigExecRibbon RigExecSplineIk RigExecSpringIk RigExecVolumeWeight
+        RigExecSphereWeight RigExecPlaneWeight RigExecCurveWeight
+        RigExecClothConstraintSet)
     string(REPLACE
         "\"schemaIdentifier\": \"${_rigexec_boundable}\""
         "\"implementsComputeExtent\": true, \"schemaIdentifier\": \"${_rigexec_boundable}\""

@@ -1186,7 +1186,7 @@ private:
             if (lookup && lookup->source == 35) {
                 if (!_f.pose ||
                     !_Has(_f.pose->solvers, int64_t(lookup->object)) ||
-                    lookup->part < 0 || lookup->part > 37 || lookup->read)
+                    lookup->part < 0 || lookup->part > 39 || lookup->read)
                     return _Bad("op_graph.lookups: a solver lookup reads "
                                 "nothing solver " +
                                 _N(lookup->object) + " holds");
@@ -3761,6 +3761,11 @@ private:
                 if (type == SchemaTypeName::RigExecSkeleton2d)
                     return port == SchemaAttrText::rigExecStartFrame;
                 if (type == SchemaTypeName::RigExecTwoBoneIk)
+                    return port == SchemaAttrText::rigExecRootControl ||
+                           port == SchemaAttrText::rigExecEffectorControl ||
+                           port == SchemaAttrText::rigExecPoleControl ||
+                           port == SchemaAttrText::rigExecSpace;
+                if (type == SchemaTypeName::RigExecSpringIk)
                     return port == SchemaAttrText::rigExecRootControl ||
                            port == SchemaAttrText::rigExecEffectorControl ||
                            port == SchemaAttrText::rigExecPoleControl ||
@@ -6951,6 +6956,10 @@ private:
                 _ReadPtr(s.softDistance, flt, _Baked, row, "soft_distance")) &&
                (!s.limbTwist ||
                 _ReadPtr(s.limbTwist, flt, _Baked, row, "limb_twist")) &&
+               (!s.springBias ||
+                _ReadPtr(s.springBias, flt, _Baked, row, "spring_bias")) &&
+               (!s.springMaxReach || _ReadPtr(s.springMaxReach, flt, _Baked,
+                                              row, "spring_max_reach")) &&
                _ReadPtr(s.ikSpace, int(InputTag::Matrix4d), _Baked, row,
                         "ik_space") &&
                _ReadPtr(s.blendWeight, flt, _Baked, row, "blend_weight") &&

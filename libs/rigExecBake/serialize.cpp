@@ -657,6 +657,8 @@ _FileFill::_Solver(size_t index, fb::RigExecWireSolver *out)
     out->lowerScale = read(16);
     out->softDistance = read(17);
     out->limbTwist = read(18);
+    out->springBias = read(19);
+    out->springMaxReach = read(20);
     out->scaleSegments = solver.scaleSegments;
     out->softDistancePolicy = solver.ikParams.softDistancePolicy;
     out->ikScaleSegments = solver.ikParams.scaleSegments;

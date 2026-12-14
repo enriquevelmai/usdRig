@@ -39,6 +39,7 @@ inline const PXR_NS::TfToken
     RigExecTwistDistribution(SchemaTypeName::RigExecTwistDistribution);
 inline const PXR_NS::TfToken RigExecRibbon(SchemaTypeName::RigExecRibbon);
 inline const PXR_NS::TfToken RigExecSplineIk(SchemaTypeName::RigExecSplineIk);
+inline const PXR_NS::TfToken RigExecSpringIk(SchemaTypeName::RigExecSpringIk);
 inline const PXR_NS::TfToken
     RigExecSkeleton2d(SchemaTypeName::RigExecSkeleton2d);
 inline const PXR_NS::TfToken

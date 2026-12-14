@@ -36,6 +36,7 @@ struct RigExecSolverOpNode {
         preserveVolume, midFollow, roll, minLengthRatio;
     RigExecInputId startPose, externalRests, externalPoses, channels, selectors,
         groupSelectors;
+    RigExecInputId bias, maxReach;
     RigExecOutputId out;
     /// A frame blend: one node per element.
     struct Blend {

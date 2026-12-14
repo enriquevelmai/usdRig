@@ -37,6 +37,7 @@ TF_DEFINE_PRIVATE_TOKENS(
     ((rigExecRibbon, SchemaTypeName::RigExecRibbon))
     ((rigExecSplineIk, SchemaTypeName::RigExecSplineIk))
     ((rigExecSkeleton2d, SchemaTypeName::RigExecSkeleton2d))
+    ((rigExecSpringIk, SchemaTypeName::RigExecSpringIk))
     ((rigExecJoints, SchemaAttrText::rigExecJoints))
     ((rigExecPoseInputs, SchemaAttrText::rigExecPoseInputs))
     ((parentSpace, SchemaAttrText::parentSpace))
@@ -253,7 +254,7 @@ const TfToken _kAggregateSolverTypes[] = {
     _tokens->rigExecFkChain,          _tokens->rigExecTwoBoneIk,
     _tokens->rigExecBlendPointFrames, _tokens->rigExecTwistDistribution,
     _tokens->rigExecRibbon,           _tokens->rigExecSplineIk,
-    _tokens->rigExecSkeleton2d};
+    _tokens->rigExecSkeleton2d,       _tokens->rigExecSpringIk};
 
 bool
 _IsAggregateSolverType(const TfToken &typeName)

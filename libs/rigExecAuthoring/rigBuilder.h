@@ -241,6 +241,23 @@ public:
     void SetUnreachablePolicy(const TfToken &policy);
 };
 
+/// RigExecSpringIk: planar IK over the four ordered rigExec:joints, whose
+/// two inner joints share the bend.
+class RigExecSpringIkHandle : public RigExecSolverHandle {
+public:
+    using RigExecSolverHandle::RigExecSolverHandle;
+
+    void SetRootControl(const SdfPath &path);
+    void SetEffectorControl(const SdfPath &path);
+    void SetPoleControl(const SdfPath &path);
+    /// Share of the bend each inner joint takes, 0..1: 0 favours the
+    /// second, 1 the first, 0.5 splits it evenly (inputs:bias).
+    void SetBias(float bias);
+    /// Longest root-to-effector distance solved for, as a fraction of the
+    /// chain length, 0..1 (inputs:maxReach).
+    void SetMaxReach(float maxReach);
+};
+
 /// RigExecBlendPointFrames: blends two aggregate providers; weight 0 = A, 1 = B.
 class RigExecBlendPointFramesHandle : public RigExecSolverHandle {
 public:
@@ -1299,6 +1316,10 @@ public:
     AddTwoBoneIk(const std::string &name, const SdfPath &rootControl,
                  const SdfPath &effectorControl,
                  const SdfPath &poleControl /* may be empty */);
+    RigExecSpringIkHandle AddSpringIk(const std::string &name,
+                                      const SdfPath &rootControl,
+                                      const SdfPath &effectorControl,
+                                      const SdfPath &poleControl);
     RigExecBlendPointFramesHandle AddBlendPointFrames(const std::string &name,
                                                       const SdfPath &inputA,
                                                       const SdfPath &inputB,

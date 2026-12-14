@@ -388,6 +388,9 @@ enum class OpSolverRead : uint8_t {
     Bone2dSelectors = 36,
     /// Double: a frame blend's inputs:weight.
     BlendWeight = 37,
+    /// Float: a spring IK's inputs:bias and inputs:maxReach.
+    SpringBias = 38,
+    SpringMaxReach = 39,
 };
 
 /// OpLookup::read of a constraint lookup. The numbers are part of the file
