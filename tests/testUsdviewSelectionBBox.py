@@ -153,4 +153,21 @@ def testUsdviewInputFunction(appController):
     Follows("After Zero Pose")
     _Check(Gf.IsClose(Fresh(), rest, 1e-6), "Zero Pose is back at rest")
 
+    # --- an edit with no box drawn shows once one is ---------------------
+    dataModel.viewSettings.showBBoxes = False
+    appController._processEvents()
+    controller.Undo()
+    appController._processEvents()
+    _Check(Gf.IsClose(Fresh(), dragged, 1e-6), "undo is the drag again")
+    dataModel.viewSettings.showBBoxes = True
+    appController._processEvents()
+    Follows("With the boxes shown again")
+    dataModel.selection.clearPrims()
+    appController._processEvents()
+    controller.Undo()
+    appController._processEvents()
+    dataModel.selection.addPrim(prim)
+    appController._processEvents()
+    Follows("Selected after an edit")
+
     print("SELECTION_BBOX_OK")

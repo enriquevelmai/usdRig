@@ -183,6 +183,7 @@ class RigExecUsdviewContainer(PluginContainer):
         self._warmingIdleTimer = None
         self._cacheDisplayTimer = None
         self._selectionBBoxTimer = None
+        self._selectionBBoxStale = False
         self._warmingIdleLastStates = None
         self._warmRangeFrames = []
         self._stripPanel = None
@@ -880,6 +881,11 @@ class RigExecUsdviewContainer(PluginContainer):
         gizmoPreview.SetSink(self._PreviewSink(), session=self._api)
         gizmoPreview.AddSampleListener(self._OnSelectionBBoxSample)
         gizmoPreview.AddListener(self._OnSelectionBBoxDrag)
+        dataModel = self._api.dataModel
+        dataModel.selection.signalPrimSelectionChanged.connect(
+            self._OnSelectionBBoxShown)
+        dataModel.viewSettings.signalSettingChanged.connect(
+            self._OnSelectionBBoxShown)
         self._viewportBound = True
 
     def _PreviewSink(self):
@@ -1760,6 +1766,12 @@ class RigExecUsdviewContainer(PluginContainer):
         if pending is None:
             self._ScheduleSelectionBBoxRefresh()
 
+    def _OnSelectionBBoxShown(self, *unused):
+        # A selection or a view setting changed: usdview has just computed
+        # its box, from caches an edit made while none was drawn left behind.
+        if self._selectionBBoxStale:
+            self._RefreshSelectionBBox()
+
     def _ScheduleSelectionBBoxRefresh(self):
         # On the next Qt turn, like the cache display: the native notice
         # handlers run after this listener, and a burst refreshes once.
@@ -1785,7 +1797,8 @@ class RigExecUsdviewContainer(PluginContainer):
         until the release, and after a commit, an undo or Zero Pose. Only
         the selection is recomputed: the bound of the whole stage, which
         StageView.recomputeBBox also takes, is the expensive part and is
-        not drawn while something is selected.
+        not drawn while something is selected. With no box to draw the
+        caches are left as they are, stale, until one is shown.
         """
         try:
             controller = getattr(self._api, "_UsdviewApi__appController", None)
@@ -1793,14 +1806,16 @@ class RigExecUsdviewContainer(PluginContainer):
             dataModel = self._api.dataModel
             if view is None or not dataModel.stage:
                 return
-            dataModel._clearCaches()
             settings = dataModel.viewSettings
-            if not (settings.showBBoxes and
-                    (settings.showAABBox or settings.showOBBox)):
-                return
             prims = dataModel.selection.getLCDPrims()
-            if len(prims) == 1 and prims[0].IsPseudoRoot():
+            drawn = (settings.showBBoxes and
+                     (settings.showAABBox or settings.showOBBox) and
+                     bool(prims) and
+                     not (len(prims) == 1 and prims[0].IsPseudoRoot()))
+            self._selectionBBoxStale = not drawn
+            if not drawn:
                 return
+            dataModel._clearCaches()
             view._selectionBBox = view.getSelectionBBox()
             view._selectionBrange = view._selectionBBox.ComputeAlignedRange()
             view.update()
