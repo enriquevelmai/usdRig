@@ -1068,6 +1068,12 @@ target_link_libraries(testRigExecGpuDeform PRIVATE rigExec rigExecScene rigExecG
 target_compile_definitions(testRigExecGpuDeform PRIVATE
     ${_rigexec_schema_resource_define})
 rigexec_add_test(NAME testRigExecGpuDeform COMMAND testRigExecGpuDeform)
+add_executable(testRigExecSoftModification tests/testRigExecSoftModification.cpp)
+target_link_libraries(testRigExecSoftModification PRIVATE rigExec rigExecScene rigExecGpu rigExecTestOpRunners)
+target_compile_definitions(testRigExecSoftModification PRIVATE
+    ${_rigexec_schema_resource_define})
+rigexec_add_test(NAME testRigExecSoftModification COMMAND testRigExecSoftModification
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/soft_modification.usda")
 add_executable(testRigExecGpuCloth tests/testRigExecGpuCloth.cpp)
 target_link_libraries(testRigExecGpuCloth PRIVATE rigExec rigExecScene rigExecGpu)
 target_compile_definitions(testRigExecGpuCloth PRIVATE
