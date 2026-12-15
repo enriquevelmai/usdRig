@@ -895,6 +895,9 @@ struct RigExecBakedGeomChain {
     std::vector<uint32_t> gpuOpCandidates;
     std::vector<RigExecMoverParameters> gpuOpPackets;
     std::vector<std::vector<RigExecBlendChannel>> gpuOpChannels;
+    /// The base version a delta mush member's packet copied its rest points
+    /// at, or none while they are authored.
+    uint64_t gpuMushRestVersion = ~uint64_t(0);
     /// ChainStatus ran this generation; `gpuTranslated`: and translated.
     bool gpuPending = false;
     bool gpuTranslated = false;

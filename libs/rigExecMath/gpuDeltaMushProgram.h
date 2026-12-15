@@ -110,6 +110,11 @@ struct RigExecGpuDeltaMushUniforms {
     float strength = 1.0f;
 };
 
+/// The most iterations a layout holds. Each is a dispatch of every point in
+/// the frame's one submission, which a device does not give up: past this
+/// the CPU kernel runs the mush. Rigs smooth in tens of iterations.
+constexpr int kRigExecGpuDeltaMushMaxIterations = 1000;
+
 /// What a compiled rig fixes for one chain's delta mush.
 struct RigExecGpuDeltaMushLayout {
     /// The passes in order, a RigExecGpuDeltaMushPass each: the first reads

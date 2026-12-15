@@ -249,14 +249,15 @@ OpLayeredSkinPacket(const RigExecBakedProgramImpl &B,
 // An op delta mush member as the translation reads it: every setting its
 // chain head looked up, else the payload's, over the topology, edges and
 // iteration count Build pinned unless the member runs whole and looks them
-// up too; the rest points authored, else the chain's base; and the packet
-// its weighting names. False where the CPU op would fail its frame.
+// up too; the rest points authored, else the chain's base, copied when
+// \p restVersion says it moved; and the packet its weighting names. False
+// where the CPU op would fail its frame.
 bool
 OpMushPacket(const RigExecBakedProgramImpl &B,
              const RigExecBakedProgramImpl::GeomChain &chain,
              const RigExecBakedProgramImpl::GeomRevision &revision,
              uint32_t node, size_t pointCount, RigExecMoverParameters *p,
-             bool *applies)
+             uint64_t *restVersion, bool *applies)
 {
     namespace op = rigExecOps;
     using rigExecStd::Mat4r;
@@ -311,8 +312,11 @@ OpMushPacket(const RigExecBakedProgramImpl &B,
         for (size_t i = 0; i < pointCount; ++i)
             p->restPoints[i] =
                 GfVec3f((*rest)[i][0], (*rest)[i][1], (*rest)[i][2]);
-    } else {
+        *restVersion = ~uint64_t(0);
+    } else if (*restVersion != chain.baseVersion ||
+               p->restPoints.size() != chain.lastBase.size()) {
         p->restPoints.assign(chain.lastBase.cbegin(), chain.lastBase.cend());
+        *restVersion = chain.baseVersion;
     }
     if (!MoverEnvelope(B, revision, node, op::DeltaMushEnabled(),
                        op::DeltaMushDefaultWeight(), &p->weights, applies))
@@ -368,7 +372,7 @@ TranslateGpuOpChain(const RigExecBakedProgramImpl &B,
         } else if (revision.op == RigExecRevisionOp::DeltaMush) {
             ok = OpMushPacket(B, *chain, revision, chain->gpuOpNodes[r],
                               chain->lastBase.size(), &chain->gpuOpPackets[r],
-                              &in.applies);
+                              &chain->gpuMushRestVersion, &in.applies);
         } else {
             in.channels = &chain->gpuOpChannels[r];
             ok = OpBlendPacket(B, revision, chain->gpuOpNodes[r],

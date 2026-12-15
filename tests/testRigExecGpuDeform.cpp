@@ -1346,7 +1346,7 @@ main()
         // What the passes do not run is refused, and its chain stays on the
         // CPU: corner frames, a computation map, a mush that is not last,
         // constrained steps under vertex frames, a displacement the kernel
-        // refuses.
+        // refuses, more iterations than a layout holds.
         const auto refused = [&](const std::vector<Revision> &revisions) {
             std::vector<RigExecGpuRevisionInput> inputs;
             for (const Revision &r : revisions) {
@@ -1374,6 +1374,10 @@ main()
             mush(Smoothing::Rest, Transport::Vertex, FullStrength());
         displaced.packet.mushDisplacement = 2.0f;
         CHECK(refused({skin, displaced}));
+        Revision endless =
+            mush(Smoothing::Rest, Transport::Vertex, FullStrength());
+        endless.packet.mushIterations = kRigExecGpuDeltaMushMaxIterations + 1;
+        CHECK(refused({skin, endless}));
         CHECK(refused(
             {mush(Smoothing::Rest, Transport::Vertex, FullStrength()), skin}));
         Revision broken =

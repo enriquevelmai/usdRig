@@ -245,6 +245,8 @@ RigExecGpuDeformSupports(RigExecRevisionOp op, const RigExecMoverParameters &p,
             p.mushSettings.frameTransport ==
                 RigExecDeltaMushFrameTransport::Vertex)
             return _Fail(why, "constrained vertex frame transport");
+        if (p.mushIterations > kRigExecGpuDeltaMushMaxIterations)
+            return _Fail(why, "delta mush iteration count");
         // What the kernel refuses is the CPU op's to report.
         if (!std::isfinite(p.mushDisplacement) ||
             (p.mushSettings.smoothing == RigExecDeltaMushSmoothing::Rest &&

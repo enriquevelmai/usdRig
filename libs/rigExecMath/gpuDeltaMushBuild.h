@@ -23,8 +23,9 @@ namespace rigExec {
 /// \p restData, blended by \p envelope (one weight per point, or null for
 /// one weight everywhere); the displacement and that weight are each
 /// frame's. False, with \p why, for what the passes do not run: rest data
-/// the kernel refuses, which fail the CPU op and are its to report, the
-/// corner frame transport, whose
+/// the kernel refuses, which fail the CPU op and are its to report, more
+/// iterations than kRigExecGpuDeltaMushMaxIterations, the corner frame
+/// transport, whose
 /// per-corner angle weights no vertex frame holds, and constrained steps
 /// under the vertex frame transport, whose Newell normal is not the one the
 /// steps are held along: a vertex has one row of terms.
@@ -44,6 +45,8 @@ RigExecBuildGpuDeltaMushLayout(
     const size_t n = restData.rest.size();
     if (!layout || !restData.validated)
         return fail("delta mush rest data");
+    if (restData.iterations > kRigExecGpuDeltaMushMaxIterations)
+        return fail("delta mush iteration count");
     if (n > size_t(std::numeric_limits<int32_t>::max()) / 3)
         return fail("delta mush point count");
     RigExecGpuDeltaMushLayout built;
