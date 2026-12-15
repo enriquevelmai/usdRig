@@ -611,6 +611,15 @@ _PublishedShaderFloat(const RigExecPublishedPrim &p, const TfToken &name,
 }
 
 bool
+_PublishedVisible(const RigExecPublishedPrim &p, const TfToken &, bool *v)
+{
+    if (!p.hasVisible)
+        return false;
+    *v = p.visible;
+    return true;
+}
+
+bool
 _PublishedShaderMatrix(const RigExecPublishedPrim &p, const TfToken &name,
                        GfMatrix4d *v)
 {
@@ -763,6 +772,39 @@ _FrameValue(const T &base, const std::vector<float> &offsets,
     return _FrameValueDataSource<T>::New(base, offsets, samples, source, name,
                                          field);
 }
+
+// The rig's visibility over the upstream one: the rig hides a prim, and never
+// shows one the stage hides.
+class _DrivenVisibilityDataSource final : public HdBoolDataSource {
+public:
+    HD_DECLARE_DATASOURCE(_DrivenVisibilityDataSource);
+
+    bool GetTypedValue(Time offset) override
+    {
+        return _driven->GetTypedValue(offset) &&
+               (!_upstream || _upstream->GetTypedValue(offset));
+    }
+    VtValue GetValue(Time offset) override
+    {
+        return VtValue(GetTypedValue(offset));
+    }
+    bool GetContributingSampleTimesForInterval(
+        Time startTime, Time endTime,
+        std::vector<Time> *outSampleTimes) override
+    {
+        return _upstream && _upstream->GetContributingSampleTimesForInterval(
+                                startTime, endTime, outSampleTimes);
+    }
+
+private:
+    _DrivenVisibilityDataSource(HdBoolDataSourceHandle driven,
+                                HdBoolDataSourceHandle upstream)
+        : _driven(std::move(driven)), _upstream(std::move(upstream))
+    {
+    }
+
+    const HdBoolDataSourceHandle _driven, _upstream;
+};
 
 // A published shader matrix as the float primvar the shader reads, from the
 // frame-valued double matrix.
@@ -2247,6 +2289,17 @@ _BuildStrongRoot(const RigExecPublishedPrim &published,
             primvarNames.size(), primvarNames.data(), primvarValues.data()));
     }
 
+    if (published.hasVisible) {
+        names.push_back(HdVisibilitySchema::GetSchemaToken());
+        values.push_back(
+            HdVisibilitySchema::Builder()
+                .SetVisibility(_DrivenVisibilityDataSource::New(
+                    _FrameValue(published.visible, {}, std::vector<bool>{},
+                                frames, &_PublishedVisible),
+                    HdVisibilitySchema::GetFromParent(resolvedTarget)
+                        .GetVisibility()))
+                .Build());
+    }
     if (published.hasExtent) {
         names.push_back(HdExtentSchemaTokens->extent);
         values.push_back(
@@ -3317,14 +3370,16 @@ RigExecResultsSceneIndex::NotifyFramesChanged()
     // an unchanged value; readers that got "not yet" read the frame.
     static const HdDataSourceLocatorSet values{
         HdPrimvarsSchema::GetDefaultLocator(),
-        HdExtentSchema::GetDefaultLocator()};
+        HdExtentSchema::GetDefaultLocator(),
+        HdVisibilitySchema::GetDefaultLocator()};
     static const HdDataSourceLocatorSet xform{
         HdXformSchema::GetDefaultLocator()};
     HdSceneIndexObserver::DirtiedPrimEntries entries;
     std::vector<SdfPath> xformRoots;
     for (const auto &[path, published] : snapshot->prims) {
         if (published.hasPoints || published.hasNormals ||
-            published.hasExtent || !published.shaderFloats.empty() ||
+            published.hasExtent || published.hasVisible ||
+            !published.shaderFloats.empty() ||
             !published.shaderMatrices.empty()) {
             entries.emplace_back(path, values);
         }
@@ -3765,6 +3820,9 @@ RigExecResultsSceneIndex::NotifyGenerationPublished(
             // prim every time an eye moved.
             leaves.insert(
                 HdDataSourceLocator(HdPrimvarsSchemaTokens->primvars));
+        }
+        if (entry.changes & RigExecChangeVisibility) {
+            leaves.insert(HdVisibilitySchema::GetDefaultLocator());
         }
         if (entry.changes & RigExecChangeNormals) {
             leaves.insert(HdDataSourceLocator(

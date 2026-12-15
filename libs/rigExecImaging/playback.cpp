@@ -37,6 +37,7 @@ TF_DEFINE_PRIVATE_TOKENS(
     (normals)
     ((primvarsNormals, "primvars:normals"))
     (extent)
+    ((rigExecVisible, SchemaAttrText::rigExecVisible))
 );
 
 // FNV-1a 64 over the file bytes: the compiled rig digest. Only stability
@@ -529,15 +530,25 @@ RigExecBakedPlayback::EvaluateAndPublishResult(UsdTimeCode time)
         }
     }
     // Property chains' compiled scalar primvars (File.scalar_primvar_chains,
-    // the bridge's GetScalarPrimvarTargets list) as constant float primvars.
+    // the bridge's GetScalarPrimvarTargets list) as constant float primvars,
+    // and rigExec:visible results as visibility.
     for (const RigExecRuntimeScalarPrimvar &scalar :
          _reader->GetScalarPrimvars()) {
         const _OutputPath &output = _ResolveOutputPath(scalar.path);
-        if (!output.ok || !output.isProperty || output.primvar.IsEmpty()) {
+        const bool visibility =
+            output.ok && output.isProperty &&
+            output.name == _playbackTokens->rigExecVisible;
+        if (!output.ok || !output.isProperty ||
+            (output.primvar.IsEmpty() && !visibility)) {
             continue;
         }
         RigExecPublishedPrim &published = snapshot->prims[output.primPath];
         published.assetRoot = _assetRoot;
+        if (visibility) {
+            published.hasVisible = true;
+            published.visible = scalar.value != 0.0f;
+            continue;
+        }
         published.shaderFloats[output.primvar] = scalar.value;
     }
 

@@ -4542,6 +4542,33 @@ class RigExecSkeleton2d "RigExecSkeleton2d" (
     )
 }
 
+class "RigExecVisibilityAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "VisibilityAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """Lets a rig show and hide a Gprim, applied to that Gprim.
+
+    A property mover whose rigExec:moves targets rigExec:visible decides it:
+    zero hides the prim in Hydra, anything else leaves its own visibility
+    standing, so a prim hidden on the stage or by an ancestor stays hidden.
+    It is display output like a computed primvar: the stage's visibility
+    attribute is neither read by the rig nor written.
+
+    Hiding a prim does not by itself stop the movers that deform it, since
+    another operation may read its points. Connect their inputs:enabled to
+    rigExec:visible, with rigExecReadPhase = "final", and a hidden prim is
+    not deformed either."""
+)
+{
+    double rigExec:visible = 1 (
+        doc = """Whether the rig shows this prim, as a property mover's
+        target: zero hides it. The authored value is what the chain starts
+        from; with no mover on it nothing is published."""
+    )
+}
+
 class "RigExecJointGroupAPI" (
     inherits = </APISchemaBase>
     customData = {

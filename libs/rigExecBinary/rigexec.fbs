@@ -1894,6 +1894,7 @@ table File {
   windowed_ops: [WindowedOp] (native_inline);
   /// Format 31: the property chains (indices into property_chains) whose
   /// float or double primvars:* result is published as a constant primvar,
+  /// or whose rigExec:visible result is its prim's visibility,
   /// sorted by target path.
   scalar_primvar_chains: [uint];
   /// Format 33: the stable ids of the file's ordinals. Required from 33.

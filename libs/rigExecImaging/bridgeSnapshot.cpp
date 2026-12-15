@@ -3,6 +3,7 @@
 
 #include "rigExec/api/frameReader.h"
 #include "rigExec/api/rigEvaluator.h"
+#include "rigExecSchema/schemaNames.h"
 
 #include "pxr/base/gf/vec3d.h"
 #include "pxr/base/gf/vec3f.h"
@@ -24,7 +25,8 @@ namespace {
 const std::string primvarsPrefix("primvars:");
 
 TF_DEFINE_PRIVATE_TOKENS(_snapshotTokens,
-                         ((primvarsNormals, "primvars:normals")));
+                         ((primvarsNormals, "primvars:normals"))(
+                             (rigExecVisible, SchemaAttrText::rigExecVisible)));
 
 } // namespace
 
@@ -95,6 +97,11 @@ RigExecBridgeSnapshotBuilder::_Build(const RigExecSnapshotCall &call,
             continue;
         }
         auto &published = snapshot->prims[propertyPath.GetPrimPath()];
+        if (propertyPath.GetNameToken() == _snapshotTokens->rigExecVisible) {
+            published.hasVisible = true;
+            published.visible = value != 0.0f;
+            continue;
+        }
         published.shaderFloats[scalarNames[scalar]] = value;
     }
     const size_t movedCount = frame.GetCount(RigExecFrameDomain::MovedProperty);

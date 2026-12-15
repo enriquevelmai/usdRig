@@ -4674,6 +4674,20 @@ class RigExecSkeleton2d "RigExecSkeleton2d" (
     )
 }
 
+class "RigExecVisibilityAPI" (
+    customData = {
+        string userDocBrief = "Lets a rig show and hide a Gprim, applied to that Gprim."
+    }
+)
+{
+    double rigExec:visible = 1 (
+        customData = {
+            string userDocBrief = """Whether the rig shows this prim, as a property mover's
+        target: zero hides it."""
+        }
+    )
+}
+
 class "RigExecJointGroupAPI" (
     apiSchemas = ["CollectionAPI:members"]
     customData = {
