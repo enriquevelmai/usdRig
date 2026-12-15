@@ -11,6 +11,7 @@
 #include "pxr/base/gf/vec3d.h"
 #include "pxr/base/gf/vec3f.h"
 #include "pxr/base/tf/hash.h"
+#include "pxr/base/tf/stringUtils.h"
 #include "pxr/base/tf/token.h"
 #include "pxr/base/tf/type.h"
 #include "pxr/base/vt/array.h"
@@ -953,6 +954,43 @@ RigExecImagingRegistry::_ResolvePreviewSample(
         }
     }
     return true;
+}
+
+bool
+RigExecImagingRegistry::SetShownGuides(const std::string &packedControlPaths)
+{
+    SdfPathSet shown;
+    for (const std::string &text : TfStringSplit(packedControlPaths, "\n")) {
+        SdfPath path;
+        if (!_ParseOverlayPath(text, &path)) {
+            return false;
+        }
+        if (!path.IsEmpty()) {
+            shown.insert(path);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(_shownGuidesMutex);
+        if (_shownGuides == shown) {
+            return true;
+        }
+        _shownGuides = shown;
+    }
+    // Unlocked, as _AdoptChain sends: the dirties reach scene index
+    // observers, and the results index re-enters this context on a pull.
+    for (const Chain &chain : _BoundChains()) {
+        if (chain.results) {
+            chain.results->SetShownGuides(shown);
+        }
+    }
+    return true;
+}
+
+SdfPathSet
+RigExecImagingRegistry::GetShownGuides() const
+{
+    std::lock_guard<std::mutex> lock(_shownGuidesMutex);
+    return _shownGuides;
 }
 
 void

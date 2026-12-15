@@ -48,7 +48,7 @@ _CustomControlRange(const PXR_NS::VtVec3fArray &points,
 // space. Returns whether it contributed anything at all.
 bool
 _AccumulateGuideBounds(const rigExec::RigExecPublishedPrim &published,
-                       PXR_NS::GfRange3d *range)
+                       PXR_NS::GfRange3d *range, bool shown)
 {
     if (!range) {
         return false;
@@ -110,7 +110,8 @@ _AccumulateGuideBounds(const rigExec::RigExecPublishedPrim &published,
     // index's own predicate whether anything is: an unrecognized
     // shape/drawMode pair synthesizes no prim, and reporting a box for it
     // would frame a host's camera on empty space.
-    if (published.hasControlGuide && published.guideOpacity > 0.0f &&
+    if (published.hasControlGuide &&
+        (published.guideOpacity > 0.0f || shown) &&
         rigExec::RigExecControlGuideIsDrawn(published.controlGuideShape,
                                             published.controlGuideDrawMode)) {
         // Wire curves are drawn with a width, in the guide's own local
@@ -201,7 +202,8 @@ bool
 _AccumulateSubtreeGuideBounds(const rigExec::RigExecImagingSnapshot &snapshot,
                               const PXR_NS::SdfPath &path,
                               const PXR_NS::TfToken &purpose,
-                              PXR_NS::GfRange3d *range)
+                              PXR_NS::GfRange3d *range,
+                              const PXR_NS::SdfPathSet &shown)
 {
     bool any = false;
     // The published set is path-keyed and sorted, so the subtree is one
@@ -211,7 +213,9 @@ _AccumulateSubtreeGuideBounds(const rigExec::RigExecImagingSnapshot &snapshot,
         if (it->second.guidePurpose != purpose) {
             continue;
         }
-        any = _AccumulateGuideBounds(it->second, range) || any;
+        any = _AccumulateGuideBounds(it->second, range,
+                                     shown.count(it->first) != 0) ||
+              any;
     }
     return any;
 }

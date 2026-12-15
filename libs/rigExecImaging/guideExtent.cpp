@@ -620,7 +620,8 @@ _ComputeRigExecGuideExtent(const PXR_NS::UsdGeomBoundable &boundable,
             context ? context->GetStore()->Get() : nullptr) {
         if (snapshot->Describes(prim.GetStage(), time)) {
             found = _AccumulateSubtreeGuideBounds(
-                *snapshot, prim.GetPath(), _ResolvedPurpose(prim), &range);
+                *snapshot, prim.GetPath(), _ResolvedPurpose(prim), &range,
+                context->GetShownGuides());
             if (found) {
                 range =
                     _AssetSpaceToLocal(prim, snapshot->assetRoot, time, range);

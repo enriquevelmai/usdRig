@@ -126,7 +126,9 @@ _GuideBounds(const RigExecImagingRegistry &registry, const char *primPath,
         return 0;
     }
     PXR_NS::GfRange3d range;
-    if (!rigExec::_AccumulateGuideBounds(it->second, &range) ||
+    if (!rigExec::_AccumulateGuideBounds(
+            it->second, &range,
+            registry.GetShownGuides().count(it->first) != 0) ||
         range.IsEmpty()) {
         return 0;
     }
@@ -148,9 +150,11 @@ _AllGuideBounds(const RigExecImagingRegistry &registry, double outMinMax[6])
     PXR_NS::GfRange3d range;
     bool any = false;
     PXR_NS::SdfPath commonAssetRoot;
+    const PXR_NS::SdfPathSet shown = registry.GetShownGuides();
     for (const auto &[path, published] : snapshot->prims) {
         PXR_NS::GfRange3d publishedRange;
-        if (!rigExec::_AccumulateGuideBounds(published, &publishedRange)) {
+        if (!rigExec::_AccumulateGuideBounds(published, &publishedRange,
+                                             shown.count(path) != 0)) {
             continue;
         }
 
@@ -695,6 +699,23 @@ RigExecImaging_SetWeightOverlayForStage(long long stageCacheId,
     }
     return context->SetWeightOverlay(
                weightPrimPath ? std::string(weightPrimPath) : std::string())
+               ? 0
+               : 1;
+}
+
+int
+RigExecImaging_SetShownGuidesForStage(long long stageCacheId,
+                                      const char *packedControlPaths)
+{
+    // Created on demand, as the overlay above: a selection made before the
+    // stage's rig activates reaches its chains when they bind.
+    const RegistryPtr context = _ForStage(stageCacheId, /* create = */ true);
+    if (!context) {
+        return 1;
+    }
+    return context->SetShownGuides(packedControlPaths
+                                       ? std::string(packedControlPaths)
+                                       : std::string())
                ? 0
                : 1;
 }
