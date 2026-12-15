@@ -289,14 +289,15 @@ struct RigExecGpuDeviceRunner::Impl {
     // The delta mush that ends a chain, on the program's output: its passes
     // in order, each reading the buffer the pass before it wrote and writing
     // the other of the two. Returns the buffer the last one wrote.
-    const Storage &DispatchMush(const RigExecGpuDeltaMushLayout &M,
+    const Storage &DispatchMush(const RigExecGpuDeformFrame &frame,
                                 const ChainBuffers &b, uint64_t pointBytes)
     {
+        const RigExecGpuDeltaMushLayout &M = *frame.layout->mush;
         RigExecGpuBinding bindings[kRigExecGpuDeltaMushBindingCount];
         bindings[kRigExecGpuDeltaMushInts] = Bind(b.mushI, b.mushIBytes);
         bindings[kRigExecGpuDeltaMushFloats] = Bind(b.mushF, b.mushFBytes);
         bindings[kRigExecGpuDeltaMushEntering] = Bind(b.out, pointBytes);
-        RigExecGpuDeltaMushUniforms u = M.tables;
+        RigExecGpuDeltaMushUniforms u = RigExecGpuDeformMushUniforms(frame);
         const Storage *source = &b.out, *target = &b.smoothA;
         for (const int32_t pass : M.passes) {
             u.pass = pass;
@@ -346,7 +347,7 @@ struct RigExecGpuDeviceRunner::Impl {
             commands.Dispatch(deform, bindings, kRigExecGpuDeformBindingCount,
                               &u, sizeof u, L.pointCount);
             const Storage &result =
-                mushes ? DispatchMush(*L.mush, b, pointBytes) : b.out;
+                mushes ? DispatchMush(*f, b, pointBytes) : b.out;
             if (pointBytes)
                 commands.Download(result.buffer, 0, job.out, pointBytes);
             commands.Download(b.status.buffer, 0, &statuses[j],

@@ -20,10 +20,11 @@
 namespace rigExec {
 
 /// Fills \p layout with the passes of RigExecApplyDeltaMushWithRestData over
-/// \p restData at \p displacement, blended by \p envelope (one weight per
-/// point, or null at full strength). False, with \p why, for what the passes
-/// do not run: rest data or a displacement the kernel refuses, which fail the
-/// CPU op and are its to report, the corner frame transport, whose
+/// \p restData, blended by \p envelope (one weight per point, or null for
+/// one weight everywhere); the displacement and that weight are each
+/// frame's. False, with \p why, for what the passes do not run: rest data
+/// the kernel refuses, which fail the CPU op and are its to report, the
+/// corner frame transport, whose
 /// per-corner angle weights no vertex frame holds, and constrained steps
 /// under the vertex frame transport, whose Newell normal is not the one the
 /// steps are held along: a vertex has one row of terms.
@@ -31,8 +32,8 @@ template <class Point, class Wide>
 bool
 RigExecBuildGpuDeltaMushLayout(
     const RigExecDeltaMushRestData<Point, Wide> &restData,
-    RigExecReal displacement, const float *envelope,
-    RigExecGpuDeltaMushLayout *layout, const char **why = nullptr)
+    const float *envelope, RigExecGpuDeltaMushLayout *layout,
+    const char **why = nullptr)
 {
     const auto fail = [why](const char *text) {
         if (why)
@@ -41,9 +42,7 @@ RigExecBuildGpuDeltaMushLayout(
     };
     const RigExecDeltaMushSettings &settings = restData.settings;
     const size_t n = restData.rest.size();
-    if (!layout || !restData.validated || !std::isfinite(displacement) ||
-        (settings.smoothing == RigExecDeltaMushSmoothing::Rest &&
-         (displacement < 0 || displacement > 1)))
+    if (!layout || !restData.validated)
         return fail("delta mush rest data");
     if (n > size_t(std::numeric_limits<int32_t>::max()) / 3)
         return fail("delta mush point count");
@@ -138,9 +137,7 @@ RigExecBuildGpuDeltaMushLayout(
     const RigExecTransportRestData<Point, Wide> &transport = restData.transport;
     if (restores) {
         for (size_t i = 0; i < n; ++i) {
-            // The kernel's own detail, a float product.
-            const Point detail = (restData.rest[i] - restData.smoothRest[i]) *
-                                 float(displacement);
+            const Point detail = restData.rest[i] - restData.smoothRest[i];
             if (detail == Point(0))
                 continue;
             int32_t &vertex = ints[size_t(t.vertices) + i];

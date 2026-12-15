@@ -95,6 +95,9 @@ inline constexpr int RigExecGpuRadialFloats = 27;
 ///    staticF offset of one coefficient per entry. frame = [enable, xyz
 ///    posed-minus-rest delta per control point].
 /// Row starts are absolute entry indices into the b and c tables.
+/// Floats a frame holds for the delta mush that ends its chain.
+constexpr uint32_t kRigExecGpuDeformMushFloats = 3;
+
 struct RigExecGpuDeformLayout {
     uint32_t pointCount = 0;
     std::vector<int32_t> ops;
@@ -104,7 +107,8 @@ struct RigExecGpuDeformLayout {
     uint32_t frameFloats = 0;
     /// The delta mush that ends the chain, run on the program's output, or
     /// null. frame[mushFrame] is 1 when it applies this frame and 0 when
-    /// the program's output is the chain's.
+    /// the program's output is the chain's; the two floats after it are the
+    /// frame's displacement and envelope strength.
     std::shared_ptr<const RigExecGpuDeltaMushLayout> mush;
     int32_t mushFrame = -1;
     /// Distinct per built layout, so an executor keys its uploads by it.
@@ -467,8 +471,21 @@ RigExecGpuDeformMushApplies(const RigExecGpuDeformFrame &frame)
     const RigExecGpuDeformLayout &layout = *frame.layout;
     return layout.mush && !layout.mush->passes.empty() &&
            layout.mushFrame >= 0 &&
-           size_t(layout.mushFrame) < frame.frame.size() &&
+           size_t(layout.mushFrame) + kRigExecGpuDeformMushFloats <=
+               frame.frame.size() &&
            frame.frame[size_t(layout.mushFrame)] != 0.0f;
+}
+
+/// The uniform block of the delta mush that ends \p frame's chain, which
+/// applies: its tables at the frame's displacement and envelope strength.
+inline RigExecGpuDeltaMushUniforms
+RigExecGpuDeformMushUniforms(const RigExecGpuDeformFrame &frame)
+{
+    const RigExecGpuDeformLayout &layout = *frame.layout;
+    RigExecGpuDeltaMushUniforms u = layout.mush->tables;
+    u.displacement = frame.frame[size_t(layout.mushFrame) + 1];
+    u.strength = frame.frame[size_t(layout.mushFrame) + 2];
+    return u;
 }
 
 /// The whole chain of \p frame over \p points (pointCount xyz triples,
@@ -479,8 +496,12 @@ RigExecRunGpuDeformChain(const RigExecGpuDeformFrame &frame, float *points)
 {
     const bool ok =
         RigExecRunGpuDeformProgram(frame, points, 0, frame.layout->pointCount);
-    if (RigExecGpuDeformMushApplies(frame))
-        RigExecRunGpuDeltaMush(*frame.layout->mush, points);
+    if (RigExecGpuDeformMushApplies(frame)) {
+        const RigExecGpuDeltaMushUniforms u =
+            RigExecGpuDeformMushUniforms(frame);
+        RigExecRunGpuDeltaMush(*frame.layout->mush, points, u.displacement,
+                               u.strength);
+    }
     return ok;
 }
 

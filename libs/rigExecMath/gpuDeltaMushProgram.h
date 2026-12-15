@@ -78,8 +78,10 @@ enum RigExecGpuDeltaMushVertex : int32_t {
 /// entry; `factors` the step times the vertex's smooth influence (twice
 /// that for length weights); `reciprocals` one over the row's weight sum;
 /// `details` the rest detail as (tangent, bitangent, normal) coordinates in
-/// the rest frame, the displacement applied; `envelope` one weight per
-/// point, or -1 at full strength. `inwardConstraint` and `outwardConstraint`
+/// the rest frame, before the displacement; `envelope` one weight per
+/// point, or -1 for one weight everywhere. `displacement` scales each
+/// detail and `strength` each weight; a frame sets the two as it sets
+/// `pass`, so neither moves the tables. `inwardConstraint` and `outwardConstraint`
 /// are the share a smoothing step loses of its component along the vertex's
 /// normal, the same sum over its row of terms on the points the pass reads,
 /// when it moves against that normal and along it (the builder trades them
@@ -104,6 +106,8 @@ struct RigExecGpuDeltaMushUniforms {
     float collapsedEdgeRatioSq = 0.0f;
     float inwardConstraint = 0.0f;
     float outwardConstraint = 0.0f;
+    float displacement = 1.0f;
+    float strength = 1.0f;
 };
 
 /// What a compiled rig fixes for one chain's delta mush.
@@ -299,7 +303,10 @@ RigExecRunGpuDeltaMushReconstruct(const RigExecGpuDeltaMushView &view,
     for (size_t i = begin; i < end; ++i) {
         const Vec3 kept = At(entering, int32_t(i));
         const Vec3 smooth = At(smoothed, int32_t(i));
-        const int32_t vertex = I[t.vertices + i];
+        // No displacement leaves no detail to restore, as a zero detail.
+        const int32_t vertex = t.displacement == 0.0f
+                                   ? int32_t(kRigExecGpuDeltaMushSmoothed)
+                                   : I[t.vertices + i];
         Vec3 full = kept;
         if (vertex == kRigExecGpuDeltaMushSmoothed) {
             full = smooth;
@@ -316,9 +323,10 @@ RigExecRunGpuDeltaMushReconstruct(const RigExecGpuDeltaMushView &view,
             if (framed) {
                 const Vec3 bitangent = Cross(normal, tangent);
                 const float *detail = F + t.details + 3 * i;
-                const Vec3 rotated =
+                const Vec3 rotated = Mul(
                     Add(Add(Mul(tangent, detail[0]), Mul(bitangent, detail[1])),
-                        Mul(normal, detail[2]));
+                        Mul(normal, detail[2])),
+                    t.displacement);
                 if (Finite(rotated))
                     full = Add(smooth, rotated);
             }
@@ -326,7 +334,8 @@ RigExecRunGpuDeltaMushReconstruct(const RigExecGpuDeltaMushView &view,
         if (!Finite(full))
             full = kept;
         // RigExecBlendEnvelope: the endpoints exactly.
-        const float w = t.envelope < 0 ? 1.0f : F[t.envelope + i];
+        const float w =
+            (t.envelope < 0 ? 1.0f : F[t.envelope + i]) * t.strength;
         Vec3 result = full;
         if (w <= 0.0f)
             result = kept;
@@ -351,13 +360,17 @@ RigExecRunGpuDeltaMushPass(const RigExecGpuDeltaMushView &view, int32_t pass,
 }
 
 /// The delta mush of \p layout over \p points (pointCount xyz triples, in
-/// place), pass by pass as a device runs it.
+/// place) at a frame's \p displacement and envelope \p strength, pass by
+/// pass as a device runs it.
 inline void
-RigExecRunGpuDeltaMush(const RigExecGpuDeltaMushLayout &layout, float *points)
+RigExecRunGpuDeltaMush(const RigExecGpuDeltaMushLayout &layout, float *points,
+                       float displacement = 1.0f, float strength = 1.0f)
 {
     if (layout.passes.empty())
         return;
-    const RigExecGpuDeltaMushView view = RigExecGpuDeltaMushViewOf(layout);
+    RigExecGpuDeltaMushView view = RigExecGpuDeltaMushViewOf(layout);
+    view.tables.displacement = displacement;
+    view.tables.strength = strength;
     const size_t n = size_t(layout.tables.pointCount);
     std::vector<float> current(points, points + 3 * n), next(3 * n);
     for (const int32_t pass : layout.passes) {

@@ -23,6 +23,8 @@ layout(push_constant) uniform RxDeltaMushUniforms {
     float collapsedEdgeRatioSq;
     float inwardConstraint;
     float outwardConstraint;
+    float displacement;
+    float strength;
     uint rxInvocations;
 };
 
@@ -121,7 +123,7 @@ void reconstructPass(int i)
 {
     vec3 kept = enteringAt(i);
     vec3 smoothed = sourceAt(i);
-    int vertex = mushI[oVertices + i];
+    int vertex = displacement == 0.0 ? kSmoothed : mushI[oVertices + i];
     precise vec3 full = kept;
     if (vertex == kSmoothed) {
         full = smoothed;
@@ -135,12 +137,13 @@ void reconstructPass(int i)
         if (framed) {
             vec3 bitangent = cross3(normal, tangent);
             int d = oDetails + 3 * i;
-            precise vec3 rotated = tangent * mushF[d] + bitangent * mushF[d + 1] + normal * mushF[d + 2];
+            precise vec3 detail = tangent * mushF[d] + bitangent * mushF[d + 1] + normal * mushF[d + 2];
+            precise vec3 rotated = detail * displacement;
             if (finite3(rotated)) full = smoothed + rotated;
         }
     }
     if (!finite3(full)) full = kept;
-    float w = oEnvelope < 0 ? 1.0 : mushF[oEnvelope + i];
+    precise float w = (oEnvelope < 0 ? 1.0 : mushF[oEnvelope + i]) * strength;
     precise vec3 result = full;
     if (w <= 0.0) result = kept;
     else if (!(w >= 1.0)) result = kept + (full - kept) * w;

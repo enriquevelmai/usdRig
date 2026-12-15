@@ -1305,7 +1305,9 @@ main()
             Report("delta mush constrained, only smooth",
                    compare({skin, held}));
         }
-        // The mush is layout: a frame that moves the skin builds none.
+        // The mush is layout: a frame that moves the skin builds none, and
+        // neither does one that moves its displacement or the weight of an
+        // envelope that is one weight everywhere.
         std::vector<Revision> chain = {
             skin, mush(Smoothing::Rest, Transport::Triangle, DenseWeights())};
         RigExecGpuDeformTranslation translation;
@@ -1319,11 +1321,26 @@ main()
         chain[1].packet.mushDisplacement = 0.5f;
         Report("delta mush chain new displacement",
                Compare(chain, &translation, true, &sheet));
+        chain[1].packet.mushDisplacement = 0.0f;
+        Report("delta mush chain no displacement",
+               Compare(chain, &translation, true, &sheet));
+        CHECK(translation.LayoutBuilds() == 1);
+        chain[1].packet.mushDisplacement = 0.8f;
+        chain[1].packet.weights = RigExecWeightPacket::Constant(0.75f);
+        Report("delta mush chain one weight",
+               Compare(chain, &translation, true, &sheet));
+        CHECK(translation.LayoutBuilds() == 2);
+        for (const float weight : {0.25f, 0.0f, 1.0f}) {
+            chain[1].packet.weights = RigExecWeightPacket::Constant(weight);
+            Report("delta mush chain new weight",
+                   Compare(chain, &translation, true, &sheet));
+        }
         CHECK(translation.LayoutBuilds() == 2);
 
         // What the passes do not run is refused, and its chain stays on the
         // CPU: corner frames, a computation map, a mush that is not last,
-        // constrained steps under vertex frames.
+        // constrained steps under vertex frames, a displacement the kernel
+        // refuses.
         const auto refused = [&](const std::vector<Revision> &revisions) {
             std::vector<RigExecGpuRevisionInput> inputs;
             for (const Revision &r : revisions) {
@@ -1347,6 +1364,10 @@ main()
             mush(Smoothing::Rest, Transport::Vertex, FullStrength());
         mapped.packet.mushComputationToTarget.SetScale(GfVec3d(1, 2, 1));
         CHECK(refused({skin, mapped}));
+        Revision displaced =
+            mush(Smoothing::Rest, Transport::Vertex, FullStrength());
+        displaced.packet.mushDisplacement = 2.0f;
+        CHECK(refused({skin, displaced}));
         CHECK(refused(
             {mush(Smoothing::Rest, Transport::Vertex, FullStrength()), skin}));
         Revision broken =

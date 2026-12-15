@@ -7,6 +7,7 @@
 #include "rigExecMath/gpuDeltaMushBuild.h"
 #include "rigExecMath/real.h"
 #include "rigExecMath/realConvert.h"
+#include "rigExecSchema/schemaNames.h"
 
 #include "pxr/base/gf/math.h"
 #include "pxr/base/tf/getenv.h"
@@ -142,27 +143,36 @@ struct RigExecGpuDeformTranslation::_Key {
     int order = 0;
     size_t controlCount = 0;
     double dropoff = 0.0;
-    // Delta mush: everything its rest data and its detail are built from.
-    // `kind` says nothing for it; it is the passes after the program.
+    // Delta mush: everything its rest data and its tables are built from.
+    // `kind` says nothing for it; it is the passes after the program. Its
+    // displacement is each frame's, and so is the weight of an envelope
+    // that is one weight everywhere, which `weights` then holds at 1.
     std::vector<GfVec3f> mushRest;
     std::vector<int> mushCounts, mushIndices;
     int mushIterations = 0;
-    float mushStep = 0.0f, mushDistanceWeight = 0.0f, mushDisplacement = 0.0f;
+    float mushStep = 0.0f, mushDistanceWeight = 0.0f;
     bool mushPinBorders = false;
     RigExecDeltaMushSettings mushSettings;
 
+    bool MushHolds(int iterations, float step, float distanceWeight,
+                   bool pinBorders, const RigExecDeltaMushSettings &settings,
+                   const std::vector<GfVec3f> &rest,
+                   const std::vector<int> &counts,
+                   const std::vector<int> &indices) const
+    {
+        return mushIterations == iterations &&
+               std::memcmp(&mushStep, &step, sizeof(float)) == 0 &&
+               std::memcmp(&mushDistanceWeight, &distanceWeight,
+                           sizeof(float)) == 0 &&
+               mushPinBorders == pinBorders && mushSettings == settings &&
+               mushRest == rest && mushCounts == counts &&
+               mushIndices == indices;
+    }
     bool MushHolds(const RigExecMoverParameters &p) const
     {
-        return mushIterations == p.mushIterations &&
-               std::memcmp(&mushStep, &p.mushStep, sizeof(float)) == 0 &&
-               std::memcmp(&mushDistanceWeight, &p.mushDistanceWeight,
-                           sizeof(float)) == 0 &&
-               std::memcmp(&mushDisplacement, &p.mushDisplacement,
-                           sizeof(float)) == 0 &&
-               mushPinBorders == p.mushPinBorders &&
-               mushSettings == p.mushSettings && mushRest == p.restPoints &&
-               mushCounts == p.topologyCounts &&
-               mushIndices == p.topologyIndices;
+        return MushHolds(p.mushIterations, p.mushStep, p.mushDistanceWeight,
+                         p.mushPinBorders, p.mushSettings, p.restPoints,
+                         p.topologyCounts, p.topologyIndices);
     }
 
     bool operator==(const _Key &o) const
@@ -175,17 +185,26 @@ struct RigExecGpuDeformTranslation::_Key {
                knots == o.knots && order == o.order &&
                controlCount == o.controlCount &&
                std::memcmp(&dropoff, &o.dropoff, sizeof(double)) == 0 &&
-               mushIterations == o.mushIterations &&
-               std::memcmp(&mushStep, &o.mushStep, sizeof(float)) == 0 &&
-               std::memcmp(&mushDistanceWeight, &o.mushDistanceWeight,
-                           sizeof(float)) == 0 &&
-               std::memcmp(&mushDisplacement, &o.mushDisplacement,
-                           sizeof(float)) == 0 &&
-               mushPinBorders == o.mushPinBorders &&
-               mushSettings == o.mushSettings && mushRest == o.mushRest &&
-               mushCounts == o.mushCounts && mushIndices == o.mushIndices;
+               MushHolds(o.mushIterations, o.mushStep, o.mushDistanceWeight,
+                         o.mushPinBorders, o.mushSettings, o.mushRest,
+                         o.mushCounts, o.mushIndices);
     }
 };
+
+namespace {
+
+// Whether \p envelope is one weight everywhere, a frame float of a delta
+// mush's passes and no table of theirs.
+bool
+_IsOneWeight(const RigExecWeightPacket &envelope)
+{
+    return envelope.valid &&
+           envelope.representation == rigExec::SchemaValueText::constant &&
+           envelope.values.empty() && envelope.indices.empty() &&
+           envelope.defaultWeight >= 0.0f && envelope.defaultWeight <= 1.0f;
+}
+
+} // namespace
 
 bool
 RigExecGpuDeformSupports(RigExecRevisionOp op, const RigExecMoverParameters &p,
@@ -226,6 +245,11 @@ RigExecGpuDeformSupports(RigExecRevisionOp op, const RigExecMoverParameters &p,
             p.mushSettings.frameTransport ==
                 RigExecDeltaMushFrameTransport::Vertex)
             return _Fail(why, "constrained vertex frame transport");
+        // What the kernel refuses is the CPU op's to report.
+        if (!std::isfinite(p.mushDisplacement) ||
+            (p.mushSettings.smoothing == RigExecDeltaMushSmoothing::Rest &&
+             (p.mushDisplacement < 0.0f || p.mushDisplacement > 1.0f)))
+            return _Fail(why, "delta mush displacement");
         return true;
     default:
         return _Fail(why, "op has no GPU program entry");
@@ -491,6 +515,8 @@ RigExecGpuDeformTranslation::Translate(
         _Key &key = keys[r];
         key.op = in.op;
         key.weights = p.weights;
+        if (in.op == RigExecRevisionOp::DeltaMush && _IsOneWeight(p.weights))
+            key.weights.defaultWeight = 1.0f;
         key.weightsObject = in.weightsObject;
         key.weightsRevision = in.weightsRevision;
         switch (in.op) {
@@ -530,7 +556,6 @@ RigExecGpuDeformTranslation::Translate(
             key.mushIterations = p.mushIterations;
             key.mushStep = p.mushStep;
             key.mushDistanceWeight = p.mushDistanceWeight;
-            key.mushDisplacement = p.mushDisplacement;
             key.mushPinBorders = p.mushPinBorders;
             key.mushSettings = p.mushSettings;
             break;
@@ -562,7 +587,7 @@ RigExecGpuDeformTranslation::Translate(
             RigExecGpuDeltaMushLayout mush;
             mushOk =
                 rest.size() == pointCount &&
-                (RigExecEnvelopeIsFullStrength(p.weights) ||
+                (_IsOneWeight(p.weights) ||
                  p.weights.ResolveAll(pointCount, &envelope)) &&
                 RigExecBuildDeltaMushRestData<RrVec3f, RrVec3r>(
                     rest, key.mushCounts, key.mushIndices, key.mushIterations,
@@ -570,8 +595,8 @@ RigExecGpuDeformTranslation::Translate(
                     RigExecToReal(key.mushDistanceWeight), key.mushSettings,
                     &restData) &&
                 RigExecBuildGpuDeltaMushLayout(
-                    restData, RigExecToReal(key.mushDisplacement),
-                    envelope.empty() ? nullptr : envelope.data(), &mush);
+                    restData, envelope.empty() ? nullptr : envelope.data(),
+                    &mush);
             if (mushOk)
                 layout->mush =
                     std::make_shared<const RigExecGpuDeltaMushLayout>(
@@ -760,8 +785,10 @@ RigExecGpuDeformTranslation::Translate(
             }
             frameFloats += blockFloats;
         }
-        if (mushes)
-            layout->mushFrame = int32_t(frameFloats++);
+        if (mushes) {
+            layout->mushFrame = int32_t(frameFloats);
+            frameFloats += kRigExecGpuDeformMushFloats;
+        }
         layout->frameFloats = frameFloats;
         layout->serial = ++_layoutSerial;
         _layout = std::move(layout);
@@ -787,6 +814,10 @@ RigExecGpuDeformTranslation::_KeyHolds(const _Key &key,
     const bool samePacket = in.weightsObject >= 0 &&
                             key.weightsObject == in.weightsObject &&
                             key.weightsRevision == in.weightsRevision;
+    if (in.op == RigExecRevisionOp::DeltaMush && _IsOneWeight(p.weights))
+        return key.op == in.op && _IsOneWeight(key.weights) &&
+               key.weights.rangePolicy == p.weights.rangePolicy &&
+               key.MushHolds(p);
     if (key.op != in.op || !(samePacket || key.weights == p.weights))
         return false;
     switch (in.op) {
@@ -845,7 +876,10 @@ RigExecGpuDeformTranslation::_FillFrame(
         const RigExecMoverParameters &p = *in.parameters;
         const _Key &key = _keys[r];
         if (key.op == RigExecRevisionOp::DeltaMush) {
-            frame->frame[size_t(L.mushFrame)] = in.applies ? 1.0f : 0.0f;
+            float *mush = frame->frame.data() + L.mushFrame;
+            mush[0] = in.applies ? 1.0f : 0.0f;
+            mush[1] = p.mushDisplacement;
+            mush[2] = _IsOneWeight(p.weights) ? p.weights.defaultWeight : 1.0f;
             continue;
         }
         const int32_t *op = L.ops.data() + r * RigExecGpuOpStride;

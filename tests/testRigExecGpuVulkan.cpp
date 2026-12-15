@@ -535,16 +535,17 @@ FlatPoints(const std::vector<RrVec3f> &points)
     return flat;
 }
 
-// A chain of one linear skin that ends in \p mush.
+// A chain of one linear skin that ends in \p mush, at \p displacement.
 RigExecGpuDeformFrame
-MushChain(uint32_t points, RigExecGpuDeltaMushLayout mush, uint64_t serial)
+MushChain(uint32_t points, RigExecGpuDeltaMushLayout mush, float displacement,
+          uint64_t serial)
 {
     LayoutBuilder b = Builder(points);
     b.Skin(false, 5, 3);
     b.layout->mush =
         std::make_shared<const RigExecGpuDeltaMushLayout>(std::move(mush));
     b.layout->mushFrame = int32_t(b.frame.size());
-    b.frame.push_back(1.0f);
+    b.frame.insert(b.frame.end(), {1.0f, displacement, 1.0f});
     return b.Finish(serial);
 }
 
@@ -579,11 +580,10 @@ TestMush(RigExecGpuDeviceRunner &runner, const char *name, bool vulkan,
     RigExecGpuDeltaMushLayout mush;
     const char *why = "";
     CHECK(RigExecBuildGpuDeltaMushLayout(
-        rest, c.displacement, envelope.empty() ? nullptr : envelope.data(),
-        &mush, &why));
+        rest, envelope.empty() ? nullptr : envelope.data(), &mush, &why));
     const std::vector<float> entering = FlatPoints(mesh.posed);
     std::vector<float> judge = entering;
-    RigExecRunGpuDeltaMush(mush, judge.data());
+    RigExecRunGpuDeltaMush(mush, judge.data(), float(c.displacement));
     const std::vector<float> expected = FlatPoints(cpu);
     float worst = 0.0f;
     for (size_t k = 0; k < judge.size(); ++k)
@@ -601,7 +601,8 @@ TestMush(RigExecGpuDeviceRunner &runner, const char *name, bool vulkan,
     CHECK(worst <= kDeviceTolerance);
 
     // On a device: the chain's program, then the passes.
-    const RigExecGpuDeformFrame frame = MushChain(uint32_t(n), mush, serial);
+    const RigExecGpuDeformFrame frame =
+        MushChain(uint32_t(n), mush, float(c.displacement), serial);
     const std::vector<float> base = FlatPoints(mesh.rest);
     std::vector<float> chainJudge = base;
     CHECK(RigExecRunGpuDeformChain(frame, chainJudge.data()));
@@ -690,15 +691,7 @@ TestMushes(RigExecGpuDeviceRunner &runner, const char *name, bool vulkan)
         mesh.rest, mesh.counts, mesh.indices, 5, 0.5, true, 0.0, corner,
         &rest)));
     RigExecGpuDeltaMushLayout mush;
-    CHECK(
-        !RigExecBuildGpuDeltaMushLayout(rest, RigExecReal(1), nullptr, &mush));
-    // A displacement the kernel refuses is refused here too.
-    corner.frameTransport = Transport::Vertex;
-    CHECK((RigExecBuildDeltaMushRestData<RrVec3f, RrVec3r>(
-        mesh.rest, mesh.counts, mesh.indices, 5, 0.5, true, 0.0, corner,
-        &rest)));
-    CHECK(
-        !RigExecBuildGpuDeltaMushLayout(rest, RigExecReal(2), nullptr, &mush));
+    CHECK(!RigExecBuildGpuDeltaMushLayout(rest, nullptr, &mush));
 }
 
 struct Columns {
