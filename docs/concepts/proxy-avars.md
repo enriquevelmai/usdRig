@@ -41,7 +41,7 @@ authoritative avar a default, as every schema avar has: the evaluator
 falls back along the chain to the nearest attribute that holds a value
 only when the end of the chain holds none.
 
-[proxy_avars.usda](examples/proxy_avars.usda) is a two-joint FK chain
+[proxy_avars.usda](../examples/proxy_avars.usda) is a two-joint FK chain
 whose first control carries `avars:rz` and `avars:ikfk` as proxies of
 another control's.
 
@@ -79,7 +79,7 @@ source.
 ## What is not a proxy
 
 A connection to anything other than an avar of a
-[control](nodes/control.md) is the rig's own wiring, and the avar is
+[control](../nodes/control.md) is the rig's own wiring, and the avar is
 driven, not shared:
 
 - a connection to an operator's output, such as a math node or a solver,
