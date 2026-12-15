@@ -95,6 +95,16 @@ struct RigExecFrozenSamplerMemo {
     /// its activation and dense points. The pinned route serves them; the
     /// burst route keeps its own maps.
     std::vector<std::vector<std::vector<HeldChannel>>> blend;
+    /// What each group of bindings (a ladder, a constraint ...) samples with
+    /// no override and no upstream value standing, in sampling order, as the
+    /// first such pass under this state found it: its `samples` entries in
+    /// groupEntries, or perFrame where one of its reads is its own.
+    struct HeldGroup {
+        size_t begin = 0, end = 0;
+        bool perFrame = true;
+    };
+    std::vector<HeldGroup> groups;
+    std::vector<int32_t> groupEntries;
     /// Recorded digest orders, most recently used first.
     std::array<std::shared_ptr<const RigExecFrameDigestOrder>, 4> orders;
 };
@@ -270,6 +280,59 @@ _SampleThroughMemo(const RigExecFrozenSamplerMemo &memo, int32_t entry,
                   "frozen static read <%s> sampled nothing", key.GetText())) {
         _VerifyServedSample(out->values.back(), fresh.values.back());
     }
+}
+
+// Samples group \p index of the bindings (RigExecFrozenSamplerMemo::groups),
+// which \p read samples binding by binding. With no flag standing (\p plain)
+// a group whose samples are all table entries is served as those entries,
+// without visiting its bindings. Owning thread.
+template <class Read>
+void
+_SampleHeldGroup(RigExecFrozenSamplerMemo *memo, size_t index, bool plain,
+                 RigExecFrameInputs *out, Read &&read)
+{
+    if (!plain) {
+        read(out);
+        return;
+    }
+    if (index < memo->groups.size()) {
+        const RigExecFrozenSamplerMemo::HeldGroup &group = memo->groups[index];
+        if (group.perFrame) {
+            read(out);
+            return;
+        }
+        const size_t first = out->values.size();
+        for (size_t k = group.begin; k < group.end; ++k) {
+            out->values.push_back(
+                memo->samples->samples[size_t(memo->groupEntries[k])]);
+        }
+        if (memo->verify) {
+            RigExecFrameInputs fresh;
+            read(&fresh);
+            if (TF_VERIFY(fresh.values.size() == group.end - group.begin,
+                          "frozen static group samples other bindings")) {
+                for (size_t k = 0; k < fresh.values.size(); ++k) {
+                    _VerifyServedSample(out->values[first + k],
+                                        fresh.values[k]);
+                }
+            }
+        }
+        return;
+    }
+    const size_t first = out->values.size();
+    read(out);
+    RigExecFrozenSamplerMemo::HeldGroup group;
+    group.begin = memo->groupEntries.size();
+    group.perFrame = false;
+    for (size_t k = first; k < out->values.size() && !group.perFrame; ++k) {
+        group.perFrame = out->values[k].staticSample < 0;
+        memo->groupEntries.push_back(out->values[k].staticSample);
+    }
+    if (group.perFrame) {
+        memo->groupEntries.resize(group.begin);
+    }
+    group.end = memo->groupEntries.size();
+    memo->groups.push_back(group);
 }
 
 // _SampleThroughMemo for a read \p memo may hold as \p held.
@@ -1137,6 +1200,8 @@ _FrozenSamplerMemo(const RigExecRigEvaluator &evaluator,
     const auto oldDerivedBase = std::move(memo.derivedBase);
     const auto oldBlend = std::move(memo.blend);
     memo.providerEditSerial = B.providerLeafEditSerial;
+    memo.groups.clear();
+    memo.groupEntries.clear();
     memo.built = true;
     memo.stamp = B.programStamp;
     memo.serial = serial;
@@ -2851,46 +2916,67 @@ _SampleWithPinnedChainBindings(
     }
     _SampleUpstreamConstantAvars(B, &refreshed, overrideFlags, readFlags, time,
                                  &sampled, layer, &memo);
+    // A group's bindings are visited only where one of them is read now.
+    const bool plain =
+        std::find(readFlags.begin(), readFlags.end(), 1) == readFlags.end();
+    size_t group = 0;
+    const auto sampleGroup = [&](const auto &read) {
+        _SampleHeldGroup(&memo, group++, plain, &sampled, read);
+    };
     for (const RigExecBakedProgramImpl::Ladder &ladder : B.ladders) {
-        _VisitLadderInputs(ladder, [&](const auto &input) {
-            _SampleFlaggedBinding(input, &refreshed, readFlags, time, &sampled,
-                                  layer, &memo);
+        sampleGroup([&](RigExecFrameInputs *into) {
+            _VisitLadderInputs(ladder, [&](const auto &input) {
+                _SampleFlaggedBinding(input, &refreshed, readFlags, time, into,
+                                      layer, &memo);
+            });
         });
     }
     for (const auto &operation : B.autoClavicles) {
-        _VisitAutoClavicleInputs(operation, [&](const auto &input) {
-            _SampleFlaggedBinding(input, &refreshed, readFlags, time, &sampled,
-                                  layer, &memo);
+        sampleGroup([&](RigExecFrameInputs *into) {
+            _VisitAutoClavicleInputs(operation, [&](const auto &input) {
+                _SampleFlaggedBinding(input, &refreshed, readFlags, time, into,
+                                      layer, &memo);
+            });
         });
     }
     for (const RigExecBakedProgramImpl::SpaceSwitch &spaceSwitch :
          B.spaceSwitches) {
-        _VisitSpaceSwitchInputs(spaceSwitch, [&](const auto &input) {
-            _SampleFlaggedBinding(input, &refreshed, readFlags, time, &sampled,
-                                  layer, &memo);
+        sampleGroup([&](RigExecFrameInputs *into) {
+            _VisitSpaceSwitchInputs(spaceSwitch, [&](const auto &input) {
+                _SampleFlaggedBinding(input, &refreshed, readFlags, time, into,
+                                      layer, &memo);
+            });
         });
     }
     for (const RigExecBakedProgramImpl::PoseInterpolator &interp :
          B.poseInterpolators) {
-        _VisitInterpolatorInputs(interp, [&](const auto &input) {
-            _SampleFlaggedBinding(input, &refreshed, readFlags, time, &sampled,
-                                  layer, &memo);
+        sampleGroup([&](RigExecFrameInputs *into) {
+            _VisitInterpolatorInputs(interp, [&](const auto &input) {
+                _SampleFlaggedBinding(input, &refreshed, readFlags, time, into,
+                                      layer, &memo);
+            });
         });
     }
     for (const RigExecBakedProgramImpl::Solver &solver : B.solvers) {
-        _SampleSolverBindings(solver, &refreshed, readFlags, time, &sampled,
-                              layer, &memo);
+        sampleGroup([&](RigExecFrameInputs *into) {
+            _SampleSolverBindings(solver, &refreshed, readFlags, time, into,
+                                  layer, &memo);
+        });
     }
     for (const RigExecBakedProgramImpl::Constraint &constraint :
          B.constraints) {
-        _SampleConstraintBindings(constraint, &refreshed, readFlags, time,
-                                  &sampled, layer, &memo);
+        sampleGroup([&](RigExecFrameInputs *into) {
+            _SampleConstraintBindings(constraint, &refreshed, readFlags, time,
+                                      into, layer, &memo);
+        });
     }
     for (size_t o = 0; o < B.weightObjects.size(); ++o) {
         const RigExecBakedProgramImpl::WeightObject &object =
             B.weightObjects[o];
-        _SampleWeightBindings(object, &refreshed, readFlags, time, &sampled,
-                              layer, &memo);
+        sampleGroup([&](RigExecFrameInputs *into) {
+            _SampleWeightBindings(object, &refreshed, readFlags, time, into,
+                                  layer, &memo);
+        });
         _SampleWeightArrays(object, &refreshed, time, &sampled, layer, memo, o,
                             touched, B.verifyFrozenStatic);
     }

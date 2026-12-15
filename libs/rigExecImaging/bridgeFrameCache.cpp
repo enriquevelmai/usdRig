@@ -580,6 +580,10 @@ RigExecBridgeFrameCache::MemoizeLive(const RigExecCacheCall &call,
             return false;
         }
     }
+    // Built before the retained state takes the sampled vector.
+    RigExecFreshProof proof(key.controlDigest, memoUnfolded,
+                            haveInputs ? &memoInputs : nullptr,
+                            &call.overrides);
     bool stored = false;
     {
         RigExecProfileScope scope(_Profiler(call), "Imaging.FrameCachePublish",
@@ -591,8 +595,8 @@ RigExecBridgeFrameCache::MemoizeLive(const RigExecCacheCall &call,
             const RigExecProgramView view = call.evaluator.GetProgramView();
             RigExecRetainedFrameState retainedState =
                 RigExecCaptureRetainedState(
-                    memoInputs, call.overrides, key.compiledRigSignature,
-                    view.ClusterCount(),
+                    std::move(memoInputs), call.overrides,
+                    key.compiledRigSignature, view.ClusterCount(),
                     RigExecCompiledRigConstantDigest(
                         *call.evaluator.GetBakedProgram()));
             auto retained = std::make_shared<RigExecRetainedFrameState>(
@@ -625,9 +629,7 @@ RigExecBridgeFrameCache::MemoizeLive(const RigExecCacheCall &call,
         _freshDigests.clear();
     }
     const double stamped = time.IsDefault() ? 0.0 : time.GetValue();
-    _freshDigests[{time.IsDefault(), stamped}] =
-        RigExecFreshProof(key.controlDigest, memoUnfolded,
-                          haveInputs ? &memoInputs : nullptr, &call.overrides);
+    _freshDigests[{time.IsDefault(), stamped}] = std::move(proof);
     // No override admission here: memoization runs only when no overrides
     // stand (the drag bypass), so the list is always empty. Admission
     // lives on the warming path, which samples under standing overrides.

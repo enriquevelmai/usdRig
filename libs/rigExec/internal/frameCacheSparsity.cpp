@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <map>
 #include <tuple>
+#include <utility>
 
 namespace rigExec {
 
@@ -408,13 +409,13 @@ RigExecFullEvalProvenance(const RigExecBakedProgramImpl &program,
 }
 
 RigExecRetainedFrameState
-RigExecCaptureRetainedState(const RigExecFrameInputs &inputs,
+RigExecCaptureRetainedState(RigExecFrameInputs inputs,
                             const std::vector<RigExecValueOverride> &overrides,
                             uint64_t compiledRigSignature, size_t clusterCount,
                             uint64_t constantDigest)
 {
     RigExecRetainedFrameState state;
-    state.inputs = inputs;
+    state.inputs = std::move(inputs);
     state.overrides = overrides;
     state.compiledRigSignature = compiledRigSignature;
     state.clusterCount = clusterCount;

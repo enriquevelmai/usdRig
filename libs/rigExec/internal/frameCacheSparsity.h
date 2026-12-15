@@ -130,11 +130,12 @@ RigExecEntryProvenance
 RigExecFullEvalProvenance(const RigExecProgramView &program, RigExecTicks time);
 
 /// Captures the retained frame state for a just-evaluated frame: the sampled
-/// inputs and standing overrides by value, plus the compiled rig, the
-/// compiled rig constant digest, and the cluster count the plan checks.
+/// inputs (moved in by a caller done with them) and standing overrides, plus
+/// the compiled rig, the compiled rig constant digest, and the cluster count
+/// the plan checks.
 /// Retains sampled inputs only; evaluation uses the normal frozen workspace.
 RigExecRetainedFrameState
-RigExecCaptureRetainedState(const RigExecFrameInputs &inputs,
+RigExecCaptureRetainedState(RigExecFrameInputs inputs,
                             const std::vector<RigExecValueOverride> &overrides,
                             uint64_t compiledRigSignature, size_t clusterCount,
                             uint64_t constantDigest = 0);
