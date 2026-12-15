@@ -182,6 +182,7 @@ class RigExecUsdviewContainer(PluginContainer):
         self._warmingTimer = None
         self._warmingIdleTimer = None
         self._cacheDisplayTimer = None
+        self._selectionBBoxTimer = None
         self._warmingIdleLastStates = None
         self._warmRangeFrames = []
         self._stripPanel = None
@@ -877,6 +878,8 @@ class RigExecUsdviewContainer(PluginContainer):
             self._ReadPublishedControlFrame, session=self._api)
         ikfkMatch.SetPublishedValuesReader(self._ReadPublishedValues, session=self._api)
         gizmoPreview.SetSink(self._PreviewSink(), session=self._api)
+        gizmoPreview.AddSampleListener(self._OnSelectionBBoxSample)
+        gizmoPreview.AddListener(self._OnSelectionBBoxDrag)
         self._viewportBound = True
 
     def _PreviewSink(self):
@@ -1370,7 +1373,7 @@ class RigExecUsdviewContainer(PluginContainer):
             pass
         try:
             for _name in ("_warmingTimer", "_warmingIdleTimer",
-                          "_cacheDisplayTimer"):
+                          "_cacheDisplayTimer", "_selectionBBoxTimer"):
                 timer = getattr(self, _name, None)
                 if timer is not None:
                     timer.stop()
@@ -1483,6 +1486,7 @@ class RigExecUsdviewContainer(PluginContainer):
         self._SleepWarmingDriver()
         self._ScheduleWarmingFlush()
         self._ScheduleCacheDisplayRefresh()
+        self._ScheduleSelectionBBoxRefresh()
         # A root appears, goes or changes type only by a prim resync; a
         # running rig skips the whole-stage walk on every other edit.
         if self._active and not any(
@@ -1743,6 +1747,63 @@ class RigExecUsdviewContainer(PluginContainer):
                 self._cacheDisplayTimer = timer
             if not timer.isActive():
                 timer.start(0)
+        except Exception:
+            pass
+
+    def _OnSelectionBBoxSample(self, sample):
+        if sample.stage is None or sample.stage == self._api.stage:
+            self._RefreshSelectionBBox()
+
+    def _OnSelectionBBoxDrag(self, pending):
+        # The end of a preview: an aborted drag authors nothing, so no
+        # notice follows it, and the rig is republished after this call.
+        if pending is None:
+            self._ScheduleSelectionBBoxRefresh()
+
+    def _ScheduleSelectionBBoxRefresh(self):
+        # On the next Qt turn, like the cache display: the native notice
+        # handlers run after this listener, and a burst refreshes once.
+        try:
+            from pxr.Usdviewq.qt import QtCore
+            timer = getattr(self, "_selectionBBoxTimer", None)
+            if timer is None:
+                timer = QtCore.QTimer()
+                timer.setSingleShot(True)
+                timer.timeout.connect(self._RefreshSelectionBBox)
+                self._selectionBBoxTimer = timer
+            if not timer.isActive():
+                timer.start(0)
+        except Exception:
+            pass
+
+    def _RefreshSelectionBBox(self):
+        """Recompute the box usdview draws around the selection.
+
+        usdview keeps it (StageView._selectionBBox) from the last selection
+        or frame change and computes it through caches nothing clears on an
+        edit, so the box stays behind through a drag, which authors nothing
+        until the release, and after a commit, an undo or Zero Pose. Only
+        the selection is recomputed: the bound of the whole stage, which
+        StageView.recomputeBBox also takes, is the expensive part and is
+        not drawn while something is selected.
+        """
+        try:
+            controller = getattr(self._api, "_UsdviewApi__appController", None)
+            view = getattr(controller, "_stageView", None)
+            dataModel = self._api.dataModel
+            if view is None or not dataModel.stage:
+                return
+            dataModel._clearCaches()
+            settings = dataModel.viewSettings
+            if not (settings.showBBoxes and
+                    (settings.showAABBox or settings.showOBBox)):
+                return
+            prims = dataModel.selection.getLCDPrims()
+            if len(prims) == 1 and prims[0].IsPseudoRoot():
+                return
+            view._selectionBBox = view.getSelectionBBox()
+            view._selectionBrange = view._selectionBBox.ComputeAlignedRange()
+            view.update()
         except Exception:
             pass
 
