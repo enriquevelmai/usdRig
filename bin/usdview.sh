@@ -11,9 +11,16 @@
 #   which picks how deformers run: on the CPU (the default), on the GPU with
 #   the points read back, or in Storm's own compute shaders. Sets
 #   RIGEXEC_GPU_DEFORM.
+#   --no-build, anywhere, opens the tree as it was last built: no build, only
+#   a warning when a source is newer.
 #
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]:-$0}")/_env.sh"
+NO_BUILD=
+for ARG in "$@"; do
+    shift
+    if [ "$ARG" = "--no-build" ]; then NO_BUILD=1; else set -- "$@" "$ARG"; fi
+done
 if [[ -n "${RIGEXEC_VIZ_ROOT:-}" ]]; then
     export PYTHONPATH="$RIGEXEC_VIZ_ROOT:${PYTHONPATH:-}"
     export PXR_PLUGINPATH_NAME="$PXR_PLUGINPATH_NAME:$RIGEXEC_VIZ_ROOT/usdview"
@@ -39,7 +46,11 @@ export PYTHONPATH="$RIG/plugin/shapeEditor:${PYTHONPATH:-}"
 
 rigexec_require_python
 rigexec_require_usd "$USDVIEW"
-rigexec_build
+if [ -n "$NO_BUILD" ]; then
+    "$PY" "$RIG/bin/_stale_build.py" "$RIG" "$_RIGEXEC_BUILD"
+else
+    rigexec_build
+fi
 rigexec_register_usdnoodles
 
 # Rewritten every run rather than kept, so an edited or truncated leftover

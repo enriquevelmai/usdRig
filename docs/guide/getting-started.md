@@ -95,6 +95,10 @@ throw `std::runtime_error`.
     bin/usdview.sh examples/biped/Biped_stack.usda
     ```
 
+Both launchers build the tree first, so what opens is what the sources say.
+`--no-build` opens it as it was last built, with a warning when a source is
+newer than the libraries.
+
 The plugins activate on their own for any stage carrying a `RigExecRoot` and
 re-evaluate on every timeline change. Everything RigExec adds to `usdview`
 lives under the **RigExec** menu.

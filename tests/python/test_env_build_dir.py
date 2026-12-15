@@ -16,7 +16,9 @@ environment back:
     loader variables in the environment;
   * rigexec_build builds a configured tree, default or selected, with
     cmake --build <tree> (a fake cmake records its arguments), and exits 1
-    with an error when that build fails.
+    with an error when that build fails;
+  * the launchers' --no-build (bin/_stale_build.py) names a source newer
+    than the built libraries, and nothing else. This one runs anywhere.
 
 Needs bash; macOS or Linux. Usage: test_env_build_dir.py
 """
@@ -28,6 +30,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(REPO, "bin"))
+import _stale_build
 ENV_SH = os.path.join(REPO, "bin", "_env.sh")
 
 _failures = []
@@ -293,8 +297,46 @@ def _TestBuild():
     _groups += 1
 
 
+def _TestStale():
+    global _groups
+    rig = tempfile.mkdtemp(prefix="rigexec-envtest-")
+    try:
+        build = os.path.join(rig, "build")
+
+        def Write(path, changed):
+            path = os.path.join(rig, *path.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").close()
+            os.utime(path, (changed, changed))
+            return path
+
+        source = Write("libs/rigExec/a.cpp", 100)
+        _Check(_stale_build.stale_source(rig, build) == "",
+               "stale: no build tree")
+        Write("build/rigExec.dll", 200)
+        Write("build/rigExecMath.dll", 90)
+        Write("libs/rigExec/notes.md", 900)
+        Write("build/generated.cpp", 900)
+        _Check(_stale_build.stale_source(rig, build) is None,
+               "stale: a tree that is up to date")
+        for path in ("libs/rigExec/b.h", "CMakeLists.txt"):
+            newer = Write(path, 300)
+            _Check(_stale_build.stale_source(rig, build) == newer,
+                   "stale: %s is newer" % path)
+            os.utime(newer, (100, 100))
+        _Check(os.path.exists(source), "stale: the sources are only read")
+    finally:
+        shutil.rmtree(rig, ignore_errors=True)
+    _groups += 1
+
+
 def main():
-    if not shutil.which("bash"):
+    _TestStale()
+    if os.name == "nt" or not shutil.which("bash"):
+        for failure in _failures:
+            print("FAIL: %s" % failure)
+        if _failures:
+            return 1
         print("SKIP: no bash")
         return 0
     _TestUnset()
