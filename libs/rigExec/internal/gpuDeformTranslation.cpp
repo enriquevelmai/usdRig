@@ -736,11 +736,15 @@ RigExecGpuDeformTranslation::_FillFrame(
     frame->frame.assign(L.frameFloats, 0.0f);
     for (size_t r = 0; r < revisions.size(); ++r) {
         const RigExecGpuRevisionInput &in = revisions[r];
+        // A disabled member leaves its block zero, which is off: the frame of
+        // a chain switched off then stands still, and the device is not run.
+        if (!in.applies)
+            continue;
         const RigExecMoverParameters &p = *in.parameters;
         const _Key &key = _keys[r];
         const int32_t *op = L.ops.data() + r * RigExecGpuOpStride;
         float *block = frame->frame.data() + op[RigExecGpuOpFrameField];
-        bool applies = in.applies && key.staticOk;
+        bool applies = key.staticOk;
         switch (key.kind) {
         case RigExecGpuOpKind::Matrix:
             _PutAffine(p.transform, block + 1);
