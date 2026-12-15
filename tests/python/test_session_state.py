@@ -1246,6 +1246,8 @@ def TestContainerPerSession():
         api.dataModel.stage = None
         api.dataModel.signalStageReplaced = _Signal()
         api.dataModel.currentFrameChanged = _Signal()
+        api.dataModel.selection = type("Selection", (), {})()
+        api.dataModel.selection.signalPrimSelectionChanged = _Signal()
         return api
 
     windowA, windowB = QtWidgets.QMainWindow(), QtWidgets.QMainWindow()
