@@ -992,15 +992,15 @@ private:
     /// with _mutex held.
     void _CancelGenerationTimesLocked(const SdfPath &rig);
 
-    /// Path-scoped retirement for one session's patch/stamp-bump edit:
-    /// maps the notice to dirty clusters through the
-    /// session's compiled rig index, partitions completions by entry provenance
-    /// (clean entries stand or carry, dirty ones retire), purges ONLY the
-    /// affected/carried/queued times, retires intersecting proofs, and
-    /// records lane-c frames for the next trigger. \p patchedPaths is the
-    /// evaluator's exact patched set (Patched only; empty otherwise).
-    /// Falls back to _CancelGenerationTimesLocked when the session has no
-    /// program or no usable index. Call with _mutex held.
+    /// Path-scoped retirement for one session's patch/stamp-bump edit: maps
+    /// the notice to dirty clusters through the session's compiled rig index,
+    /// partitions completions by entry provenance (clean entries stand or
+    /// carry, dirty ones retire, and those an earlier edit retired stay
+    /// retired), purges ONLY the affected/carried/queued times, retires
+    /// intersecting proofs, and records lane-c frames for the next trigger. \p
+    /// patchedPaths is the evaluator's exact patched set (Patched only; empty
+    /// otherwise). Falls back to _CancelGenerationTimesLocked when the session
+    /// has no program or no usable index. Call with _mutex held.
     void _RetireAllTimesLocked(RigSession &session,
                                const UsdNotice::ObjectsChanged &notice,
                                const std::vector<UsdTimeCode> &inFlight);

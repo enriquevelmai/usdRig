@@ -117,6 +117,16 @@ RigExecWarmFrameIndex::NoteDirtied(const SdfPath &rig, double timeValue)
     found->second.dirty = true;
 }
 
+bool
+RigExecWarmFrameIndex::IsDirtied(const SdfPath &rig, double timeValue) const
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    const auto found =
+        _frames.find(std::make_pair(rig, RigExecNearestTicks(timeValue)));
+    return found != _frames.end() && found->second.hasCompletion &&
+           found->second.dirty;
+}
+
 std::vector<UsdTimeCode>
 RigExecWarmFrameIndex::CompletedTimes(const SdfPath &rig) const
 {
