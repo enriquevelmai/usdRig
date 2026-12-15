@@ -1637,7 +1637,7 @@ struct RigExecBakedSolver : RigExecSolverRecord {
     RigExecBakedInput<float> stretch, softness, pin, softDistance, limbTwist;
     RigExecBakedInput<double> upperScale, lowerScale;
     // SpringIk. Its root, effector and pole ride on `root`, `end` and
-    // `pole`, and its four rests are the joint rests.
+    // `pole`, and the rests of its joints, four or more, are the joint rests.
     RigExecBakedInput<float> springBias, springMaxReach;
     /// rigExec:spaceMatrix: an explicit factor, composed after the
     /// space prim below.

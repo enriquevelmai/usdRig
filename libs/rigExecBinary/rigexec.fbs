@@ -685,8 +685,8 @@ table Solver {
   /// cross_domain_reads row its driver points resolve through, else -1.
   ribbon_points_read: int = -1;
   /// Format 78: a RigExecSpringIk's inputs:bias and inputs:maxReach. Its
-  /// root, effector and pole are root, end and pole, and its four rests
-  /// are joint_rests.
+  /// root, effector and pole are root, end and pole, and the rests of
+  /// its joints, four or more, are joint_rests.
   spring_bias: Input;
   spring_max_reach: Input;
 }

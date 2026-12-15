@@ -1750,8 +1750,8 @@ PYBIND11_MODULE(_rigexec, m)
 
     py::class_<rigExec::RigExecSpringIkHandle, rigExec::RigExecSolverHandle>(
         m, "SpringIk",
-        "Spring IK: a planar solve over four ordered joints whose two inner "
-        "joints share the bend.")
+        "Spring IK: a planar solve over four ordered joints or more whose "
+        "inner joints share the bend.")
         .def(
             "set_root_control",
             [](rigExec::RigExecSpringIkHandle &h, py::object p) {

@@ -539,9 +539,9 @@ RigExecSpringIkSpaceFactorsKernel(const std::array<Double, 4> *restPoints,
 }
 
 /// Spring IK: a planar chain of three bones or more, as its root, inner and
-/// end frames into \p out (\p jointCount of them, the rests in \p rest). The chain
-/// keeps the plane it has at rest, carried onto the plane of the root, the
-/// goal and the pole, and each joint keeps its rest orientation, turned
+/// end frames into \p out (\p jointCount of them, the rests in \p rest). The
+/// chain keeps the plane it has at rest, carried onto the plane of the root,
+/// the goal and the pole, and each joint keeps its rest orientation, turned
 /// about that plane's normal. With no \p poleFrame, or one on the root's
 /// line to the goal, the plane is the root rest's own.
 ///
@@ -565,9 +565,9 @@ RigExecSpringIkSpaceFactorsKernel(const std::array<Double, 4> *restPoints,
 /// measured in \p space. A joint straight at rest bends against the joint
 /// before it, the first inner one towards the pole. \p twistRadians turns
 /// the plane about the root's line to the goal, as the two-bone IK's
-/// twist. The end copies the effector at the solved end position. Fewer than four joints, a
-/// coincident goal with a degenerate root aim, or a rest chain without
-/// length, return the inputs flagged degenerate.
+/// twist. The end copies the effector at the solved end position. Fewer than
+/// four joints, a coincident goal with a degenerate root aim, or a rest chain
+/// without length, return the inputs flagged degenerate.
 template <class Double, class F, class M, class W>
 void
 RigExecSolveSpringIkKernel(const F &rootFrame, const F &effectorFrame,
