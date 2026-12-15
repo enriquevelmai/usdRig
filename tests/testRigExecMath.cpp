@@ -822,9 +822,9 @@ TestSpringIkNode()
             same(RigExecSolveSpringIk(root, effector, &pole, legRests, unspaced,
                                       weights, bias, 0.95, 0.0),
                  want);
-        const auto weighted = RigExecSolveSpringIk(
-            root, effector, &pole, legRests, unspaced, {1.0, 0.0}, bias, 0.95,
-            0.0);
+        const auto weighted =
+            RigExecSolveSpringIk(root, effector, &pole, legRests, unspaced,
+                                 {1.0, 0.0}, bias, 0.95, 0.0);
         CHECK(std::abs(SpringBend(weighted, 2) -
                        std::acos(6.0 / std::sqrt(13.0 * 11.25))) <
               RigExecTestTol::Loose);
@@ -847,9 +847,9 @@ TestSpringIkNode()
         const auto solve = [&](double reach, const std::vector<double> &weights,
                                double twist = 0.0, bool poled = true) {
             effector.points = RestAt(end * reach);
-            return RigExecSolveSpringIk(root, effector,
-                                        poled ? &pole : nullptr, rests,
-                                        unspaced, weights, 0.5, 1.0, twist);
+            return RigExecSolveSpringIk(root, effector, poled ? &pole : nullptr,
+                                        rests, unspaced, weights, 0.5, 1.0,
+                                        twist);
         };
         const std::vector<float> evenFloats(bones - 1, 1.0f);
         const std::vector<double> even(bones - 1, 1.0);

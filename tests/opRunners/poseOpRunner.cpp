@@ -289,10 +289,10 @@ RigExecReferenceSolve(const RigExecSolverRecord &s,
                                       RigExecToRr(input.space).points, &delta))
                 space = RigExecToGf(delta) * space;
         }
-        const auto frames = RigExecSolveSpringIk(
-            input.root, input.end, &input.pole, rests, space,
-            s.springBendWeights, input.springBias, input.springMaxReach,
-            input.limbTwist);
+        const auto frames =
+            RigExecSolveSpringIk(input.root, input.end, &input.pole, rests,
+                                 space, s.springBendWeights, input.springBias,
+                                 input.springMaxReach, input.limbTwist);
         output->frames.assign(frames.begin(), frames.end());
         output->rests.assign(rests.begin(), rests.end());
         return true;

@@ -834,18 +834,16 @@ RigExecSolveSpringIkKernel(const F &rootFrame, const F &effectorFrame,
                            RigExecReal twistRadians, F *out)
 {
     if (jointCount >= 4 && weightCount == jointCount - 2)
-        return RigExecSolveSpringIkKernel(rootFrame, effectorFrame, poleFrame,
-                                          rest, jointCount, space, weights,
-                                          weightCount, maxReach, out,
-                                          twistRadians);
+        return RigExecSolveSpringIkKernel(
+            rootFrame, effectorFrame, poleFrame, rest, jointCount, space,
+            weights, weightCount, maxReach, out, twistRadians);
     const RigExecScratch b = RigExecScratch(bias);
     const RigExecScratch share =
         std::isfinite(b) ? std::min(std::max(b, 0.0), 1.0) : 0.5;
     const RigExecScratch shared[2] = {1.0 + share, 2.0 - share};
-    RigExecSolveSpringIkKernel(rootFrame, effectorFrame, poleFrame, rest,
-                               jointCount, space, shared,
-                               size_t(jointCount == 4 ? 2 : 0), maxReach, out,
-                               twistRadians);
+    RigExecSolveSpringIkKernel(
+        rootFrame, effectorFrame, poleFrame, rest, jointCount, space, shared,
+        size_t(jointCount == 4 ? 2 : 0), maxReach, out, twistRadians);
 }
 
 } // namespace rigExec

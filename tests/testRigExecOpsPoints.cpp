@@ -4275,9 +4275,9 @@ TestChainSolvers()
                     root, effector, poled ? &pole : nullptr, gfRests, gfSpace,
                     gfWeights, bias, maxReach, twist);
                 std::vector<const RigExecPortHandle *> ports = {
-                    &SpringIkRoot(),  &SpringIkEffector(),
-                    &SpringIkRests(), &SpringIkSpace(),
-                    &SpringIkBias(),  &SpringIkMaxReach(),
+                    &SpringIkRoot(),        &SpringIkEffector(),
+                    &SpringIkRests(),       &SpringIkSpace(),
+                    &SpringIkBias(),        &SpringIkMaxReach(),
                     &SpringIkBendWeights(), &SpringIkTwist()};
                 std::vector<const void *> values = {
                     &r, &e, &rests, &space, &bias, &maxReach, &weights, &twist};

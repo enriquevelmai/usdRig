@@ -534,9 +534,9 @@ SpringRecord(size_t bones = 3)
                     Axes(RestAt(GfVec3d(0.2, -5.2, 0), -4)),
                     Axes(RestAt(GfVec3d(1.0, -7.0, 0.1), 15))};
     for (size_t i = 3; i < bones; ++i)
-        s.jointRests.push_back(Axes(RestAt(
-            GfVec3d(i % 2 ? 0.1 : 1.2, -7.0 - 2.2 * double(i - 2), 0.05),
-            5.0 * double(i))));
+        s.jointRests.push_back(Axes(
+            RestAt(GfVec3d(i % 2 ? 0.1 : 1.2, -7.0 - 2.2 * double(i - 2), 0.05),
+                   5.0 * double(i))));
     return s;
 }
 
@@ -578,8 +578,8 @@ TestSpringIk()
             RigExecPoseOpRunner chainRunner;
             RigExecSolverRecord chain = SpringRecord(bones);
             for (size_t j = 0; j < weights; ++j)
-                chain.springBendWeights.push_back(j == 1 ? 0.0
-                                                         : 1.0 + 0.5 * double(j));
+                chain.springBendWeights.push_back(
+                    j == 1 ? 0.0 : 1.0 + 0.5 * double(j));
             for (const GfVec3d &goal :
                  {GfVec3d(0.5, -3.0, 1.0), GfVec3d(1.5, -9.5, -0.5),
                   GfVec3d(2.0, -30.0, 1.0)})
