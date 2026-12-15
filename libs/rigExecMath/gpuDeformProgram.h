@@ -7,6 +7,10 @@
 // uploaded once; a frame holds what moves (matrices, palettes, sample
 // scales, control-point deltas, enable flags), a few kilobytes.
 //
+// A chain that ends in a delta mush carries it beside the program, as the
+// passes a device runs on the program's output (gpuDeltaMushProgram.h): a
+// mush reads its neighbours, which no entry here can.
+//
 // Header-only and USD-free: the evaluators, the GPU executors and the
 // shader generator share this one definition. Float arithmetic throughout,
 // which is what a GPU runs; the CPU kernels it is judged against work in
@@ -15,6 +19,7 @@
 #define RIGEXEC_MATH_GPU_DEFORM_PROGRAM_H
 
 #include "rigExecMath/epsilons.h"
+#include "rigExecMath/gpuDeltaMushProgram.h"
 
 #include <cmath>
 #include <cstddef>
@@ -97,6 +102,11 @@ struct RigExecGpuDeformLayout {
     std::vector<int32_t> staticI;
     /// Floats a frame of this layout holds.
     uint32_t frameFloats = 0;
+    /// The delta mush that ends the chain, run on the program's output, or
+    /// null. frame[mushFrame] is 1 when it applies this frame and 0 when
+    /// the program's output is the chain's.
+    std::shared_ptr<const RigExecGpuDeltaMushLayout> mush;
+    int32_t mushFrame = -1;
     /// Distinct per built layout, so an executor keys its uploads by it.
     uint64_t serial = 0;
 
@@ -123,7 +133,8 @@ struct RigExecGpuDeformJob {
     uint64_t baseVersion = 0;
     /// pointCount xyz triples, written by the run.
     float *out = nullptr;
-    /// Set by the run: the program ran and no skin blend was degenerate.
+    /// Set by the run: the program and the passes of its delta mush ran and
+    /// no skin blend was degenerate.
     bool ok = false;
 };
 
@@ -446,6 +457,30 @@ RigExecRunGpuDeformProgram(const RigExecGpuDeformFrame &frame, float *points,
     bool ok = true;
     for (size_t i = begin; i < end; ++i)
         ok = RigExecRunGpuDeformPoint(view, i, points + 3 * i) && ok;
+    return ok;
+}
+
+/// Whether the delta mush that ends \p frame's chain runs this frame.
+inline bool
+RigExecGpuDeformMushApplies(const RigExecGpuDeformFrame &frame)
+{
+    const RigExecGpuDeformLayout &layout = *frame.layout;
+    return layout.mush && !layout.mush->passes.empty() &&
+           layout.mushFrame >= 0 &&
+           size_t(layout.mushFrame) < frame.frame.size() &&
+           frame.frame[size_t(layout.mushFrame)] != 0.0f;
+}
+
+/// The whole chain of \p frame over \p points (pointCount xyz triples,
+/// updated in place): its program, then the passes of its delta mush. What
+/// a device run of the chain is judged against.
+inline bool
+RigExecRunGpuDeformChain(const RigExecGpuDeformFrame &frame, float *points)
+{
+    const bool ok =
+        RigExecRunGpuDeformProgram(frame, points, 0, frame.layout->pointCount);
+    if (RigExecGpuDeformMushApplies(frame))
+        RigExecRunGpuDeltaMush(*frame.layout->mush, points);
     return ok;
 }
 

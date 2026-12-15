@@ -1,0 +1,137 @@
+#version 450
+layout(local_size_x_id = 0) in;
+layout(std430, binding = 0) readonly buffer RxMushI { int mushI[]; };
+layout(std430, binding = 1) readonly buffer RxMushF { float mushF[]; };
+layout(std430, binding = 2) readonly buffer RxEntering { float entering[]; };
+layout(std430, binding = 3) readonly buffer RxSource { float source[]; };
+layout(std430, binding = 4) writeonly buffer RxTarget { float target[]; };
+layout(push_constant) uniform RxDeltaMushUniforms {
+    int pointCount;
+    int pass;
+    int smoothing;
+    int oRows;
+    int oNeighbors;
+    int oTermRows;
+    int oTerms;
+    int oFrameNeighbors;
+    int oVertices;
+    int oWeights;
+    int oFactors;
+    int oReciprocals;
+    int oDetails;
+    int oEnvelope;
+    float collapsedEdgeRatioSq;
+    uint rxInvocations;
+};
+
+const int kSmooth = 0, kReconstruct = 1;
+const int kTableWeights = 0, kLengthWeights = 1;
+const int kFrame = 0, kSmoothed = 1, kKept = 2;
+
+vec3 sourceAt(int i) { return vec3(source[3 * i], source[3 * i + 1], source[3 * i + 2]); }
+vec3 enteringAt(int i) { return vec3(entering[3 * i], entering[3 * i + 1], entering[3 * i + 2]); }
+void put(int i, vec3 p) { target[3 * i] = p.x; target[3 * i + 1] = p.y; target[3 * i + 2] = p.z; }
+
+float dot3(vec3 a, vec3 b)
+{
+    precise float r = a.x * b.x + a.y * b.y + a.z * b.z;
+    return r;
+}
+
+vec3 cross3(vec3 a, vec3 b)
+{
+    precise vec3 r = vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+    return r;
+}
+
+// By the bits: a compiler may assume no NaN reaches an isnan.
+bool finite1(float v) { return (floatBitsToUint(v) & 0x7f800000u) != 0x7f800000u; }
+bool finite3(vec3 p) { return finite1(p.x) && finite1(p.y) && finite1(p.z); }
+
+bool normalize3(inout vec3 v)
+{
+    precise float len = sqrt(dot3(v, v));
+    if (!(len > 0.0) || !finite1(len)) return false;
+    precise float inv = 1.0 / len;
+    precise vec3 r = v * inv;
+    v = r;
+    return true;
+}
+
+void smoothPass(int i)
+{
+    int first = mushI[oRows + i];
+    int last = mushI[oRows + i + 1];
+    vec3 p = sourceAt(i);
+    if (first == last) { put(i, p); return; }
+    float factor = mushF[oFactors + i];
+    precise vec3 sum = vec3(0.0);
+    if (smoothing == kLengthWeights) {
+        precise float total = 0.0;
+        for (int e = first; e < last; ++e) {
+            precise vec3 edge = sourceAt(mushI[oNeighbors + e]) - p;
+            precise float len = sqrt(dot3(edge, edge));
+            sum += edge * len;
+            total += len;
+        }
+        precise float divisor = total * float(last - first);
+        precise vec3 moved = p;
+        if (divisor > 1.1920929e-06) {
+            precise float k = factor / divisor;
+            moved = p + sum * k;
+        }
+        put(i, moved);
+        return;
+    }
+    for (int e = first; e < last; ++e)
+        sum += sourceAt(mushI[oNeighbors + e]) * mushF[oWeights + e];
+    precise vec3 mean = sum * mushF[oReciprocals + i];
+    precise vec3 moved = p + (mean - p) * factor;
+    put(i, moved);
+}
+
+void reconstructPass(int i)
+{
+    vec3 kept = enteringAt(i);
+    vec3 smoothed = sourceAt(i);
+    int vertex = mushI[oVertices + i];
+    precise vec3 full = kept;
+    if (vertex == kSmoothed) {
+        full = smoothed;
+    } else if (vertex == kFrame) {
+        precise vec3 normal = vec3(0.0);
+        int end = mushI[oTermRows + i + 1];
+        for (int e = mushI[oTermRows + i]; e < end; ++e) {
+            int term = oTerms + 3 * e;
+            vec3 origin = sourceAt(mushI[term]);
+            precise vec3 ea = sourceAt(mushI[term + 1]) - origin;
+            precise vec3 eb = sourceAt(mushI[term + 2]) - origin;
+            normal += cross3(ea, eb);
+        }
+        precise vec3 edge = sourceAt(mushI[oFrameNeighbors + i]) - smoothed;
+        bool framed = normalize3(normal);
+        precise vec3 tangent = edge - normal * dot3(edge, normal);
+        framed = framed && !(dot3(tangent, tangent) <= dot3(edge, edge) * collapsedEdgeRatioSq);
+        framed = framed && normalize3(tangent);
+        if (framed) {
+            vec3 bitangent = cross3(normal, tangent);
+            int d = oDetails + 3 * i;
+            precise vec3 rotated = tangent * mushF[d] + bitangent * mushF[d + 1] + normal * mushF[d + 2];
+            if (finite3(rotated)) full = smoothed + rotated;
+        }
+    }
+    if (!finite3(full)) full = kept;
+    float w = oEnvelope < 0 ? 1.0 : mushF[oEnvelope + i];
+    precise vec3 result = full;
+    if (w <= 0.0) result = kept;
+    else if (!(w >= 1.0)) result = kept + (full - kept) * w;
+    put(i, result);
+}
+
+void main()
+{
+    int i = int(gl_GlobalInvocationID.x);
+    if (i >= pointCount) return;
+    if (pass == kSmooth) smoothPass(i);
+    else reconstructPass(i);
+}

@@ -1,0 +1,344 @@
+// A delta mush as the passes a device runs after a chain's per-vertex
+// program (gpuDeformProgram.h): the layout a GPU kernel and the CPU judge
+// below both interpret, pass by pass.
+//
+// A delta mush reads its neighbours and iterates, so it is no program entry:
+// it is an ordered list of passes, each reading the points the pass before
+// it wrote and the points that entered the mush. Today that list is one
+// smoothing pass per iteration, then one reconstruct pass that builds every
+// vertex's posed frame, restores the rest detail in it and blends against
+// the entering points; the list is data, so another pass or another
+// algorithm's passes take their place in it. Every pass writes one point per
+// thread and reads only what the pass before it wrote, so the passes are
+// Jacobi steps: a vertex's normal is gathered from its own corner terms,
+// never scattered into its neighbours.
+// The layout holds what a compiled rig fixes (the smoothing table, the corner
+// terms, the rest detail already projected on the rest frames, the envelope)
+// and is uploaded once; nothing of it moves per frame.
+//
+// Header-only and USD-free, float arithmetic throughout, like the program it
+// follows. The smoothing of the rest and simple modes is adds, subtracts and
+// multiplies alone, so a device that rounds those correctly agrees with the
+// judge bit for bit; the length-weighted smoothing and the reconstruct pass
+// take a square root and a divide, so they agree to a tolerance. The CPU
+// kernel (deltaMushKernel.h) divides where this multiplies by a reciprocal
+// stored in the layout, so the judge agrees with it to a tolerance too.
+#ifndef RIGEXEC_MATH_GPU_DELTA_MUSH_PROGRAM_H
+#define RIGEXEC_MATH_GPU_DELTA_MUSH_PROGRAM_H
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <vector>
+
+namespace rigExec {
+
+/// The pass a delta mush dispatch runs. Values are part of the GLSL
+/// contract (shaders/deltaMush.comp): append, never renumber.
+enum RigExecGpuDeltaMushPass : int32_t {
+    kRigExecGpuDeltaMushSmooth = 0,
+    kRigExecGpuDeltaMushReconstruct = 1
+};
+
+/// How a smoothing pass weighs a vertex's neighbours. Values are part of
+/// the GLSL contract.
+enum RigExecGpuDeltaMushSmoothing : int32_t {
+    /// The table's weights, their sum's reciprocal stored per vertex: the
+    /// rest mode's edge weights, or ones for the simple mode.
+    kRigExecGpuDeltaMushTableWeights = 0,
+    /// The current edge lengths, measured in the pass.
+    kRigExecGpuDeltaMushLengthWeights = 1
+};
+
+/// What the reconstruct pass does at a vertex. Values are part of the GLSL
+/// contract.
+enum RigExecGpuDeltaMushVertex : int32_t {
+    /// The detail goes through the vertex's posed frame.
+    kRigExecGpuDeltaMushFrame = 0,
+    /// No detail to restore (a zero detail needs no frame, and a mush that
+    /// only smooths has none): the smoothed point is the result.
+    kRigExecGpuDeltaMushSmoothed = 1,
+    /// No rest frame: the vertex keeps its entering position.
+    kRigExecGpuDeltaMushKept = 2
+};
+
+/// Where the tables of a delta mush lie in its two arrays, and what its
+/// passes read beside them. It is the kernel's uniform block as it stands,
+/// `pass` aside, which each dispatch sets.
+///
+/// In `ints`: `rows` holds pointCount + 1 starts into `neighbors`, a pinned
+/// or neighbourless vertex an empty row; `termRows` pointCount + 1 starts
+/// into `terms`, three vertex ids (o, a, b) per term, a vertex's posed normal
+/// the sum of cross(p[a] - p[o], p[b] - p[o]) over its row; `frameNeighbors`
+/// the vertex whose edge gives the tangent; `vertices` a
+/// RigExecGpuDeltaMushVertex each. In `floats`: `weights` one per neighbour
+/// entry; `factors` the step times the vertex's smooth influence (twice
+/// that for length weights); `reciprocals` one over the row's weight sum;
+/// `details` the rest detail as (tangent, bitangent, normal) coordinates in
+/// the rest frame, the displacement applied; `envelope` one weight per
+/// point, or -1 at full strength.
+struct RigExecGpuDeltaMushUniforms {
+    int32_t pointCount = 0;
+    int32_t pass = kRigExecGpuDeltaMushSmooth;
+    int32_t smoothing = kRigExecGpuDeltaMushTableWeights;
+    int32_t rows = 0;
+    int32_t neighbors = 0;
+    int32_t termRows = 0;
+    int32_t terms = 0;
+    int32_t frameNeighbors = 0;
+    int32_t vertices = 0;
+    int32_t weights = 0;
+    int32_t factors = 0;
+    int32_t reciprocals = 0;
+    int32_t details = 0;
+    int32_t envelope = -1;
+    /// kRigExecCollapsedEdgeRatioSq, which the kernel's tangent guard reads.
+    float collapsedEdgeRatioSq = 0.0f;
+};
+
+/// What a compiled rig fixes for one chain's delta mush.
+struct RigExecGpuDeltaMushLayout {
+    /// The passes in order, a RigExecGpuDeltaMushPass each: the first reads
+    /// the entering points, each other one what the pass before it wrote,
+    /// and the last writes the chain's points. Empty for a mush that leaves
+    /// its points as they entered (no iterations, a zero step, no points).
+    std::vector<int32_t> passes;
+    RigExecGpuDeltaMushUniforms tables;
+    std::vector<int32_t> ints;
+    std::vector<float> floats;
+};
+
+/// A delta mush's tables by pointer, wherever they are held.
+struct RigExecGpuDeltaMushView {
+    RigExecGpuDeltaMushUniforms tables;
+    const int32_t *ints = nullptr;
+    const float *floats = nullptr;
+};
+
+inline RigExecGpuDeltaMushView
+RigExecGpuDeltaMushViewOf(const RigExecGpuDeltaMushLayout &layout)
+{
+    RigExecGpuDeltaMushView view;
+    view.tables = layout.tables;
+    view.ints = layout.ints.data();
+    view.floats = layout.floats.data();
+    return view;
+}
+
+namespace gpuDeltaMushDetail {
+
+struct Vec3 {
+    float x, y, z;
+};
+
+inline Vec3
+At(const float *points, int32_t i)
+{
+    return {points[3 * i], points[3 * i + 1], points[3 * i + 2]};
+}
+inline void
+Put(float *points, size_t i, Vec3 p)
+{
+    points[3 * i] = p.x;
+    points[3 * i + 1] = p.y;
+    points[3 * i + 2] = p.z;
+}
+inline Vec3
+Add(Vec3 a, Vec3 b)
+{
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+inline Vec3
+Sub(Vec3 a, Vec3 b)
+{
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+inline Vec3
+Mul(Vec3 a, float s)
+{
+    return {a.x * s, a.y * s, a.z * s};
+}
+inline float
+Dot(Vec3 a, Vec3 b)
+{
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+inline Vec3
+Cross(Vec3 a, Vec3 b)
+{
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z,
+            a.x * b.y - a.y * b.x};
+}
+
+/// By the bits, as the kernel tests it: a device compiler may assume no
+/// NaN reaches an isnan.
+inline bool
+Finite(float v)
+{
+    uint32_t bits;
+    std::memcpy(&bits, &v, sizeof bits);
+    return (bits & 0x7f800000u) != 0x7f800000u;
+}
+inline bool
+Finite(Vec3 p)
+{
+    return Finite(p.x) && Finite(p.y) && Finite(p.z);
+}
+
+/// deltaMushDetail::Normalize.
+inline bool
+Normalize(Vec3 *v)
+{
+    const float length = std::sqrt(Dot(*v, *v));
+    if (!(length > 0.0f) || !Finite(length))
+        return false;
+    *v = Mul(*v, 1.0f / length);
+    return true;
+}
+
+} // namespace gpuDeltaMushDetail
+
+/// One smoothing pass over points [begin, end): deltaMushDetail::
+/// SmoothWithNeighbors' relaxation of one iteration, \p next written from
+/// \p current (pointCount xyz triples each, never the same array). A pinned
+/// or neighbourless vertex is copied.
+inline void
+RigExecRunGpuDeltaMushSmooth(const RigExecGpuDeltaMushView &view,
+                             const float *current, float *next, size_t begin,
+                             size_t end)
+{
+    using namespace gpuDeltaMushDetail;
+    const RigExecGpuDeltaMushUniforms &t = view.tables;
+    const int32_t *I = view.ints;
+    const float *F = view.floats;
+    for (size_t i = begin; i < end; ++i) {
+        const int32_t first = I[t.rows + i], last = I[t.rows + i + 1];
+        const Vec3 p = At(current, int32_t(i));
+        if (first == last) {
+            Put(next, i, p);
+            continue;
+        }
+        const float factor = F[t.factors + i];
+        Vec3 sum{0, 0, 0};
+        if (t.smoothing == kRigExecGpuDeltaMushLengthWeights) {
+            float total = 0.0f;
+            for (int32_t e = first; e < last; ++e) {
+                const Vec3 edge = Sub(At(current, I[t.neighbors + e]), p);
+                const float length = std::sqrt(Dot(edge, edge));
+                sum = Add(sum, Mul(edge, length));
+                total += length;
+            }
+            const float divisor = total * float(last - first);
+            Vec3 moved = p;
+            if (divisor > std::numeric_limits<float>::epsilon() * 10)
+                moved = Add(p, Mul(sum, factor / divisor));
+            Put(next, i, moved);
+            continue;
+        }
+        for (int32_t e = first; e < last; ++e)
+            sum = Add(sum,
+                      Mul(At(current, I[t.neighbors + e]), F[t.weights + e]));
+        Put(next, i,
+            Add(p, Mul(Sub(Mul(sum, F[t.reciprocals + i]), p), factor)));
+    }
+}
+
+/// The reconstruct pass over points [begin, end): the frame half of
+/// RigExecApplyTransportWithRestData and the add and keep rules of
+/// RigExecApplyDeltaMushWithRestData on the \p smoothed points, then the
+/// envelope blend against the \p entering ones, written to \p out. A vertex
+/// whose frame is degenerate or whose result is not finite keeps its
+/// entering position.
+inline void
+RigExecRunGpuDeltaMushReconstruct(const RigExecGpuDeltaMushView &view,
+                                  const float *entering, const float *smoothed,
+                                  float *out, size_t begin, size_t end)
+{
+    using namespace gpuDeltaMushDetail;
+    const RigExecGpuDeltaMushUniforms &t = view.tables;
+    const int32_t *I = view.ints;
+    const float *F = view.floats;
+    for (size_t i = begin; i < end; ++i) {
+        const Vec3 kept = At(entering, int32_t(i));
+        const Vec3 smooth = At(smoothed, int32_t(i));
+        const int32_t vertex = I[t.vertices + i];
+        Vec3 full = kept;
+        if (vertex == kRigExecGpuDeltaMushSmoothed) {
+            full = smooth;
+        } else if (vertex == kRigExecGpuDeltaMushFrame) {
+            Vec3 normal{0, 0, 0};
+            for (int32_t e = I[t.termRows + i]; e < I[t.termRows + i + 1];
+                 ++e) {
+                const int32_t *term = I + t.terms + 3 * e;
+                const Vec3 origin = At(smoothed, term[0]);
+                normal = Add(normal, Cross(Sub(At(smoothed, term[1]), origin),
+                                           Sub(At(smoothed, term[2]), origin)));
+            }
+            const Vec3 edge =
+                Sub(At(smoothed, I[t.frameNeighbors + i]), smooth);
+            bool framed = Normalize(&normal);
+            Vec3 tangent = Sub(edge, Mul(normal, Dot(edge, normal)));
+            framed = framed &&
+                     !(Dot(tangent, tangent) <=
+                       Dot(edge, edge) * t.collapsedEdgeRatioSq) &&
+                     Normalize(&tangent);
+            if (framed) {
+                const Vec3 bitangent = Cross(normal, tangent);
+                const float *detail = F + t.details + 3 * i;
+                const Vec3 rotated =
+                    Add(Add(Mul(tangent, detail[0]), Mul(bitangent, detail[1])),
+                        Mul(normal, detail[2]));
+                if (Finite(rotated))
+                    full = Add(smooth, rotated);
+            }
+        }
+        if (!Finite(full))
+            full = kept;
+        // RigExecBlendEnvelope: the endpoints exactly.
+        const float w = t.envelope < 0 ? 1.0f : F[t.envelope + i];
+        Vec3 result = full;
+        if (w <= 0.0f)
+            result = kept;
+        else if (!(w >= 1.0f))
+            result = Add(kept, Mul(Sub(full, kept), w));
+        Put(out, i, result);
+    }
+}
+
+/// Pass \p pass over points [begin, end): \p target written from \p source,
+/// what the pass before it wrote, and the \p entering points.
+inline void
+RigExecRunGpuDeltaMushPass(const RigExecGpuDeltaMushView &view, int32_t pass,
+                           const float *entering, const float *source,
+                           float *target, size_t begin, size_t end)
+{
+    if (pass == kRigExecGpuDeltaMushSmooth)
+        RigExecRunGpuDeltaMushSmooth(view, source, target, begin, end);
+    else
+        RigExecRunGpuDeltaMushReconstruct(view, entering, source, target, begin,
+                                          end);
+}
+
+/// The delta mush of \p layout over \p points (pointCount xyz triples, in
+/// place), pass by pass as a device runs it.
+inline void
+RigExecRunGpuDeltaMush(const RigExecGpuDeltaMushLayout &layout, float *points)
+{
+    if (layout.passes.empty())
+        return;
+    const RigExecGpuDeltaMushView view = RigExecGpuDeltaMushViewOf(layout);
+    const size_t n = size_t(layout.tables.pointCount);
+    std::vector<float> current(points, points + 3 * n), next(3 * n);
+    for (const int32_t pass : layout.passes) {
+        RigExecRunGpuDeltaMushPass(view, pass, points, current.data(),
+                                   next.data(), 0, n);
+        current.swap(next);
+    }
+    std::memcpy(points, current.data(), 3 * n * sizeof(float));
+}
+
+} // namespace rigExec
+
+#endif // RIGEXEC_MATH_GPU_DELTA_MUSH_PROGRAM_H

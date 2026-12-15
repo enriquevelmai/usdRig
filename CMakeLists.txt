@@ -249,6 +249,8 @@ if (RIGEXEC_WITH_VULKAN)
     rigexec_compile_spirv("${_rigexec_gpu_generated}/gpuDeform.spv.inc"
         "${_rigexec_gpu_shaders}/gpuDeform.comp"
         DEPENDS "${_rigexec_gpu_shaders}/gpuDeformBody.glsl")
+    rigexec_compile_spirv("${_rigexec_gpu_generated}/deltaMush.spv.inc"
+        "${_rigexec_gpu_shaders}/deltaMush.comp")
     rigexec_compile_spirv("${_rigexec_gpu_generated}/xpbdSolve.spv.inc"
         "${_rigexec_gpu_shaders}/xpbdSolve.glsl")
     rigexec_compile_spirv("${_rigexec_gpu_generated}/matrixDeform.spv.inc"
@@ -256,6 +258,7 @@ if (RIGEXEC_WITH_VULKAN)
     target_sources(rigExecGpuDevice PRIVATE
         libs/rigExecGpuDevice/vulkanDevice.cpp
         "${_rigexec_gpu_generated}/gpuDeform.spv.inc"
+        "${_rigexec_gpu_generated}/deltaMush.spv.inc"
         "${_rigexec_gpu_generated}/xpbdSolve.spv.inc"
         "${_rigexec_gpu_generated}/matrixDeform.spv.inc")
     target_compile_definitions(rigExecGpuDevice PRIVATE RIGEXEC_GPU_WITH_VULKAN)
