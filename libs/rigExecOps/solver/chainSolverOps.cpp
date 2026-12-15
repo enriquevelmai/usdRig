@@ -280,7 +280,8 @@ SpringIkOne(const RigExecOpBatch &batch, size_t k, std::string *error)
         return Fail(error, "SpringIk", "needs four joint rests or more");
     const auto *weights =
         In<RigExecArray<rigExec::RigExecReal>>(io, SpringIkBendWeights());
-    std::vector<PointFrame> frames(restList.Size());
+    PointFrameArray &out = Out<PointFrameArray>(io, SpringIkOut());
+    out.frames.Resize(restList.Size());
     rigExec::RigExecSolveSpringIkKernel(
         *In<PointFrame>(io, SpringIkRoot()),
         *In<PointFrame>(io, SpringIkEffector()),
@@ -292,9 +293,7 @@ SpringIkOne(const RigExecOpBatch &batch, size_t k, std::string *error)
         rigExec::RigExecReal(InOr(io, SpringIkTwist(), 0.0f)) *
             rigExec::RigExecScratchAcos(-rigExec::RigExecReal(1.0)) /
             rigExec::RigExecReal(180.0),
-        frames.data());
-    PointFrameArray &out = Out<PointFrameArray>(io, SpringIkOut());
-    out.frames.Assign(frames.data(), frames.size());
+        out.frames.Data());
     out.rests = restList;
     return true;
 }
