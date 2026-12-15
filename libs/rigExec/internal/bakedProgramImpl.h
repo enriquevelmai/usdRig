@@ -202,6 +202,12 @@ RigExecBakedClassifyInput(const UsdAttribute &attribute, UsdTimeCode time,
         if (chainTargets.count(a.GetPath())) {
             *viaChain = true;
         }
+        // A cast read goes the long way: no handle of T stands on a double.
+        if constexpr (RigExecReadsDouble<T>) {
+            if (a.GetTypeName() == SdfValueTypeNames->Double) {
+                *viaChain = true;
+            }
+        }
         // Both halves of the OR are needed and neither implies the other.
         // ValueMightBeTimeVarying is false for an attribute whose strongest
         // opinion is exactly ONE time sample of a non-composable type

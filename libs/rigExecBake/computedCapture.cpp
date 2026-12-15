@@ -681,7 +681,9 @@ struct RigExecBakeComputedCapture::_State {
                     return false;
             return true;
         };
-        if (out->tag == InputTag::Float &&
+        const bool readsDouble =
+            out->tag == InputTag::Float || out->tag == InputTag::Bool;
+        if (readsDouble &&
             head.GetTypeName() == SdfValueTypeNames->Double)
             return doubleTail(head);
         std::set<SdfPath> visiting;
@@ -689,7 +691,7 @@ struct RigExecBakeComputedCapture::_State {
              a = next(a)) {
             if (!hop(a, out->tag, true, &out->propertyCandidates))
                 return false;
-            if (out->tag == InputTag::Float &&
+            if (readsDouble &&
                 a.GetTypeName() == SdfValueTypeNames->Double) {
                 for (auto &candidate : out->propertyCandidates)
                     candidate.raw = false;

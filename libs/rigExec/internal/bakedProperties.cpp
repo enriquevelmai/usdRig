@@ -455,10 +455,11 @@ struct BindState {
             return walk;
         }
         walk.flavour = RigExecBakedWalk::Flavour::Connected;
-        const bool isFloat = type == HeadType::Float;
-        // A float read of a double attribute is GetAttribute<double> from
-        // it, cast: no float overlay is consulted at its head.
-        if (isFloat && attribute.GetTypeName() == SdfValueTypeNames->Double) {
+        const bool readsDouble =
+            type == HeadType::Float || type == HeadType::Bool;
+        // A float or bool read of a double attribute is GetAttribute<double>
+        // from it, cast: no overlay of its own type is consulted at its head.
+        if (readsDouble && attribute.GetTypeName() == SdfValueTypeNames->Double) {
             DoubleTail(attribute, reader, &walk.doubleHops);
             return walk;
         }
@@ -468,7 +469,7 @@ struct BindState {
         while (a && visiting.insert(a.GetPath()).second) {
             walk.hops.push_back(Hop(a, reader));
             attributes.push_back(a);
-            if (isFloat && a.GetTypeName() == SdfValueTypeNames->Double) {
+            if (readsDouble && a.GetTypeName() == SdfValueTypeNames->Double) {
                 auto selected = SelectPhasedSources(&walk.hops, type, reader);
                 DoubleTail(a, reader, &walk.doubleHops, std::move(selected));
                 // The fallback over these hops is never reached.
@@ -712,15 +713,17 @@ LeafValue(const RigExecBakedProgramImpl &B, const RigExecBakedWalkHop &hop)
     return hop.leaf >= 0 ? &B.headLeaves[size_t(hop.leaf)].value : nullptr;
 }
 
-// GetAttribute<double>'s recursion over a float walk's double tail, cast.
+// GetAttribute<double>'s recursion over a float or bool walk's double tail,
+// cast.
+template <class T>
 bool
 ResolveDouble(const RigExecBakedProgramImpl &B, const RigExecBakedWalk &walk,
-              float *out)
+              T *out)
 {
     for (const RigExecBakedWalkHop &hop : walk.doubleHops) {
         const VtValue *v = Overlay(B, hop);
         if (v && v->IsHolding<double>()) {
-            *out = static_cast<float>(v->UncheckedGet<double>());
+            *out = static_cast<T>(v->UncheckedGet<double>());
             return true;
         }
     }
@@ -728,7 +731,7 @@ ResolveDouble(const RigExecBakedProgramImpl &B, const RigExecBakedWalk &walk,
          ++it) {
         const VtValue *v = LeafValue(B, *it);
         if (v && v->IsHolding<double>()) {
-            *out = static_cast<float>(v->UncheckedGet<double>());
+            *out = static_cast<T>(v->UncheckedGet<double>());
             return true;
         }
     }
@@ -795,7 +798,7 @@ RigExecBakedResolveWalk(const RigExecBakedProgramImpl &B,
             }
         }
         if (!walk.doubleHops.empty()) {
-            if constexpr (std::is_same_v<T, float>) {
+            if constexpr (RigExecReadsDouble<T>) {
                 return ResolveDouble(B, walk, out);
             } else {
                 return false;

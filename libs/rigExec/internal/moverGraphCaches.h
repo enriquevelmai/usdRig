@@ -5,6 +5,7 @@
 #define RIGEXEC_MOVER_GRAPH_CACHES_H
 
 #include "rigExec/internal/bodyPurity.h"
+#include "rigExec/internal/moverGraphTypes.h"
 
 #include "pxr/base/gf/vec2f.h"
 #include "pxr/base/gf/vec3f.h"
@@ -294,8 +295,8 @@ public:
     /// authored attribute connection is followed, otherwise the
     /// attribute's own value is read. Compile validates connection
     /// cardinality/type/cycles for schema inputs that require one scalar.
-    /// The float cast GetAttribute applies to a double source; false for
-    /// every other type, which never reaches it.
+    /// The cast GetAttribute applies to a double source: to float, or to bool
+    /// as "not zero"; false for every other type, which never reaches it.
     template <class T> static bool _CoerceFromDouble(double, T *)
     {
         return false;
@@ -303,6 +304,11 @@ public:
     static bool _CoerceFromDouble(double value, float *out)
     {
         *out = static_cast<float>(value);
+        return true;
+    }
+    static bool _CoerceFromDouble(double value, bool *out)
+    {
+        *out = value != 0.0;
         return true;
     }
 
@@ -317,10 +323,11 @@ public:
         // A FLOAT read of a DOUBLE attribute is coerced. Every avar is a
         // double while the math movers compute in float, so a float input
         // connected to (or standing on) a control's avar reads its value
-        // cast, instead of failing and falling back to a default.
-        // Compile-time gated: a non-float instantiation asks no type
+        // cast, instead of failing and falling back to a default. A BOOL read
+        // is coerced alike, to "not zero", so a switch may stand on an avar.
+        // Compile-time gated: any other instantiation asks no type
         // question of the attribute at all.
-        if constexpr (std::is_same<T, float>::value) {
+        if constexpr (RigExecReadsDouble<T>) {
             if (attribute &&
                 attribute.GetTypeName() == SdfValueTypeNames->Double) {
                 double wide = 0.0;
@@ -370,8 +377,8 @@ public:
             if (Get(a.GetPath(), out)) {
                 return true;
             }
-            // A float connection chain may end on a double (an avar).
-            if constexpr (std::is_same<T, float>::value) {
+            // A float or bool connection chain may end on a double (an avar).
+            if constexpr (RigExecReadsDouble<T>) {
                 if (a.GetTypeName() == SdfValueTypeNames->Double) {
                     double wide = 0.0;
                     if (!GetAttribute<double>(a, time, &wide)) {
@@ -433,7 +440,7 @@ public:
             *value = it->second.UncheckedGet<T>();
             return true;
         };
-        if constexpr (std::is_same<T, float>::value) {
+        if constexpr (RigExecReadsDouble<T>) {
             if (attribute &&
                 attribute.GetTypeName() == SdfValueTypeNames->Double) {
                 double wide = 0.0;
@@ -451,7 +458,7 @@ public:
             if (Get(a.GetPath(), out)) {
                 return true;
             }
-            if constexpr (std::is_same<T, float>::value) {
+            if constexpr (RigExecReadsDouble<T>) {
                 if (a.GetTypeName() == SdfValueTypeNames->Double) {
                     double wide = 0.0;
                     if (!GetAttributeOverStageLayer<double>(a, time, layer,

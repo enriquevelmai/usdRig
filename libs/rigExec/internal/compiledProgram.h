@@ -698,11 +698,11 @@ struct RigExecBakedWalk {
     };
     Flavour flavour = Flavour::Absent;
     RigExecBakedHeadValueType type = RigExecBakedHeadValueType::Float;
-    /// The hops read as `type`, in walk order. A float walk that meets a
-    /// double hop ends `hops` there (that hop still answers a float overlay
-    /// first) and goes on in `doubleHops`, GetAttribute's double recursion
-    /// from that hop with its own cycle guard; a float walk whose head is a
-    /// double has only `doubleHops`.
+    /// The hops read as `type`, in walk order. A float or bool walk that
+    /// meets a double hop ends `hops` there (that hop still answers an
+    /// overlay of the walk's own type first) and goes on in `doubleHops`,
+    /// GetAttribute's double recursion from that hop with its own cycle
+    /// guard; one whose head is a double has only `doubleHops`.
     std::vector<RigExecBakedWalkHop> hops, doubleHops;
 };
 

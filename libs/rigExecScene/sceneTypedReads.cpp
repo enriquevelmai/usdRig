@@ -26,7 +26,8 @@ bool RigExecBindSceneTypedRead(const RigExecSceneDescriptors &scene,const SdfPat
         }
     }
     std::set<SdfPath> visited;SdfPath current=path;
-    bool asDouble=requested==SdfValueTypeNames->Float && head && head->fact.type==SdfValueTypeNames->Double;
+    const bool readsDouble=requested==SdfValueTypeNames->Float || requested==SdfValueTypeNames->Bool;
+    bool asDouble=readsDouble && head && head->fact.type==SdfValueTypeNames->Double;
     while(!current.IsEmpty() && visited.insert(current).second) {
         const auto *attribute=source.Attribute(current);if(!attribute)break;
         const auto *prim=source.Node(current.GetPrimPath());if(!prim || !prim->fact.active)break;
@@ -39,7 +40,7 @@ bool RigExecBindSceneTypedRead(const RigExecSceneDescriptors &scene,const SdfPat
         RigExecSceneBoundInput raw;
         if(!source.Bind(current,RigExecSceneReadRoute::Raw,&raw,error))return false;
         if(!asDouble)read.hops.push_back(raw);
-        if(requested==SdfValueTypeNames->Float && attribute->fact.type==SdfValueTypeNames->Double)asDouble=true;
+        if(readsDouble && attribute->fact.type==SdfValueTypeNames->Double)asDouble=true;
         if(asDouble)read.doubleHops.push_back(std::move(raw));
         if(attribute->fact.connections.size()!=1)break;
         current=attribute->fact.connections.front();
@@ -91,7 +92,9 @@ bool RigExecResolveSceneTypedRead(const RigExecSceneDescriptors &scene,const Rig
             select(value,&value)){have=true;break;}
     }
     if(!have)return Fail(error,"typed input unavailable: "+read.consumer.GetString());
-    *output=doubleTail?VtValue(float(value.UncheckedGet<double>())):std::move(value);
+    if(!doubleTail)*output=std::move(value);
+    else if(read.cppType==std::type_index(typeid(bool)))*output=VtValue(value.UncheckedGet<double>()!=0.0);
+    else *output=VtValue(float(value.UncheckedGet<double>()));
     if(unavailableElement && error)*error="diag "+read.consumer.GetString()+
         ": cross-domain input "+(read.elementSources.empty()?std::string():read.elementSources.front().GetString())+
         " element "+std::to_string(read.inputElement)+" is unavailable; using the typed fallback";

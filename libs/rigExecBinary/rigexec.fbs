@@ -331,7 +331,8 @@ table Input {
   selected: short = -1;
   /// Native walk order; overlays forward, allowed raw leaves backward.
   property_candidates: [PropertyInputCandidate];
-  /// Separate double recursion of a Float read, narrowed once.
+  /// Separate double recursion of a Float or Bool read, cast once: to bool as
+  /// "not zero".
   double_candidates: [PropertyInputCandidate];
   raw_fallback_slot: int = -1;
   /// Raw memo/sample time: AtTime=0, AtDefault=1.

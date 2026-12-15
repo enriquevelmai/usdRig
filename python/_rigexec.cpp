@@ -1025,6 +1025,8 @@ PYBIND11_MODULE(_rigexec, m)
                             VtValue(static_cast<float>(value.cast<double>()));
                     } else if (typeName == SdfValueTypeNames->Int) {
                         typed = VtValue(static_cast<int>(value.cast<double>()));
+                    } else if (typeName == SdfValueTypeNames->Bool) {
+                        typed = VtValue(value.cast<double>() != 0.0);
                     } else {
                         typed = VtValue(value.cast<double>());
                     }

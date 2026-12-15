@@ -2381,7 +2381,7 @@ private:
             (input->rawFallbackSlot >= 0 &&
              size_t(input->rawFallbackSlot) >= _f.inputs.size()) ||
             (!input->doubleCandidates.empty() &&
-             input->tag != InputTag::Float) ||
+             input->tag != InputTag::Float && input->tag != InputTag::Bool) ||
             (input->mode == ReadMode::Raw &&
              (!input->propertyCandidates.empty() ||
               !input->doubleCandidates.empty())))

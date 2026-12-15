@@ -54,6 +54,28 @@ _RrFloatValue(float f)
     return value;
 }
 
+// Whether a read of \p tag takes a double source, cast (_RrCastDouble).
+bool
+_RrReadsDouble(RigExecWireInputTag tag)
+{
+    return tag == RigExecWireInputTag::Float ||
+           tag == RigExecWireInputTag::Bool;
+}
+
+// The cast GetAttribute applies to a double source: to float, or to bool as
+// "not zero" (_CoerceFromDouble).
+RrWireValue
+_RrCastDouble(RigExecWireInputTag tag, double d)
+{
+    if (tag != RigExecWireInputTag::Bool) {
+        return _RrFloatValue(static_cast<float>(d));
+    }
+    RrWireValue value;
+    value.tag = RigExecWireInputTag::Bool;
+    value.bits = d != 0.0 ? 1 : 0;
+    return value;
+}
+
 // The overlay's value at \p path: the chain result published there, when
 // it is exactly \p tag.
 bool
@@ -231,10 +253,10 @@ _RrCandidates(const RrProgram &program, const RigExecWireInput &input,
             return true;
     }
     if (!input.doubleCandidates.empty()) {
-        if (input.tag == RigExecWireInputTag::Float &&
+        if (_RrReadsDouble(input.tag) &&
             (overlay(input.doubleCandidates, RigExecWireInputTag::Double) ||
              raw(input.doubleCandidates, RigExecWireInputTag::Double))) {
-            *out = _RrFloatValue(float(_RrWireDouble(*out)));
+            *out = _RrCastDouble(input.tag, _RrWireDouble(*out));
             return true;
         }
         // A Double tail prevents raw Float upstream traversal, but does not
@@ -259,16 +281,16 @@ _RrSlotValue(const RrInputState &state, uint32_t slot)
 }
 
 // What answered a walk: a slot's value, an overlay hit, or a double hop
-// cast to float.
+// cast to the read's type.
 struct _RrWalkAnswer {
     RrWireValue value;
 };
 
 // GetAttribute<T> from walk[from], hop for hop. At each hop the overlay
-// answers first; a float read that meets a double hop reads a double walk
-// from that hop and casts it (_CoerceFromDouble), and a failed double walk
-// fails the read. GetAttribute<float> tests its own head for a double
-// before consulting the overlay there. Otherwise the most upstream hop
+// answers first; a float or bool read that meets a double hop reads a double
+// walk from that hop and casts it (_CoerceFromDouble), and a failed double
+// walk fails the read. Such a read tests its own head for a double before
+// consulting the overlay there. Otherwise the most upstream hop
 // whose typed read succeeds answers, which is the walk's reverse scan.
 bool
 _RrLongWay(const RrProgram &program, const std::vector<uint32_t> &walk,
@@ -283,11 +305,10 @@ _RrLongWay(const RrProgram &program, const std::vector<uint32_t> &walk,
                         defaultTime)) {
             return false;
         }
-        const double d = _RrWireDouble(wide.value);
-        answer->value = _RrFloatValue(static_cast<float>(d));
+        answer->value = _RrCastDouble(tag, _RrWireDouble(wide.value));
         return true;
     };
-    if (tag == RigExecWireInputTag::Float && from < walk.size() &&
+    if (_RrReadsDouble(tag) && from < walk.size() &&
         slots[walk[from]].type() == RigExecWireInputTag::Double) {
         return narrowFrom(from);
     }
@@ -296,7 +317,7 @@ _RrLongWay(const RrProgram &program, const std::vector<uint32_t> &walk,
         if (_RrSlotOverlay(program, walk[k], tag, &answer->value)) {
             return true;
         }
-        if (tag == RigExecWireInputTag::Float &&
+        if (_RrReadsDouble(tag) &&
             slot.type() == RigExecWireInputTag::Double) {
             return narrowFrom(k);
         }
@@ -1464,9 +1485,9 @@ RrReadExternalScalar(const RrProgram *program,
                 const double widened = double(value.f32);
                 std::memcpy(&produced.bits, &widened, sizeof(widened));
                 typed = true;
-            } else if (!typed && read.tag == RigExecWireInputTag::Float &&
+            } else if (!typed && _RrReadsDouble(read.tag) &&
                        value.tag == RrPropertyValue::Tag::Double) {
-                produced = _RrFloatValue(float(value.f64));
+                produced = _RrCastDouble(read.tag, value.f64);
                 typed = true;
             }
         }

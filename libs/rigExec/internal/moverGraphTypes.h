@@ -17,12 +17,19 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
 namespace rigExec {
+
+/// Whether a T read takes a double source, cast: a float by value, a bool as
+/// "not zero" (RigExecResolvedInputs::GetAttribute).
+template <class T>
+inline constexpr bool RigExecReadsDouble =
+    std::is_same<T, float>::value || std::is_same<T, bool>::value;
 
 // Held by pointer only (types.h, moverGraphCaches.h).
 struct RigExecWeightPacket;
