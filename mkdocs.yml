@@ -129,6 +129,7 @@ nav:
       - View cube: specs/view-cube.md
   - Concepts:
       - concepts/how-operators-fire.md
+      - concepts/proxy-avars.md
       - concepts/baked-vs-dynamic.md
       - concepts/frame-cache-warming.md
       - concepts/wrinkle-deformation.md

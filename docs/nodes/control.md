@@ -500,6 +500,7 @@ python docs/render_media.py --page control
 ## Tips
 
 - Keep `rest:space` at the handle's bind pose and animate only the avars; rest edits re-proportion every downstream solve.
+- To show one avar on a second control, connect the second control's avar to it: a [proxy avar](../concepts/proxy-avars.md). Animation stays on the avar the connection points at, and a host edits that one.
 - `guide:shape` and `guide:drawMode` change the pickable viewport guide without touching evaluation; a pair the build does not draw synthesizes no guide at all rather than falling back to one.
 - `guide:wireWidth` is in the unit shape's local units — the drawn width is scaled by `guide:scaleX/Y/Z` along with the shape — and `geometry` draw mode ignores it entirely.
 
