@@ -99,6 +99,7 @@ except ImportError as _exc:  # pragma: no cover - environment diagnostic
 
 __version__ = _native.__version__
 
+from .avars import authoritative_avar, is_proxy_avar, proxy_source
 from .bake import export_baked
 from .inverse import InverseResult, solve_parameters
 from . import binding
@@ -192,6 +193,7 @@ __all__ = [
     "MoverChain",
     "bone2d_clamp_local_angle", "bone2d_cross_scale",
     "load_schema_plugin", "identity",
+    "proxy_source", "is_proxy_avar", "authoritative_avar",
     "export_baked", "InverseResult", "solve_parameters",
     "binding", "generate_skin_weights",
 ]
