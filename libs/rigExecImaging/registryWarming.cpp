@@ -218,6 +218,41 @@ RigExecImagingRegistry::_AdmitWarmRouteLocked(
                   "candidate time");
 }
 
+std::vector<double>
+RigExecImagingRegistry::_WarmWindow(const RigSession &session,
+                                    UsdTimeCode playhead) const
+{
+    const double center = playhead.GetValue();
+    std::vector<std::pair<double, double>> scored;
+    scored.reserve(session.warmRange.size());
+    for (const double time : session.warmRange) {
+        scored.emplace_back(std::abs(time - center), time);
+    }
+    // Closest first; ties prefer the future (playback warms ahead).
+    std::sort(scored.begin(), scored.end(),
+              [](const std::pair<double, double> &a,
+                 const std::pair<double, double> &b) {
+                  if (a.first != b.first) {
+                      return a.first < b.first;
+                  }
+                  return a.second > b.second;
+              });
+    // A range longer than the cache holds is warmed only as far as fits:
+    // a frame warmed past that would evict one nearer the playhead.
+    const RigExecFrameCacheStats held = session.bridge->GetFrameCacheStats();
+    if (held.entryCount > 0 && held.bytes >= held.entryCount) {
+        const size_t fit = session.bridge->GetFrameCache()->GetByteCap() /
+                           (held.bytes / held.entryCount);
+        scored.resize(std::min(scored.size(), fit));
+    }
+    std::vector<double> times;
+    times.reserve(scored.size());
+    for (const std::pair<double, double> &entry : scored) {
+        times.push_back(entry.second);
+    }
+    return times;
+}
+
 std::vector<UsdTimeCode>
 RigExecImagingRegistry::_CursorSweepTimes(const RigSession &session,
                                           UsdTimeCode playhead)
@@ -230,33 +265,16 @@ RigExecImagingRegistry::_CursorSweepTimes(const RigSession &session,
         _scheduler->CurrentGeneration(session.rigPath);
     const uint64_t compiledRig =
         RigExecFrameCacheCompiledRigSignature(session.bridge->GetEvaluator());
-    const double center = playhead.GetValue();
-    std::vector<std::pair<double, double>> scored;
-    for (const double time : session.warmRange) {
+    std::vector<UsdTimeCode> times;
+    for (const double time : _WarmWindow(session, playhead)) {
         // The playhead is never queued, however it arises (the scheduler
         // enforces this too; skipping here keeps the vector honest).
-        if (time == center) {
-            continue;
-        }
-        if (!_warmIndex->IsCursorVisitable(session.rigPath, time, generation,
+        if (time == playhead.GetValue() ||
+            !_warmIndex->IsCursorVisitable(session.rigPath, time, generation,
                                            compiledRig)) {
             continue;
         }
-        scored.emplace_back(std::abs(time - center), time);
-    }
-    // Closest first; ties prefer the future (playback warms ahead).
-    std::sort(scored.begin(), scored.end(),
-              [](const std::pair<double, double> &a,
-                 const std::pair<double, double> &b) {
-                  if (a.first != b.first) {
-                      return a.first < b.first;
-                  }
-                  return a.second > b.second;
-              });
-    std::vector<UsdTimeCode> times;
-    times.reserve(scored.size());
-    for (const std::pair<double, double> &entry : scored) {
-        times.emplace_back(entry.second);
+        times.emplace_back(time);
     }
     return times;
 }
@@ -377,11 +395,16 @@ RigExecImagingRegistry::_WarmOneFallbackFrame(RigSession *session,
         session->rigPath, session->warmRange,
         _scheduler->CurrentGeneration(session->rigPath),
         RigExecFrameCacheCompiledRigSignature(session->bridge->GetEvaluator()));
+    std::vector<double> window = _WarmWindow(*session, playhead);
+    std::sort(window.begin(), window.end());
     double nearest = std::numeric_limits<double>::infinity();
     double candidate = 0.0;
     bool found = false;
     for (size_t i = 0; i < session->warmRange.size(); ++i) {
         const double time = session->warmRange[i];
+        if (!std::binary_search(window.begin(), window.end(), time)) {
+            continue;
+        }
         if (_warmIndex->HasRequestPublished(
                 session->rigPath, time,
                 _scheduler->CurrentGeneration(session->rigPath),

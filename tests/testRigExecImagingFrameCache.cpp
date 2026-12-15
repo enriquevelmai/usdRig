@@ -912,6 +912,75 @@ TestTheByteCapComesFromTheEnvironment()
           kRigExecFrameCacheDefaultByteCap);
 }
 
+// CAP. A warm range longer than the cap holds is warmed only as far as
+// fits: the frames nearest the playhead are cached and stay cached, however
+// long the rig idles, instead of being evicted for frames farther off.
+void
+TestWarmingStopsAtTheByteCap()
+{
+    std::printf("progress: TestWarmingStopsAtTheByteCap\n");
+    std::fflush(stdout);
+    SetEnv("RIGEXEC_FRAME_CACHE", "on");
+    SetEnv("RIGEXEC_FRAME_CACHE_VERIFY", "0");
+    if (RigExecFrameCacheModeFromEnvironment() == RigExecFrameCacheMode::Off ||
+        RigExecFrameCacheVerifyRequested() ||
+        !RigExecBackgroundWarmingEnabled()) {
+        return;
+    }
+    // The rest rig, its root rest moving on every frame of the range.
+    const UsdStageRefPtr stage = MakeRestRig();
+    const SdfPath rig("/Asset/Rig");
+    std::vector<double> frames;
+    for (double frame = 1.0; frame <= 12.0; ++frame) {
+        frames.push_back(frame);
+        stage->GetPrimAtPath(SdfPath("/Asset/Rig/Joints/Root"))
+            .GetAttribute(TfToken("rest:tx"))
+            .Set(frame * frame, UsdTimeCode(frame));
+    }
+    const RigExecImagingRegistry::Ptr registry =
+        RigExecImagingRegistry::ForStage(stage, /* create = */ true);
+    CHECK(registry);
+    if (!registry) {
+        return;
+    }
+    std::vector<std::string> errors;
+    CHECK(registry->Activate(stage, rig, UsdTimeCode(6.0), &errors));
+    RigExecImagingBridge *bridge = registry->GetBridge(rig);
+    CHECK(bridge != nullptr);
+    if (!bridge) {
+        registry->Deactivate();
+        return;
+    }
+
+    // Room for five frames like the playhead's, of the range's twelve.
+    const RigExecFrameCacheStats one = registry->GetFrameCacheStats(rig);
+    CHECK(one.entryCount == 1);
+    bridge->GetFrameCache()->SetByteCap(5 * one.bytes + one.bytes / 2);
+    CHECK(registry->SetWarmRange(rig, frames));
+    const auto cached = [&] {
+        std::vector<double> held;
+        const std::vector<RigExecWarmFrameState> states =
+            registry->GetFrameStates(rig, frames);
+        for (size_t i = 0; i < frames.size(); ++i) {
+            if (states[i] == RigExecWarmFrameState::Cached) {
+                held.push_back(frames[i]);
+            }
+        }
+        return held;
+    };
+    const std::vector<double> nearest{4.0, 5.0, 6.0, 7.0, 8.0};
+    for (size_t tick = 0; tick < 2 * frames.size(); ++tick) {
+        CHECK(registry->OnIdle() >= 0);
+        registry->WaitUntilBackgroundIdle();
+        if (tick >= frames.size()) {
+            CHECK(cached() == nearest);
+        }
+    }
+    CHECK(registry->GetFrameCacheStats(rig).evictions == 0);
+    registry->ClearFrameCache(rig);
+    registry->Deactivate();
+}
+
 // COMPILED RIG. A stage notice that hits the baked capture index drops the compiled rig's
 // cached frames eagerly on the notice -- while the compiled rig half still names
 // them -- instead of leaving them for LRU; a notice that misses the index
@@ -3519,15 +3588,15 @@ TestStackFullRangeCursorWarmsEveryFrame(const std::string &examplesDir)
     if (playheadWork.work)
         CHECK(playheadWork.work(playheadRequest) ==
               RigExecWarmOutcome::Published);
-    // A cap sized from the playhead entry cannot retain half the stack frames.
+    // A cap sized from the playhead entry cannot retain half the stack
+    // frames. It is set once they are all published: a range the cap cannot
+    // hold is warmed no farther than fits.
     size_t byteCap = kRigExecFrameCacheDefaultByteCap;
     {
         const RigExecFrameCacheStats seeded = registry->GetFrameCacheStats(rig);
-        RigExecImagingBridge *bridge = registry->GetBridge(rig);
-        CHECK(bridge && seeded.entryCount == 1);
-        if (bridge && seeded.entryCount == 1) {
+        CHECK(seeded.entryCount == 1);
+        if (seeded.entryCount == 1) {
             byteCap = seeded.bytes * (frames.size() / 2);
-            bridge->GetFrameCache()->SetByteCap(byteCap);
         }
     }
     if (!registry->SetWarmRange(rig, frames)) {
@@ -3585,6 +3654,9 @@ TestStackFullRangeCursorWarmsEveryFrame(const std::string &examplesDir)
     CHECK(stats.completed - before.completed ==
           stats.published - before.published);
     CHECK(stats.queuedDepth == 0 && stats.running == 0);
+    if (RigExecImagingBridge *bridge = registry->GetBridge(rig)) {
+        bridge->GetFrameCache()->SetByteCap(byteCap);
+    }
     const RigExecFrameCacheStats cacheStats = registry->GetFrameCacheStats(rig);
     CHECK(cacheStats.bytes <= byteCap);
     CHECK(cacheStats.evictions > 0);
@@ -7178,6 +7250,7 @@ main(int argc, char **argv)
     TestARestEditIsNotServedStale();
     TestAnAnimatedRestRigServesWarmedHits();
     TestTheByteCapComesFromTheEnvironment();
+    TestWarmingStopsAtTheByteCap();
     TestCaptureIndexHitDropsCompiledRigEagerly();
     TestOverlayChangeClearsCache();
     TestPlaybackBypassesCache(scratch);

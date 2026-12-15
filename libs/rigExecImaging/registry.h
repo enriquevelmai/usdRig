@@ -1028,10 +1028,16 @@ private:
     void _PrependPendingRewarm(RigSession *session, UsdTimeCode playhead,
                                std::vector<UsdTimeCode> *sweepTimes);
 
-    /// Ordered sweep candidates for the session: the warm range
-    /// closest-first from the playhead (visited and un-warmable frames
-    /// skipped without sampling) when set, else the default
-    /// playhead-relative sweep. Call with _mutex held.
+    /// The frames of the session's warm range that may be warmed:
+    /// closest-first from the playhead, as many as the cache has room for
+    /// at the size of the frames it holds. Call with _mutex held.
+    std::vector<double> _WarmWindow(const RigSession &session,
+                                    UsdTimeCode playhead) const;
+
+    /// Ordered sweep candidates for the session: its warm window (visited
+    /// and un-warmable frames skipped without sampling) when a range is
+    /// set, else the default playhead-relative sweep. Call with _mutex
+    /// held.
     std::vector<UsdTimeCode> _CursorSweepTimes(const RigSession &session,
                                                UsdTimeCode playhead);
 
