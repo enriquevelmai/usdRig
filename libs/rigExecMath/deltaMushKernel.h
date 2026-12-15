@@ -68,6 +68,42 @@ BuildAdjacency(size_t pointCount, const std::vector<int> &faceVertexCounts,
     return built.neighbors;
 }
 
+// The two face vertices (a, b) whose triangle with face corner \p corner's
+// vertex gives its normal term, cross(a - v, b - v): the next and previous
+// ones, unless the face is a quad and that triangle has less than half the
+// area of the larger triangle the quad's diagonal makes at the corner, which
+// then takes its place.
+template <class Point, class Wide>
+std::array<int, 2>
+CornerTriangle(const std::vector<Point> &reference,
+               const std::vector<int> &faceIndices, size_t offset, int count,
+               int corner)
+{
+    const int index = faceIndices[offset + corner];
+    int a = faceIndices[offset + (corner + 1) % count];
+    int b = faceIndices[offset + (corner + count - 1) % count];
+    if (count == 4) {
+        const int opposite = faceIndices[offset + (corner + 2) % 4];
+        const Wide origin = Convert<Wide>(reference[index]);
+        const Wide toNext = Convert<Wide>(reference[a]) - origin;
+        const Wide toOpposite = Convert<Wide>(reference[opposite]) - origin;
+        const Wide toPrevious = Convert<Wide>(reference[b]) - origin;
+        const RigExecReal own =
+            RigExecToReal(Cross(toNext, toPrevious).GetLength());
+        const RigExecReal leading =
+            RigExecToReal(Cross(toNext, toOpposite).GetLength());
+        const RigExecReal trailing =
+            RigExecToReal(Cross(toOpposite, toPrevious).GetLength());
+        if (own < RigExecReal(0.5) * std::max(leading, trailing)) {
+            if (leading >= trailing)
+                b = opposite;
+            else
+                a = opposite;
+        }
+    }
+    return {a, b};
+}
+
 } // namespace deltaMushDetail
 
 /// The rest half of a surface-offset transport: everything the kernel
@@ -244,33 +280,11 @@ RigExecBuildTriangleTransportRestData(
         for (int corner = 0; corner < count; ++corner) {
             const int index = faceIndices[offset + corner];
             const int next = faceIndices[offset + (corner + 1) % count];
-            int a = next;
-            int b = faceIndices[offset + (corner + count - 1) % count];
-            if (count == 4) {
-                const int opposite = faceIndices[offset + (corner + 2) % 4];
-                const Wide origin =
-                    deltaMushDetail::Convert<Wide>(reference[index]);
-                const Wide toNext =
-                    deltaMushDetail::Convert<Wide>(reference[a]) - origin;
-                const Wide toOpposite =
-                    deltaMushDetail::Convert<Wide>(reference[opposite]) -
-                    origin;
-                const Wide toPrevious =
-                    deltaMushDetail::Convert<Wide>(reference[b]) - origin;
-                const RigExecReal own = RigExecToReal(
-                    deltaMushDetail::Cross(toNext, toPrevious).GetLength());
-                const RigExecReal leading = RigExecToReal(
-                    deltaMushDetail::Cross(toNext, toOpposite).GetLength());
-                const RigExecReal trailing = RigExecToReal(
-                    deltaMushDetail::Cross(toOpposite, toPrevious).GetLength());
-                if (own < RigExecReal(0.5) * std::max(leading, trailing)) {
-                    if (leading >= trailing)
-                        b = opposite;
-                    else
-                        a = opposite;
-                }
-            }
-            built.cornerTriangles.push_back({a, b});
+            const std::array<int, 2> triangle =
+                deltaMushDetail::CornerTriangle<Point, Wide>(
+                    reference, faceIndices, offset, count, corner);
+            const int a = triangle[0], b = triangle[1];
+            built.cornerTriangles.push_back(triangle);
             built.restNormals[index] += deltaMushDetail::Cross(
                 deltaMushDetail::Convert<Wide>(rest[a]) -
                     deltaMushDetail::Convert<Wide>(rest[index]),
@@ -593,6 +607,10 @@ struct RigExecDeltaMushRestData {
     std::vector<Point> smoothRest;
     /// Built for the vertex and triangle frame transports only.
     RigExecTransportRestData<Point, Wide> transport;
+    /// Per face corner, the triangle a constrained smoothing step sums its
+    /// vertex normal over (RigExecTransportRestData::cornerTriangles, chosen
+    /// on the rest points). Empty when the settings constrain nothing.
+    std::vector<std::array<int, 2>> constraintTriangles;
     /// The rest-side validation passed; only the posed points and the
     /// displacement are still frame business.
     bool validated = false;
@@ -614,13 +632,22 @@ namespace deltaMushDetail {
 // smoothing the same input twice must smooth it the same way, which is only
 // guaranteed in one definition. A unit influence multiplies the step
 // exactly, so the legacy rest-weighted relaxation keeps its bits.
+//
+// Constrained settings hold each step along the vertex normal of the
+// iterate it reads: the unit sum, over the vertex's corners in \p indices,
+// of the cross products \p triangles names, as the triangle frame transport
+// sums it. The step loses inwardConstraint of its component along that
+// normal when it points below the surface and outwardConstraint when above;
+// a vertex with no normal moves freely. Unconstrained settings read neither
+// list.
 template <class Point, class Wide, class Settings>
 std::vector<Point>
 SmoothWithNeighbors(
     const std::vector<Point> &input,
     const std::vector<std::vector<std::pair<int, RigExecReal>>> &neighbors,
     const std::vector<bool> &pinned, int iterations, RigExecReal step,
-    const Settings &settings)
+    const Settings &settings, const std::vector<int> &indices,
+    const std::vector<std::array<int, 2>> &triangles)
 {
     std::vector<Wide> current;
     current.reserve(input.size());
@@ -628,7 +655,18 @@ SmoothWithNeighbors(
         current.push_back(Convert<Wide>(p));
     auto next = current;
     const bool weighted = !settings.smoothWeights.empty();
+    const bool constrained = settings.Constrains();
+    std::vector<Wide> normals;
     for (int iteration = 0; iteration < iterations; ++iteration) {
+        if (constrained) {
+            normals.assign(current.size(), Wide(0));
+            for (size_t corner = 0; corner < indices.size(); ++corner) {
+                const Wide &origin = current[indices[corner]];
+                normals[indices[corner]] +=
+                    Cross(current[triangles[corner][0]] - origin,
+                          current[triangles[corner][1]] - origin);
+            }
+        }
         for (size_t i = 0; i < current.size(); ++i) {
             if (pinned[i] || neighbors[i].empty())
                 continue;
@@ -658,8 +696,21 @@ SmoothWithNeighbors(
                     sum += current[n.first] * w;
                     total += w;
                 }
-                next[i] =
-                    current[i] + step * influence * (sum / total - current[i]);
+                if (!constrained) {
+                    next[i] = current[i] +
+                              step * influence * (sum / total - current[i]);
+                    continue;
+                }
+                Wide move = step * influence * (sum / total - current[i]);
+                Wide normal = normals[i];
+                if (Normalize(&normal)) {
+                    const RigExecReal height = Dot(move, normal);
+                    move -=
+                        RigExecReal(height < 0 ? settings.inwardConstraint
+                                               : settings.outwardConstraint) *
+                        height * normal;
+                }
+                next[i] = current[i] + move;
             }
         }
         current.swap(next);
@@ -693,6 +744,46 @@ SettingsValid(const Settings &settings, size_t pointCount)
     }
     return true;
 }
+
+// Whether the constraints are in [0, 1] and, when they hold anything, the
+// smoothing is one they are defined for: a uniform average (simple, or
+// rest-weighted with no distance weight) under the triangle frame transport,
+// whose normal they share.
+template <class Settings>
+bool
+ConstraintsValid(const Settings &settings, RigExecReal distanceWeight)
+{
+    for (float c : {settings.inwardConstraint, settings.outwardConstraint}) {
+        if (!std::isfinite(c) || c < 0 || c > 1)
+            return false;
+    }
+    if (!settings.Constrains())
+        return true;
+    return settings.frameTransport ==
+               RigExecDeltaMushFrameTransport::Triangle &&
+           (settings.smoothing == RigExecDeltaMushSmoothing::Simple ||
+            (settings.smoothing == RigExecDeltaMushSmoothing::Rest &&
+             distanceWeight == 0));
+}
+
+// Every face corner's CornerTriangle on \p reference, over a validated
+// topology.
+template <class Point, class Wide>
+std::vector<std::array<int, 2>>
+CornerTriangles(const std::vector<Point> &reference,
+                const std::vector<int> &counts, const std::vector<int> &indices)
+{
+    std::vector<std::array<int, 2>> triangles;
+    triangles.reserve(indices.size());
+    size_t offset = 0;
+    for (int count : counts) {
+        for (int corner = 0; corner < count; ++corner)
+            triangles.push_back(CornerTriangle<Point, Wide>(
+                reference, indices, offset, count, corner));
+        offset += size_t(count);
+    }
+    return triangles;
+}
 } // namespace deltaMushDetail
 
 /// Build the rest half of a delta-mush deformation: validate the
@@ -702,6 +793,9 @@ SettingsValid(const Settings &settings, size_t pointCount)
 /// it. The input echo is filled whatever the outcome, so a cache can keep a
 /// rejected build as its candidate; the derived state is meaningful only on
 /// true. A step outside [0, 1] is refused only for rest-weighted smoothing.
+/// Constraints outside [0, 1] are refused, and so are nonzero ones under any
+/// frame transport but triangle, under length-weighted smoothing, or under
+/// rest-weighted smoothing with a distance weight.
 template <class Point, class Wide, class Settings>
 bool
 RigExecBuildDeltaMushRestData(
@@ -727,7 +821,8 @@ RigExecBuildDeltaMushRestData(
         (restWeighted && (step < 0 || step > 1)) ||
         !std::isfinite(distanceWeight) || distanceWeight < 0 ||
         distanceWeight > 10 ||
-        !deltaMushDetail::SettingsValid(settings, rest.size())) {
+        !deltaMushDetail::SettingsValid(settings, rest.size()) ||
+        !deltaMushDetail::ConstraintsValid(settings, distanceWeight)) {
         *data = std::move(built);
         return false;
     }
@@ -839,13 +934,18 @@ RigExecBuildDeltaMushRestData(
             }
         }
     }
+    if (settings.Constrains())
+        built.constraintTriangles =
+            deltaMushDetail::CornerTriangles<Point, Wide>(rest, counts,
+                                                          indices);
     if (settings.onlySmooth) {
         built.validated = true;
         *data = std::move(built);
         return true;
     }
     built.smoothRest = deltaMushDetail::SmoothWithNeighbors<Point, Wide>(
-        rest, built.neighbors, built.pinned, iterations, step, settings);
+        rest, built.neighbors, built.pinned, iterations, step, settings,
+        indices, built.constraintTriangles);
     if (settings.frameTransport == RigExecDeltaMushFrameTransport::Vertex &&
         !RigExecBuildTransportRestData(built.smoothRest, counts, indices,
                                        &built.transport)) {
@@ -908,7 +1008,9 @@ RigExecApplyDeltaMushWithRestData(
         kept->assign(n, 0);
     if (!restData.iterations || restData.step == 0 || restData.rest.empty())
         return true;
-    if (restData.neighbors.size() != n || restData.pinned.size() != n)
+    if (restData.neighbors.size() != n || restData.pinned.size() != n ||
+        (settings.Constrains() &&
+         restData.constraintTriangles.size() != restData.indices.size()))
         return false;
     const auto finite = [](const Point &p) {
         return std::isfinite(p[0]) && std::isfinite(p[1]) &&
@@ -917,7 +1019,8 @@ RigExecApplyDeltaMushWithRestData(
     std::vector<Point> smoothPosed =
         deltaMushDetail::SmoothWithNeighbors<Point, Wide>(
             *points, restData.neighbors, restData.pinned, restData.iterations,
-            restData.step, settings);
+            restData.step, settings, restData.indices,
+            restData.constraintTriangles);
     if (settings.onlySmooth) {
         for (size_t i = 0; i < n; ++i) {
             if (finite(smoothPosed[i]))
@@ -1032,6 +1135,11 @@ template <class Point> struct RigExecDeltaMushMaskMemo {
 ///
 /// A point fails alone, as in the full kernel, so an active point's result,
 /// kept or not, is the full kernel's.
+///
+/// A constrained step also reads its vertex's corner triangles, which in a
+/// quad reach the vertex opposite, past the smoothing ring: constrained
+/// settings smooth every point, through the full kernel's relaxation, and
+/// only the transport is restricted.
 template <class Point, class Wide>
 bool
 RigExecApplyDeltaMushWithRestDataMasked(
@@ -1053,7 +1161,10 @@ RigExecApplyDeltaMushWithRestDataMasked(
         return false;
     if (!restData.iterations || restData.step == 0 || restData.rest.empty())
         return true;
-    if (restData.neighbors.size() != n || restData.pinned.size() != n)
+    const bool constrained = settings.Constrains();
+    if (restData.neighbors.size() != n || restData.pinned.size() != n ||
+        (constrained &&
+         restData.constraintTriangles.size() != restData.indices.size()))
         return false;
     const std::vector<int> &counts = restData.counts;
     const std::vector<int> &indices = restData.indices;
@@ -1105,7 +1216,7 @@ RigExecApplyDeltaMushWithRestDataMasked(
                 return false;
         }
         for (size_t i = 0; i < n; ++i)
-            if (active[i] && !region[i]) {
+            if ((active[i] || constrained) && !region[i]) {
                 region[i] = 1;
                 frontier.push_back(int(i));
             }
@@ -1203,7 +1314,8 @@ RigExecApplyDeltaMushWithRestDataMasked(
         current[i] = deltaMushDetail::Convert<Wide>((*points)[i]);
     nextValues = current;
     const bool weighted = !settings.smoothWeights.empty();
-    for (int iteration = 0; iteration < restData.iterations; ++iteration) {
+    for (int iteration = 0; !constrained && iteration < restData.iterations;
+         ++iteration) {
         RigExecRunRanges(
             ranges, members.size(), 256, [&](size_t begin, size_t end) {
                 for (size_t m = begin; m < end; ++m) {
@@ -1250,9 +1362,14 @@ RigExecApplyDeltaMushWithRestDataMasked(
         current.swap(nextValues);
     }
     std::vector<Point> smoothPosed(*points);
-    for (int vi : members)
-        smoothPosed[size_t(vi)] =
-            deltaMushDetail::Convert<Point>(current[size_t(vi)]);
+    if (constrained)
+        smoothPosed = deltaMushDetail::SmoothWithNeighbors<Point, Wide>(
+            *points, restData.neighbors, restData.pinned, restData.iterations,
+            restData.step, settings, indices, restData.constraintTriangles);
+    else
+        for (int vi : members)
+            smoothPosed[size_t(vi)] =
+                deltaMushDetail::Convert<Point>(current[size_t(vi)]);
     const auto finitePoint = [](const Point &p) {
         return std::isfinite(p[0]) && std::isfinite(p[1]) &&
                std::isfinite(p[2]);
@@ -1638,7 +1755,8 @@ template <class Point> struct RigExecDeltaMushGroupPlan {
 /// The points vertex group [begin, end) of a delta mush over \p restData
 /// reads, ascending (the masked kernel's region for the group and the
 /// smoothing neighbors of its members), and in \p members the members;
-/// false for a topology the rest data's builder would refuse.
+/// false for a topology the rest data's builder would refuse. Under
+/// constrained settings that is every point, whatever the group.
 template <class Point, class Wide>
 bool
 RigExecDeltaMushGroupReads(
@@ -1676,7 +1794,8 @@ RigExecDeltaMushGroupReads(
     }
     if (offset != indices.size())
         return false;
-    for (size_t i = begin; i < end; ++i)
+    const bool whole = restData.settings.Constrains();
+    for (size_t i = whole ? 0 : begin; i < (whole ? n : end); ++i)
         if (!region[i]) {
             region[i] = 1;
             frontier.push_back(int(i));
@@ -1850,9 +1969,12 @@ RigExecApplyDeltaMushGroup(
     }
     const bool smooths =
         restData.iterations && restData.step != 0 && !restData.rest.empty();
+    const bool constrained = settings.Constrains();
     if (smooths &&
         (restData.neighbors.size() != restData.rest.size() ||
          restData.pinned.size() != restData.rest.size() ||
+         (constrained &&
+          restData.constraintTriangles.size() != restData.indices.size()) ||
          (!settings.onlySmooth &&
           restData.smoothRest.size() != restData.rest.size()) ||
          (!settings.onlySmooth &&
@@ -1918,14 +2040,16 @@ RigExecApplyDeltaMushGroup(
             publish(k, in[size_t(plan.active[k])]);
         return true;
     }
-    // The masked kernel's Jacobi relaxation over the members.
+    // The masked kernel's Jacobi relaxation over the members; constrained,
+    // the plan reads every point and the full kernel's relaxation runs.
     std::vector<Wide> &current = state->current, &nextValues = state->next;
     current.resize(m);
     for (size_t l = 0; l < m; ++l)
         current[l] = deltaMushDetail::Convert<Wide>(in[l]);
     nextValues = current;
     const bool weighted = !settings.smoothWeights.empty();
-    for (int iteration = 0; iteration < restData.iterations; ++iteration) {
+    for (int iteration = 0; !constrained && iteration < restData.iterations;
+         ++iteration) {
         for (size_t member = 0; member < plan.members.size(); ++member) {
             const size_t l = size_t(plan.members[member]);
             const size_t i = size_t(plan.reads[l]);
@@ -1967,9 +2091,15 @@ RigExecApplyDeltaMushGroup(
     }
     std::vector<Point> &smoothPosed = state->smoothPosed;
     smoothPosed = in;
-    for (int l : plan.members)
-        smoothPosed[size_t(l)] =
-            deltaMushDetail::Convert<Point>(current[size_t(l)]);
+    if (constrained)
+        smoothPosed = deltaMushDetail::SmoothWithNeighbors<Point, Wide>(
+            in, restData.neighbors, restData.pinned, restData.iterations,
+            restData.step, settings, restData.indices,
+            restData.constraintTriangles);
+    else
+        for (int l : plan.members)
+            smoothPosed[size_t(l)] =
+                deltaMushDetail::Convert<Point>(current[size_t(l)]);
     if (settings.onlySmooth) {
         for (size_t k = 0; k < n; ++k) {
             const Point &p = smoothPosed[size_t(plan.active[k])];

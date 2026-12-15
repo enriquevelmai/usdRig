@@ -52,7 +52,7 @@ RigExecParseDeltaMushFrameTransport(std::string_view token,
 
 /// Iterative smoothing controls, distinct from the final mover envelope.
 /// The defaults are the legacy deformation: rest-length weights, vertex
-/// frames, uniform influence, polygon edges.
+/// frames, uniform influence, polygon edges, free smoothing steps.
 struct RigExecDeltaMushSettings {
     RigExecDeltaMushSmoothing smoothing = RigExecDeltaMushSmoothing::Rest;
     RigExecDeltaMushFrameTransport frameTransport =
@@ -61,12 +61,18 @@ struct RigExecDeltaMushSettings {
     /// Optional flattened edge pairs; empty derives unique polygon edges.
     std::vector<int> edges;
     bool onlySmooth = false;
+    /// The share, in [0, 1], each smoothing step loses of its component
+    /// along the vertex normal: inward below the surface, outward above it.
+    float inwardConstraint = 0.0f;
+    float outwardConstraint = 0.0f;
 
     bool operator==(const RigExecDeltaMushSettings &o) const
     {
         return smoothing == o.smoothing && frameTransport == o.frameTransport &&
                smoothWeights == o.smoothWeights && edges == o.edges &&
-               onlySmooth == o.onlySmooth;
+               onlySmooth == o.onlySmooth &&
+               inwardConstraint == o.inwardConstraint &&
+               outwardConstraint == o.outwardConstraint;
     }
     bool operator!=(const RigExecDeltaMushSettings &o) const
     {
@@ -77,7 +83,13 @@ struct RigExecDeltaMushSettings {
     {
         return smoothing == RigExecDeltaMushSmoothing::Rest &&
                frameTransport == RigExecDeltaMushFrameTransport::Vertex &&
-               smoothWeights.empty() && edges.empty() && !onlySmooth;
+               smoothWeights.empty() && edges.empty() && !onlySmooth &&
+               !Constrains();
+    }
+    /// Whether a smoothing step is held along the vertex normal.
+    bool Constrains() const
+    {
+        return inwardConstraint != 0 || outwardConstraint != 0;
     }
 };
 
@@ -94,6 +106,13 @@ struct RigExecDeltaMushSettingsView {
     RigExecBorrowedSpan<float> smoothWeights;
     RigExecBorrowedSpan<int> edges;
     bool onlySmooth = false;
+    float inwardConstraint = 0.0f;
+    float outwardConstraint = 0.0f;
+
+    bool Constrains() const
+    {
+        return inwardConstraint != 0 || outwardConstraint != 0;
+    }
 };
 
 } // namespace rigExec
