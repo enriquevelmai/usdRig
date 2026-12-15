@@ -7,8 +7,8 @@
 # container's refresh the box stays where the control was: through the
 # drag, after the commit, after an undo and after Zero Pose.
 #
-# On examples/ArmShotAnim.usda, with HandIK selected: every check compares the box usdview
-# would draw with one computed from scratch at that moment.
+# On examples/ArmShotAnim.usda, with HandIK selected: every check compares
+# the box usdview would draw with one computed from scratch at that moment.
 #
 from pxr import Gf, UsdGeom
 from pxr.Usdviewq.qt import QtCore, QtGui, QtWidgets
