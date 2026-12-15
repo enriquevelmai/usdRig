@@ -99,6 +99,36 @@ _ArrayBytes(const VtValue &value)
     return sizeof(VtValue);
 }
 
+// Whether \p sample is the entry of \p inputs' static table it is marked as.
+bool
+_CopiesStaticEntry(const RigExecFrameInputs &inputs,
+                   const RigExecSampledInput &sample)
+{
+    const RigExecFrozenStaticSamples *table = inputs.staticSamples.get();
+    return table && sample.staticSample >= 0 &&
+           size_t(sample.staticSample) < table->samples.size() &&
+           table->samples[size_t(sample.staticSample)].path == sample.path;
+}
+
+// Every sample \p state was captured with, in the vector's order.
+template <class Visit>
+void
+_ForEachRetainedSample(const RigExecRetainedFrameState &state, Visit &&visit)
+{
+    const RigExecFrameInputs &inputs = state.inputs;
+    if (!state.sharesStatics) {
+        for (const RigExecSampledInput &sample : inputs.values) {
+            visit(sample);
+        }
+        return;
+    }
+    size_t own = 0;
+    for (const int32_t entry : *inputs.staticEntries) {
+        visit(entry >= 0 ? inputs.staticSamples->samples[size_t(entry)]
+                         : inputs.values[own++]);
+    }
+}
+
 } // namespace
 
 size_t
@@ -107,19 +137,14 @@ RigExecRetainedSourcesBytes(const RigExecRetainedFrameState &state)
     // The constant head leaves, the static samples (staticSamples) and the
     // digest order are tables every frame sampled under one program state
     // shares, so no frame counts them; a retained frame keeps its state's
-    // tables alive.
+    // tables alive. Nor does it count the list of the entries it shares.
     size_t total = sizeof(RigExecRetainedFrameState);
-    const RigExecFrozenStaticSamples *table = state.inputs.staticSamples.get();
     for (const RigExecSampledInput &sampled : state.inputs.values) {
         // The frame's own part of a sample is its entry: a path's text is
         // kept once by Sdf, however many frames name it.
         total += sizeof(RigExecSampledInput);
         // A copy of a static table entry shares the table's payload.
-        const bool fromTable =
-            table && sampled.staticSample >= 0 &&
-            size_t(sampled.staticSample) < table->samples.size() &&
-            table->samples[size_t(sampled.staticSample)].path == sampled.path;
-        if (sampled.hasValue && !fromTable) {
+        if (sampled.hasValue && !_CopiesStaticEntry(state.inputs, sampled)) {
             total += _ArrayBytes(sampled.value);
         }
     }
@@ -171,9 +196,9 @@ RigExecChangedControls(
 {
     // First sample per path wins on both sides, matching FrameInputs::Find.
     std::map<SdfPath, const RigExecSampledInput *> before, after;
-    for (const RigExecSampledInput &sampled : cached.inputs.values) {
+    _ForEachRetainedSample(cached, [&](const RigExecSampledInput &sampled) {
         before.emplace(sampled.path, &sampled);
-    }
+    });
     for (const RigExecSampledInput &sampled : requested.values) {
         after.emplace(sampled.path, &sampled);
     }
@@ -410,6 +435,27 @@ RigExecCaptureRetainedState(RigExecFrameInputs inputs,
 {
     RigExecRetainedFrameState state;
     state.inputs = std::move(inputs);
+    std::vector<RigExecSampledInput> &values = state.inputs.values;
+    const std::vector<int32_t> *entries = state.inputs.staticEntries.get();
+    bool shares = entries && entries->size() == values.size();
+    size_t own = 0;
+    for (size_t i = 0; shares && i < values.size(); ++i) {
+        const bool copy = _CopiesStaticEntry(state.inputs, values[i]);
+        shares =
+            copy ? (*entries)[i] == values[i].staticSample : (*entries)[i] < 0;
+        own += copy ? 0 : 1;
+    }
+    if (shares) {
+        std::vector<RigExecSampledInput> kept;
+        kept.reserve(own);
+        for (size_t i = 0; i < values.size(); ++i) {
+            if ((*entries)[i] < 0) {
+                kept.push_back(std::move(values[i]));
+            }
+        }
+        values = std::move(kept);
+        state.sharesStatics = true;
+    }
     state.overrides = overrides;
     state.compiledRigSignature = compiledRigSignature;
     state.clusterCount = clusterCount;

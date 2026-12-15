@@ -107,6 +107,8 @@ struct RigExecFrozenSamplerMemo {
     std::vector<int32_t> groupEntries;
     /// Recorded digest orders, most recently used first.
     std::array<std::shared_ptr<const RigExecFrameDigestOrder>, 4> orders;
+    /// The last vector's static marks (RigExecFrameInputs::staticEntries).
+    std::shared_ptr<const std::vector<int32_t>> staticEntries;
 };
 
 using namespace frozenDetail;
@@ -1562,6 +1564,32 @@ _SampleProviderLeaves(const RigExecBakedProgramImpl &B,
             }
         }
     }
+}
+
+// Attaches \p sampled's static marks: the last vector's list where it still
+// answers, else this vector's.
+void
+_AttachStaticEntries(RigExecFrozenSamplerMemo *memo,
+                     RigExecFrameInputs *sampled)
+{
+    const std::vector<RigExecSampledInput> &values = sampled->values;
+    const std::vector<int32_t> *held = memo->staticEntries.get();
+    const bool stands =
+        held && held->size() == values.size() &&
+        std::equal(values.begin(), values.end(), held->begin(),
+                   [](const RigExecSampledInput &sample, int32_t entry) {
+                       return sample.staticSample == entry;
+                   });
+    if (!stands) {
+        std::vector<int32_t> entries;
+        entries.reserve(values.size());
+        for (const RigExecSampledInput &sample : values) {
+            entries.push_back(sample.staticSample);
+        }
+        memo->staticEntries =
+            std::make_shared<const std::vector<int32_t>>(std::move(entries));
+    }
+    sampled->staticEntries = memo->staticEntries;
 }
 
 // Attaches the digest order recorded for \p sampled's path sequence, from
@@ -3225,6 +3253,7 @@ _SampleWithPinnedChainBindings(
             sampled.Add(key, o.value, /*hasValue=*/true);
         }
     }
+    _AttachStaticEntries(&memo, &sampled);
     _AttachDigestOrder(B, &memo, &sampled);
     // The windowed operations' history at this time: every frame names the
     // earlier ticks it reads (rigEvaluatorWindows.cpp). A history tick's own
@@ -3812,6 +3841,7 @@ RigExecSampleFrameInputsWithBurstCache(
         }
     }
 
+    _AttachStaticEntries(&memo, &sampled);
     _AttachDigestOrder(B, &memo, &sampled);
     samplePhase("Sample.OverrideFinish");
     // The windowed operations' history at this time (see the pinned route).

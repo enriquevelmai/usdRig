@@ -261,6 +261,11 @@ struct RigExecFrameInputs {
     /// vector no sampler built; the digests then fold every sample.
     std::shared_ptr<const RigExecFrozenStaticSamples> staticSamples;
     std::shared_ptr<const RigExecFrameDigestOrder> digestOrder;
+    /// Each sample's `staticSample`, in one list the vectors marked alike
+    /// share: a retained frame keeps it in place of its table copies. Null
+    /// for a vector no sampler built, and believed only where it still
+    /// answers `values`.
+    std::shared_ptr<const std::vector<int32_t>> staticEntries;
     /// The admitted upstream values the vector was sampled under, sorted by
     /// path: the worker's upstream layer, which it diffs against the
     /// snapshot's (rule 8). Every read they reach rides `values` and the

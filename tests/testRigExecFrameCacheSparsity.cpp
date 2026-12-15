@@ -647,6 +647,80 @@ TestRetainedBytesShareTheStaticTable()
           expected + 1000 * sizeof(GfVec3f));
 }
 
+// A frame whose vector lists its static marks keeps and is charged for its
+// own samples alone, and still compares every sample it was captured with: a
+// constant edited, overridden, keyed, gone or added since is a changed
+// control. A list that no longer answers the vector shares nothing.
+void
+TestRetainedFrameSharesItsConstants()
+{
+    const auto tableOf = [](double held) {
+        auto table = std::make_shared<RigExecFrozenStaticSamples>();
+        for (const auto &[path, value] :
+             {std::pair<const char *, double>{"/Rig/A.rest:tx", held},
+              {"/Rig/B.rest:tx", 2.0}}) {
+            RigExecSampledInput entry;
+            entry.path = SdfPath(path);
+            entry.value = VtValue(value);
+            entry.hasValue = true;
+            entry.staticSample = int32_t(table->samples.size());
+            table->level1.push_back(RigExecSampleDigest(entry));
+            table->digestible.push_back(1);
+            table->samples.push_back(entry);
+        }
+        return table;
+    };
+    const auto vectorOf =
+        [](const std::shared_ptr<const RigExecFrozenStaticSamples> &table,
+           double own) {
+            RigExecFrameInputs inputs;
+            inputs.ticks = RigExecTicksOf(UsdTimeCode(3.0));
+            inputs.staticSamples = table;
+            inputs.values.push_back(table->samples[0]);
+            inputs.Add(SdfPath("/Rig/Ctl.avars:tx"), VtValue(own));
+            inputs.values.push_back(table->samples[1]);
+            inputs.staticEntries = std::make_shared<const std::vector<int32_t>>(
+                std::vector<int32_t>{0, -1, 1});
+            return inputs;
+        };
+    const auto table = tableOf(1.0);
+    const RigExecFrameInputs inputs = vectorOf(table, 0.5);
+    const RigExecRetainedFrameState kept =
+        RigExecCaptureRetainedState(inputs, {}, 7, 3, 0);
+    CHECK(kept.sharesStatics && kept.inputs.values.size() == 1);
+    CHECK(kept.RetainedBytes() == sizeof(RigExecRetainedFrameState) +
+                                      sizeof(RigExecSampledInput) +
+                                      sizeof(VtValue));
+
+    using Controls = std::vector<RigExecControlId>;
+    const Controls constant{"/Rig/A.rest:tx"};
+    CHECK(RigExecChangedControls(kept, inputs, {}).empty());
+    CHECK(RigExecChangedControls(kept, vectorOf(table, 0.75), {}) ==
+          Controls{"/Rig/Ctl.avars:tx"});
+    CHECK(RigExecChangedControls(kept, vectorOf(tableOf(1.5), 0.5), {}) ==
+          constant);
+    CHECK(
+        RigExecChangedControls(kept, vectorOf(tableOf(1.0), 0.5), {}).empty());
+    // Read for the frame: an override's value, or a key's.
+    RigExecFrameInputs read = inputs;
+    read.values[0].staticSample = -1;
+    CHECK(RigExecChangedControls(kept, read, {}).empty());
+    read.values[0].value = VtValue(4.0);
+    CHECK(RigExecChangedControls(kept, read, {}) == constant);
+    // Its list now answers another vector, so it is kept whole.
+    const RigExecRetainedFrameState whole =
+        RigExecCaptureRetainedState(read, {}, 7, 3, 0);
+    CHECK(!whole.sharesStatics && whole.inputs.values.size() == 3);
+    CHECK(RigExecChangedControls(whole, inputs, {}) == constant);
+    RigExecFrameInputs fewer = inputs;
+    fewer.values.erase(fewer.values.begin());
+    CHECK(RigExecChangedControls(kept, fewer, {}) == constant);
+    const RigExecRetainedFrameState less =
+        RigExecCaptureRetainedState(fewer, {}, 7, 3, 0);
+    CHECK(!less.sharesStatics);
+    CHECK(RigExecChangedControls(less, inputs, {}) == constant);
+}
+
 // Retained bytes are a sample's entry and its payload, a repeated path
 // twice, with or without the vector's recorded digest order: the order and
 // the paths' text are shared by the frames, so a long path costs a frame no
@@ -1455,6 +1529,7 @@ main()
     TestRecomposedVersionSeedsSparseReuse();
     TestRetainedBytesUnchangedByTheOrder();
     TestRetainedBytesShareTheStaticTable();
+    TestRetainedFrameSharesItsConstants();
     // The shared cone table.
     TestTheAffectedIndexSharesTheCones();
     if (failures == 0) {

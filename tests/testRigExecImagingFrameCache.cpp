@@ -738,6 +738,79 @@ TestARestEditIsNotServedStale()
     }
 }
 
+// A rest argument every cached frame shares as a constant, then edited, held
+// by an override, released, and given its first keys: each frame visited
+// after each change is the cache-off session's, whatever was cached before.
+void
+TestAChangedConstantIsNotServedStale()
+{
+    std::printf("progress: TestAChangedConstantIsNotServedStale\n");
+    std::fflush(stdout);
+    const SdfPath rig("/Asset/Rig"), child("/Asset/Rig/Joints/Root/Child");
+    const TfToken restTx("rest:tx");
+    const auto drive = [&]() {
+        std::vector<_GenerationGeometry> seen;
+        const UsdStageRefPtr stage = MakeRestRig();
+        const RigExecImagingRegistry::Ptr registry =
+            RigExecImagingRegistry::ForStage(stage, /* create = */ true);
+        std::vector<std::string> errors;
+        const bool active =
+            registry &&
+            registry->Activate(stage, rig, UsdTimeCode(1.0), &errors);
+        CHECK(active);
+        if (!active) {
+            return seen;
+        }
+        // Twice over, so the second visit may be served.
+        const auto visit = [&]() {
+            for (const double t : {1.0, 2.0, 3.0, 1.0, 2.0, 3.0}) {
+                CHECK(registry->SetTime(UsdTimeCode(t)));
+                seen.push_back(_CaptureGeometry(registry->GetStore()->Get()));
+                CHECK(!seen.back().points.empty());
+            }
+        };
+        const UsdAttribute constant =
+            stage->GetPrimAtPath(child).GetAttribute(restTx);
+        visit();
+        CHECK(constant.Set(1.5));
+        visit();
+        RigExecImagingBridge *bridge = registry->GetBridge(rig);
+        CHECK(bridge != nullptr);
+        if (bridge) {
+            bridge->SetInteractiveOverrides(
+                {RigExecValueOverride{child, TfToken(), restTx, VtValue(6.0)}});
+            visit();
+            bridge->ClearInteractiveOverrides();
+            visit();
+        }
+        CHECK(constant.Set(2.5, UsdTimeCode(1.0)));
+        CHECK(constant.Set(3.5, UsdTimeCode(3.0)));
+        visit();
+        registry->Deactivate();
+        return seen;
+    };
+    SetEnv("RIGEXEC_FRAME_CACHE", "off");
+    const std::vector<_GenerationGeometry> reference = drive();
+    SetEnv("RIGEXEC_FRAME_CACHE", "on");
+    SetEnv("RIGEXEC_FRAME_CACHE_VERIFY", "0");
+    const std::vector<_GenerationGeometry> cached = drive();
+    CHECK(reference.size() == 30 && cached.size() == reference.size());
+    for (size_t i = 0; i < cached.size() && i < reference.size(); ++i) {
+        if (!_SameGeometry(reference[i], cached[i])) {
+            std::printf("visit %zu was served stale\n", i);
+            CHECK(false);
+        }
+    }
+    // Each change moved frame 1, and the release brought the edit back.
+    if (reference.size() == 30) {
+        CHECK(!_SameGeometry(reference[0], reference[6]));
+        CHECK(!_SameGeometry(reference[6], reference[12]));
+        CHECK(_SameGeometry(reference[6], reference[18]));
+        CHECK(!_SameGeometry(reference[18], reference[24]));
+        CHECK(!_SameGeometry(reference[24], reference[26]));
+    }
+}
+
 // WARM over a recomposing ladder. MakeRestRig's root rest:tx is animated,
 // so its provider ladder recomposes every frame; the rig freezes, and the
 // production worker warms frames 2 and 3 by running the rest and ladder ops
@@ -7248,6 +7321,7 @@ main(int argc, char **argv)
     TestCacheOffMatchesCacheOn();
     TestStaticControlEditInvalidatesCachedFrames();
     TestARestEditIsNotServedStale();
+    TestAChangedConstantIsNotServedStale();
     TestAnAnimatedRestRigServesWarmedHits();
     TestTheByteCapComesFromTheEnvironment();
     TestWarmingStopsAtTheByteCap();

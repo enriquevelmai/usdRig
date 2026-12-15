@@ -64,6 +64,10 @@ RigExecSparsityDecision RigExecStream0SparsityDecision();
 /// Sampled sources and compiled rig metadata used to prove whole-pose cache reuse.
 struct RigExecRetainedFrameState {
     RigExecFrameInputs inputs;
+    /// Whether `inputs.values` holds only the samples that are the frame's
+    /// own, the rest being the entries of the shared static table that
+    /// `inputs.staticEntries` lists, each -1 there the next of `values`.
+    bool sharesStatics = false;
     std::vector<RigExecValueOverride> overrides;
     uint64_t compiledRigSignature = 0;
     /// The compiled rig constant digest (RigExecCompiledRigConstantDigest) the frame was
@@ -133,7 +137,8 @@ RigExecFullEvalProvenance(const RigExecProgramView &program, RigExecTicks time);
 /// Captures the retained frame state for a just-evaluated frame: the sampled
 /// inputs (moved in by a caller done with them) and standing overrides, plus
 /// the compiled rig, the compiled rig constant digest, and the cluster count
-/// the plan checks.
+/// the plan checks. The samples that copy the static table are dropped for
+/// its list of them.
 /// Retains sampled inputs only; evaluation uses the normal frozen workspace.
 RigExecRetainedFrameState
 RigExecCaptureRetainedState(RigExecFrameInputs inputs,

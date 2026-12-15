@@ -138,6 +138,7 @@ RigExecFrameInputs::Clear()
     headLeafConstants.reset();
     staticSamples.reset();
     digestOrder.reset();
+    staticEntries.reset();
     upstream.clear();
     windowRings.clear();
 }
