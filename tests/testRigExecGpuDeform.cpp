@@ -999,15 +999,20 @@ TestMushOpChainOnDevice(bool device)
 }
 
 // What the device does not run of a delta mush chain stays on the CPU, bit
-// for bit, with the runner registered: corner frames and a mask under a
-// mover envelope do not translate, and a delta mush with a mover after it is
-// not taken at all.
+// for bit, with the runner registered: a mask under a mover envelope does
+// not translate, and corner frames, a delta mush with a mover after it or
+// one on a device with no kernel for its passes are not taken at all.
 void
 TestMushChainsOnCpu()
 {
     RigExecGpuRegisterDeformRunner();
-    for (int variant = 0; variant < 3; ++variant) {
+    for (int variant = 0; variant < 4; ++variant) {
         MushRig rig;
+        if (variant == 3)
+            RigExecSetGpuDeformMushProbe([](std::string *why) {
+                *why = "no kernel";
+                return false;
+            });
         if (variant == 0)
             rig.frameTransport = "corner";
         if (variant == 1) {
@@ -1022,8 +1027,9 @@ TestMushChainsOnCpu()
         RigExecRigEvaluator readback(stage, kSkinRig);
         CHECK(readback.Compile());
         SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+        RigExecGpuRegisterDeformRunner();
         const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
-        CHECK(chain && chain->gpu == !rig.mushFirst);
+        CHECK(chain && chain->gpu == (variant == 1));
         CHECK(!StepKinds(cpu).empty() && StepKinds(cpu) == StepKinds(readback));
         for (int t = 1; t <= 4; ++t) {
             const VtVec3fArray a = SheetOf(cpu.Evaluate(UsdTimeCode(t)));

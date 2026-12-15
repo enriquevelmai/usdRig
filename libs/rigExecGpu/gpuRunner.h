@@ -17,6 +17,8 @@ size_t RigExecGpuSolveCount();
 
 bool RigExecGpuRunDeform(std::vector<RigExecGpuDeformJob> *jobs);
 
+bool RigExecGpuRunsDeltaMush(std::string *why);
+
 bool RigExecGpuRunSolve(std::vector<RigExecGpuSolveJob> *jobs);
 
 void RigExecGpuReleaseKey(uint64_t key);

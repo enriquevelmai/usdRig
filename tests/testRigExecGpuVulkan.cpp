@@ -1137,7 +1137,7 @@ main()
             TestDegenerate(*reference);
             TestManyChains(*reference);
             TestMushes(*reference, "reference device", false);
-            CHECK(!reference->HasSolve());
+            CHECK(reference->HasMush() && !reference->HasSolve());
         }
     }
     std::string description;
@@ -1165,6 +1165,7 @@ main()
         TestDegenerate(*runner);
         TestManyChains(*runner);
         TestMushes(*runner, "Vulkan", true);
+        CHECK(runner->HasMush());
         CHECK(runner->HasSolve());
         if (runner->HasSolve()) {
             SolveFree(*runner, 3, 2, 6);

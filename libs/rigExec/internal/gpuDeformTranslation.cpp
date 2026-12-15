@@ -269,6 +269,7 @@ RigExecGpuDeformModeFromEnv()
 
 namespace {
 std::atomic<RigExecGpuDeformRunner> _runner{nullptr};
+std::atomic<RigExecGpuDeformMushProbe> _mushProbe{nullptr};
 } // namespace
 
 void
@@ -281,6 +282,19 @@ RigExecGpuDeformRunner
 RigExecGetGpuDeformRunner()
 {
     return _runner.load();
+}
+
+void
+RigExecSetGpuDeformMushProbe(RigExecGpuDeformMushProbe probe)
+{
+    _mushProbe.store(probe);
+}
+
+bool
+RigExecGpuDeformRunsMush(std::string *why)
+{
+    const RigExecGpuDeformMushProbe probe = _mushProbe.load();
+    return !probe || probe(why);
 }
 
 namespace {

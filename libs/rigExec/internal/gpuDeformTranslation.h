@@ -81,6 +81,16 @@ using RigExecGpuDeformRunner = bool (*)(std::vector<RigExecGpuDeformJob> *jobs);
 void RigExecSetGpuDeformRunner(RigExecGpuDeformRunner runner);
 RigExecGpuDeformRunner RigExecGetGpuDeformRunner();
 
+/// Whether a runner's device runs the passes of a delta mush after a
+/// program; false with \p why when it holds no kernel for them.
+using RigExecGpuDeformMushProbe = bool (*)(std::string *why);
+
+/// The probe the GPU library registers beside its runner. With none, a
+/// chain that ends in a delta mush is selected as any other: whatever
+/// runner there is refuses its jobs, and it runs its CPU kernels.
+void RigExecSetGpuDeformMushProbe(RigExecGpuDeformMushProbe probe);
+bool RigExecGpuDeformRunsMush(std::string *why);
+
 /// Names one owner's device buffers (a chain's, a cloth compiled rig's) in
 /// device jobs. Keys are distinct for the process's life, so a runner never
 /// takes a new owner at a reused address for an old one. A copy takes a

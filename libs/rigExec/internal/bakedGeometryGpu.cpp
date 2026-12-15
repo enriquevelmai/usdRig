@@ -382,9 +382,10 @@ TranslateGpuOpChain(const RigExecBakedProgramImpl &B,
                 B.opAdapter.values[size_t(revision.weightPacketValue)].revision;
         }
     }
-    chain->gpuTranslated =
-        ok && chain->gpuTranslation.Translate(inputs, chain->lastBase.size(),
-                                              &chain->gpuFrame);
+    chain->gpuRefusal = ok ? "" : "a member's packet";
+    chain->gpuTranslated = ok && chain->gpuTranslation.Translate(
+                                     inputs, chain->lastBase.size(),
+                                     &chain->gpuFrame, &chain->gpuRefusal);
     chain->gpuPending = true;
 }
 
@@ -611,17 +612,19 @@ GpuSlotChain(const RigExecBakedProgramImpl &B, RigExecBakedSlotDomain domain,
 
 // Whether the device takes op member \p r of \p chain: a skin, a layered
 // skin the program skins as one entry, a blend whose samples are layouts
-// and activations Build fixed, or a delta mush that ends the chain and is
-// framed by no provider, whose passes follow the program.
+// and activations Build fixed, or a delta mush that ends the chain, is
+// framed by no provider and restores on no corner frames, whose passes
+// follow the program on a device that runs them (\p mushPasses).
 bool
-DeviceOpMember(const RigExecBakedProgramImpl::GeomChain &chain, size_t r)
+DeviceOpMember(const RigExecBakedProgramImpl::GeomChain &chain, size_t r,
+               bool mushPasses)
 {
     const RigExecBakedProgramImpl::GeomRevision &revision = chain.revisions[r];
     if (revision.opLayeredSkin)
         return true;
     if (revision.opMush)
-        return r + 1 == chain.revisions.size() &&
-               revision.influenceSlots.empty();
+        return mushPasses && r + 1 == chain.revisions.size() &&
+               revision.influenceSlots.empty() && !revision.opMushCornerFrames;
     if (revision.opWhole)
         return false;
     if (revision.opSkin)
@@ -684,6 +687,19 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
         return;
     }
     const bool shader = B.gpuDeformMode == RigExecGpuDeformMode::Shader;
+    // Asked only when a chain ends in a delta mush: asking starts the device.
+    bool mushAsked = false, mushPasses = true;
+    const auto runsMush = [&B, &mushAsked, &mushPasses] {
+        if (!mushAsked) {
+            std::string why;
+            mushPasses = RigExecGpuDeformRunsMush(&why);
+            if (!mushPasses && B.gpuDeformStats)
+                std::fprintf(stderr, "GPUSTATS no delta mush passes: %s\n",
+                             why.c_str());
+            mushAsked = true;
+        }
+        return mushPasses;
+    };
     // A chain whose points, versions or statuses a step outside it reads
     // must produce them inside the graph, which a GPU chain does not.
     std::vector<char> blocked(B.chains.size(), 0);
@@ -704,7 +720,8 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
         bool eligible = !blocked[c] && !chain.revisions.empty() &&
                         chain.groupBounds.size() >= 3;
         for (size_t r = 0; eligible && r < chain.revisions.size(); ++r)
-            eligible = DeviceOpMember(chain, r);
+            eligible = DeviceOpMember(chain, r,
+                                      !chain.revisions[r].opMush || runsMush());
         // A consumer that draws the program runs one pass per point and no
         // other, so a chain that ends in a delta mush is read back for it
         // too.
@@ -1093,6 +1110,10 @@ RigExecBakedResolveGpuChains(RigExecBakedProgramImpl *program, UsdTimeCode time,
         if (unchanged)
             continue;
         if (!chain.gpuTranslated) {
+            if (B.gpuDeformStats && !RigExecFrozenSerialActive())
+                std::fprintf(stderr, "GPUSTATS refused %s: %s\n",
+                             RigExecPathText()(chain.target).c_str(),
+                             chain.gpuRefusal.c_str());
             cpu.push_back(c);
             continue;
         }

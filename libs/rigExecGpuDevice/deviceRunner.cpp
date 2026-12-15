@@ -75,6 +75,7 @@ struct RigExecGpuDeviceRunner::Impl {
     RigExecGpuCapabilities caps;
     std::string description;
     std::string lastError;
+    std::string mushError;
     RigExecGpuKernel deform;
     RigExecGpuKernel mush;
     RigExecGpuKernel xpbd;
@@ -163,7 +164,6 @@ struct RigExecGpuDeviceRunner::Impl {
             device.reset();
             return false;
         }
-        std::string mushError;
         mush = device->RegisterKernel(RigExecGpuDeltaMushKernel(), &mushError);
         std::string solveError;
         xpbd = device->RegisterKernel(RigExecGpuXpbdSolveKernel(), &solveError);
@@ -704,6 +704,14 @@ bool
 RigExecGpuDeviceRunner::HasSolve() const
 {
     return _impl->xpbd.IsValid();
+}
+
+bool
+RigExecGpuDeviceRunner::HasMush(std::string *why) const
+{
+    if (!_impl->mush.IsValid() && why)
+        *why = _impl->mushError;
+    return _impl->mush.IsValid();
 }
 
 size_t

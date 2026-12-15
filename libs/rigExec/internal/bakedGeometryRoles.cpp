@@ -1410,6 +1410,23 @@ AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
                            revision.leaves.decl.Role(Role::TopologyIndices));
         }
         revision.opMush = revision.op == RigExecRevisionOp::DeltaMush;
+        revision.opMushCornerFrames = false;
+        if (revision.opMush) {
+            using Role = RigExecRevisionLeafRole;
+            const RigExecBakedPathLeaves &leaves = revision.leaves;
+            const int transport = leaves.decl.Role(Role::MushFrameTransport);
+            const int onlySmooth = leaves.decl.Role(Role::OnlySmooth);
+            RigExecDeltaMushFrameTransport frames =
+                RigExecDeltaMushFrameTransport::Vertex;
+            if (transport >= 0)
+                RigExecParseDeltaMushFrameTransport(
+                    reads.Token(leaves, transport).GetString(), &frames);
+            const VtValue smooths =
+                onlySmooth >= 0 ? reads.Value(leaves, onlySmooth) : VtValue();
+            revision.opMushCornerFrames =
+                frames == RigExecDeltaMushFrameTransport::Corner &&
+                !(smooths.IsHolding<bool>() && smooths.UncheckedGet<bool>());
+        }
         if (revision.opMush && !revision.opWhole) {
             using Role = RigExecRevisionLeafRole;
             const RigExecBakedPathLeaves &leaves = revision.leaves;

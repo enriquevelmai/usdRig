@@ -719,6 +719,9 @@ struct RigExecBakedGeomRevision {
     bool opMush = false;
     VtIntArray opMushCounts, opMushIndices, opMushEdges;
     int opMushIterations = 10;
+    /// A delta mush that restores its detail on corner frames, read at
+    /// Build from its uniform inputs: the device's passes do not run it.
+    bool opMushCornerFrames = false;
     /// A Range lattice (Build state): a Bernstein Lattice range chain member
     /// over the pinned divisions read at Build.
     bool opLattice = false;
@@ -895,6 +898,8 @@ struct RigExecBakedGeomChain {
     /// ChainStatus ran this generation; `gpuTranslated`: and translated.
     bool gpuPending = false;
     bool gpuTranslated = false;
+    /// Why the chain did not translate, for RIGEXEC_GPU_DEFORM_STATS.
+    std::string gpuRefusal;
     RigExecGpuDeformTranslation gpuTranslation;
     RigExecGpuDeformFrame gpuFrame;
     /// What `result` was deformed from, so an unchanged frame keeps it.
