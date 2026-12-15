@@ -51,9 +51,11 @@ the stage's playback rate and frame step. Deactivation restores usdview's timer.
 
 ## What it costs
 
-- **Memory, bounded per rig:** 1280 MiB by default — about 420 full biped
-  frames, against the 80 of the ±8 neighborhood plus a ±32 sweep — with
-  least-recently-used eviction past the cap. Long sessions cannot grow it.
+- **Memory, bounded per rig:** 1280 MiB by default, with least-recently-used
+  eviction past the cap. The cap counts each frame's pose and the samples that
+  are its own, and once each table of constants the frames share. An edit
+  starts a new table, which goes with the last frame sampled under it, so a
+  long session of edits stays under the cap too.
   A range longer than the cap holds warms the frames nearest the playhead
   and no farther; `RIGEXEC_FRAME_CACHE_MB` moves the cap.
 - **CPU:** two background workers at below-normal priority. They run hot
