@@ -98,6 +98,27 @@ private:
 /// and not kRigExecLengthEpsilon.
 constexpr RigExecScratch kSpringIkReachEpsilon = 1e-12;
 
+/// The fraction in [\p low, \p high] with the least \p miss, the first of
+/// those as near, by thirds. \p rate bounds how much the miss changes per
+/// unit of fraction: where what is left of the range cannot change it by
+/// kSpringIkReachEpsilon the lower end stands.
+template <class Miss>
+RigExecScratch
+SpringIkNearest(RigExecScratch low, RigExecScratch high, RigExecScratch rate,
+                const Miss &miss)
+{
+    while ((high - low) * rate > kSpringIkReachEpsilon) {
+        const RigExecScratch third = (high - low) / RigExecScratch(3.0);
+        if (!(low + third > low && high - third < high))
+            break;
+        if (miss(high - third) + kSpringIkReachEpsilon < miss(low + third))
+            low += third;
+        else
+            high -= third;
+    }
+    return low;
+}
+
 template <class Double>
 RigExecReal
 FrameEpsilon(const std::array<Double, 4> &rest)
@@ -745,19 +766,16 @@ RigExecSolveSpringIkKernel(const F &rootFrame, const F &effectorFrame,
         // first where several are as near, unless an f between the samples
         // either side of it is nearer still.
         const auto miss = [&](S f) { return std::abs(reachAt(f) - reach); };
-        const S tie = chainSolverDetail::kSpringIkReachEpsilon;
-        low = samples[nearest > 0 ? nearest - 1 : 0];
-        high = samples[std::min(nearest + 1, samples.size() - 1)];
-        for (;;) {
-            const S third = (high - low) / S(3.0);
-            if (!(low + third > low && high - third < high))
-                break;
-            if (miss(high - third) + tie < miss(low + third))
-                low += third;
-            else
-                high -= third;
-        }
-        if (!(miss(low) + tie < miss(samples[nearest])))
+        // A bend that turns by an angle moves the end by no more than that
+        // angle times the chain.
+        S rate = 0.0;
+        for (size_t j = 0; j < innerCount; ++j)
+            rate += shares[j] * std::abs(limit - restBends[j]) * chain;
+        low = chainSolverDetail::SpringIkNearest(
+            samples[nearest > 0 ? nearest - 1 : 0],
+            samples[std::min(nearest + 1, samples.size() - 1)], rate, miss);
+        if (!(miss(low) + chainSolverDetail::kSpringIkReachEpsilon <
+              miss(samples[nearest])))
             low = samples[nearest];
     }
     reachAt(low);

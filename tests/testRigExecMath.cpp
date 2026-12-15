@@ -9,6 +9,7 @@
 #include "rigExec/api/gfPropertyMath.h"
 #include "rigExecMath/simdKernels.h"
 #include "rigExec/api/gfSolvers.h"
+#include "rigExecMath/chainSolverKernel.h"
 #include "rigExecMath/surfaceProjectorKernel.h"
 #include "rigExecMath/spatialAccel.h"
 #include "rigExec/api/gfWeightFields.h"
@@ -1041,6 +1042,59 @@ TestSpringIkChains()
         SolveSpring(root, effector, pole, many, unspaced, 0.5, 1.0);
     CHECK(long12.size() == 13);
     CHECK(Near(long12[12].Origin(), many[12][0] * 0.8, RigExecTestTol::Solve));
+}
+
+// A chain no bend takes nearer its goal stands at rest, and the search that
+// says so ends once what is left of its range cannot move the end, on the
+// fraction halving that range to nothing ends on.
+static void
+TestSpringIkSearchEnds()
+{
+    const double lengths[3] = {1.2, 1.0, 1.1};
+    const auto leg = SpringChain(lengths, 35.0, -50.0);
+    RigExecPointFrame root, effector, pole;
+    root.points = leg[0];
+    pole.points = RestAt(leg[1][0] * 4.0);
+    for (const double scale : {0.7, 1.1}) {
+        effector.points = RestAt(leg[3][0] * scale);
+        for (const std::vector<double> &weights :
+             {std::vector<double>{0.0, 0.0}, std::vector<double>{-1.0, 0.0}}) {
+            const auto frames = RigExecSolveSpringIk(
+                root, effector, &pole, {leg.begin(), leg.end()},
+                GfMatrix4d(1.0), weights, 0.5, 1.0, 0.0);
+            for (size_t i = 0; i < 4; ++i)
+                CHECK(
+                    Near(frames[i].Origin(), leg[i][0], RigExecTestTol::Solve));
+        }
+    }
+
+    const double tie = chainSolverDetail::kSpringIkReachEpsilon;
+    const auto toNothing = [&](double low, double high, const auto &miss) {
+        for (;;) {
+            const double third = (high - low) / 3.0;
+            if (!(low + third > low && high - third < high))
+                return low;
+            if (miss(high - third) + tie < miss(low + third))
+                low += third;
+            else
+                high -= third;
+        }
+    };
+    size_t tried = 0;
+    const auto flat = [&](double) {
+        ++tried;
+        return 0.25;
+    };
+    CHECK(chainSolverDetail::SpringIkNearest(0.0, 1.0, 0.0, flat) == 0.0);
+    CHECK(tried == 0);
+    CHECK(chainSolverDetail::SpringIkNearest(0.0, 1.0, 10.0, flat) == 0.0);
+    CHECK(tried > 0 && tried < 200);
+    // The least at the lower end, inside and at the upper end.
+    for (const double least : {0.0, 1e-5, 0.3, 1.0}) {
+        const auto miss = [&](double f) { return 4.0 * std::abs(f - least); };
+        CHECK(chainSolverDetail::SpringIkNearest(0.0, 1.0, 4.0, miss) ==
+              toNothing(0.0, 1.0, miss));
+    }
 }
 
 static void
@@ -4548,6 +4602,7 @@ main()
     TestSpringIkReachTurnsBack();
     TestSpringIkChains();
     TestSpringIkNode();
+    TestSpringIkSearchEnds();
     TestBlendFrames();
     TestTwistDistribution();
     TestParamsRoundTrip();
