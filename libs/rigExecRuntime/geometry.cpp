@@ -125,6 +125,8 @@ enum RrGeoAttr : int {
     RrGeoAttrPinBorders,
     RrGeoAttrDistanceWeight,
     RrGeoAttrDisplacement,
+    RrGeoAttrInwardConstraint,
+    RrGeoAttrOutwardConstraint,
     RrGeoAttrTopology,
     RrGeoAttrPinPoints,
     RrGeoAttrNeighborDistance,
@@ -187,6 +189,8 @@ constexpr const char *RrGeoAttrNames[RrGeoAttrCount] = {
     SchemaAttrText::inputsPinBorders,
     SchemaAttrText::inputsDistanceWeight,
     SchemaAttrText::inputsDisplacement,
+    SchemaAttrText::inputsInwardConstraint,
+    SchemaAttrText::inputsOutwardConstraint,
     SchemaAttrText::inputsTopology,
     SchemaAttrText::inputsPinPoints,
     SchemaAttrText::inputsNeighborDistance,
@@ -3582,6 +3586,12 @@ RrGeoLookUpRevision(RrProgram *program, const eval::OpLookup &lookup,
     case Read::MushDisplacement:
         return put(RrGeoReadFloat(program, scratch, attr(RrGeoAttrDisplacement),
                                   1.0f));
+    case Read::MushInwardConstraint:
+        return put(RrGeoReadFloat(program, scratch,
+                                  attr(RrGeoAttrInwardConstraint), 0.0f));
+    case Read::MushOutwardConstraint:
+        return put(RrGeoReadFloat(program, scratch,
+                                  attr(RrGeoAttrOutwardConstraint), 0.0f));
     case Read::MushSmoothing: {
         RigExecDeltaMushSmoothing smoothing;
         return put(

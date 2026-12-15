@@ -3575,6 +3575,12 @@ class RigExecDeltaMushMover "RigExecDeltaMushMover" (
     bool inputs:onlySmooth = false (
         doc = "Return the smoothed incoming shape without restoring detail."
     )
+    float inputs:inwardConstraint = 0 (
+        doc = "The share, in [0,1], every smoothing step loses of its motion below the surface, along the vertex normal of the iteration it reads, in both reference and incoming iterations. Nonzero needs frameTransport = triangle, whose normal it shares, and simple smoothing or rest smoothing with no distanceWeight."
+    )
+    float inputs:outwardConstraint = 0 (
+        doc = "The share, in [0,1], every smoothing step loses of its motion above the surface; otherwise as inwardConstraint."
+    )
     matrix4d inputs:computationToTarget = ((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1)) (
         doc = "Nonsingular affine row-vector map from the reference/smoothing coordinate space into the target points space. Reference points remain in computation space; incoming points transform back before smoothing. Explicit restPoints are required for a nonidentity map or frame provider, except in onlySmooth mode."
     )

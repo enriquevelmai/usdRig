@@ -888,6 +888,10 @@ RigExecBakedLookUpRevision(RigExecBakedProgramImpl &B, uint32_t index,
         return put(scalar(3, 0.0f));
     case Read::MushDisplacement:
         return put(scalar(4, 1.0f));
+    case Read::MushInwardConstraint:
+        return put(scalar(5, 0.0f));
+    case Read::MushOutwardConstraint:
+        return put(scalar(6, 0.0f));
     case Read::MushSmoothing: {
         RigExecDeltaMushSmoothing smoothing;
         return put(int32_t(RigExecParseDeltaMushSmoothing(

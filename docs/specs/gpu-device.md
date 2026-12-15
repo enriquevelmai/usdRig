@@ -49,8 +49,9 @@ A member that is taken can still fail to translate, and its chain then
 runs on the CPU for that frame: a layered skin whose mask meets a mover
 envelope that is not full strength, since a program entry holds one
 envelope; a delta mush with `frameTransport = corner`, whose per-corner
-angle weights no vertex frame holds, or with a `computationToTarget` other
-than the identity; and any member the CPU op itself would refuse, which the
+angle weights no vertex frame holds, with an inward or outward constraint,
+which the smoothing passes do not apply, or with a `computationToTarget`
+other than the identity; and any member the CPU op itself would refuse, which the
 op then reports. A chain that ends in a delta mush is read back only:
 `shader` leaves it on the CPU, because a consumer that draws the program
 runs one pass per point and no other.

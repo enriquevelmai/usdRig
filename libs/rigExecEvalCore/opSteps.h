@@ -549,7 +549,9 @@ enum class OpRevisionRead : uint8_t {
     /// (Bool), inputs:smoothing and inputs:frameTransport (Int: the
     /// RigExecDeltaMushSmoothing or RigExecDeltaMushFrameTransport value, -1
     /// for a token that names none), inputs:smoothWeights (FloatArray) and
-    /// inputs:computationToTarget (Mat4d).
+    /// inputs:computationToTarget (Mat4d). inputs:inwardConstraint and
+    /// inputs:outwardConstraint (Float) are MushInwardConstraint and
+    /// MushOutwardConstraint.
     RestPoints = 3,
     MushStep = 4,
     MushPinBorders = 5,
@@ -655,6 +657,8 @@ enum class OpRevisionRead : uint8_t {
     SkinIndices = 58,
     SkinElementSize = 59,
     SkinMethod = 60,
+    MushInwardConstraint = 61,
+    MushOutwardConstraint = 62,
 };
 
 /// What an ExternalInput lookup answers, by the standard type of the input

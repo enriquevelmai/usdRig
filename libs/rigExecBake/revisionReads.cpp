@@ -43,6 +43,8 @@ TF_DEFINE_PRIVATE_TOKENS(
     ((pinBorders, rigExec::SchemaAttrText::inputsPinBorders))
     ((distanceWeight, rigExec::SchemaAttrText::inputsDistanceWeight))
     ((displacement, rigExec::SchemaAttrText::inputsDisplacement))
+    ((inwardConstraint, rigExec::SchemaAttrText::inputsInwardConstraint))
+    ((outwardConstraint, rigExec::SchemaAttrText::inputsOutwardConstraint))
     ((topology, rigExec::SchemaAttrText::inputsTopology))
     ((cloth, "cloth"))
     ((pinPoints, rigExec::SchemaAttrText::inputsPinPoints))
@@ -446,6 +448,8 @@ _Revision(const RigExecBakedProgramImpl &program,
         _ResolvedInput(E, prim, _readTokens->pinBorders, true, at);
         _ResolvedInput(E, prim, _readTokens->distanceWeight, 0.0f, at);
         _ResolvedInput(E, prim, _readTokens->displacement, 1.0f, at);
+        _ResolvedInput(E, prim, _readTokens->inwardConstraint, 0.0f, at);
+        _ResolvedInput(E, prim, _readTokens->outwardConstraint, 0.0f, at);
         break;
     case RigExecRevisionOp::Wrinkle:
         _Array<GfVec3f>(E, prim,

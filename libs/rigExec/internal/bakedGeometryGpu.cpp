@@ -309,6 +309,10 @@ OpMushPacket(const RigExecBakedProgramImpl &B,
                                   : payload.settings.frameTransport;
     settings.onlySmooth =
         flag(op::DeltaMushOnlySmooth(), payload.settings.onlySmooth);
+    settings.inwardConstraint = value(op::DeltaMushInwardConstraint(),
+                                      payload.settings.inwardConstraint);
+    settings.outwardConstraint = value(op::DeltaMushOutwardConstraint(),
+                                       payload.settings.outwardConstraint);
     const auto *smoothWeights =
         LookedUp<RigExecArray<float>>(B, node, op::DeltaMushSmoothWeights());
     settings.smoothWeights.assign(

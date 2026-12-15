@@ -5461,7 +5461,8 @@ TestASmoothGroupReadsItsHalo()
 /// role and runs as op range steps, its halo covers the rows its smoothing
 /// reaches (the groups beside its own, and none past the second), and the
 /// judges find nothing. From frame 1 to 2 only row 0 moves, which ten
-/// iterations carry no further than group 1.
+/// iterations carry no further than group 1. With a constraint, whose step
+/// reads every point from each group, the delta mush runs whole instead.
 void
 TestADeltaMushGroupReadsItsRegion()
 {
@@ -5543,6 +5544,27 @@ TestADeltaMushGroupReadsItsRegion()
         CHECK(R.chainVersionMismatches == 0);
         CHECK(R.packetVersionMismatches == 0);
         std::printf("  delta mush chain (%s): its region holds\n", what);
+
+        const UsdStageRefPtr stage =
+            MakeSmoothChainStage("RigExecDeltaMushMover");
+        const UsdPrim held =
+            stage->GetPrimAtPath(SdfPath("/Asset/Rig/Movers/Smooth"));
+        CHECK(held.GetAttribute(TfToken("inputs:frameTransport"))
+                  .Set(TfToken("triangle")) &&
+              held.GetAttribute(TfToken("inputs:outwardConstraint")).Set(0.5f));
+        const BuiltProgram whole = BuildStageInMode(stage, mode);
+        CHECK(whole.program != nullptr);
+        if (!whole.program) {
+            continue;
+        }
+        const RigExecBakedProgramImpl::GeomChain &wholeChain =
+            rigExec::RigExecBakedProgramAccess::StepGraph(*whole.program)
+                .chains[0];
+        CHECK(wholeChain.revisions.size() == 3 &&
+              wholeChain.revisions[1].opWhole);
+        RigExecRigPose wholePose;
+        CHECK(whole.program->Run(UsdTimeCode(2.0), &wholePose));
+        CHECK(wholeChain.revisions[1].rangeRefusals == 0);
     }
 }
 

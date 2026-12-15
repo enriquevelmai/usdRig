@@ -26,6 +26,7 @@ TF_DEFINE_PRIVATE_TOKENS(_mush,
     ((smoothing,rigExec::SchemaAttrText::inputsSmoothing)) ((transport,rigExec::SchemaAttrText::inputsFrameTransport))
     ((smoothWeights,rigExec::SchemaAttrText::inputsSmoothWeights)) ((edges,rigExec::SchemaAttrText::inputsEdges))
     ((onlySmooth,rigExec::SchemaAttrText::inputsOnlySmooth)) ((computationToTarget,rigExec::SchemaAttrText::inputsComputationToTarget))
+    ((inward,rigExec::SchemaAttrText::inputsInwardConstraint)) ((outward,rigExec::SchemaAttrText::inputsOutwardConstraint))
     ((frame,rigExec::SchemaAttrText::rigExecFrame)) (frameTransforms));
 namespace {
 const TfToken _oracleToken0("faceVertexCounts");
@@ -132,6 +133,10 @@ Oracle(const RigExecMoverOracleContext &ctx)
         return RigExecOracleResult::PassThrough;
     ctx.resolved.GetAttribute(ctx.prim.GetAttribute(_mush->onlySmooth),
                               ctx.time, &settings.onlySmooth);
+    ctx.resolved.GetAttribute(ctx.prim.GetAttribute(_mush->inward), ctx.time,
+                              &settings.inwardConstraint);
+    ctx.resolved.GetAttribute(ctx.prim.GetAttribute(_mush->outward), ctx.time,
+                              &settings.outwardConstraint);
     VtFloatArray weights;
     VtIntArray edges;
     ctx.resolved.GetAttribute(ctx.prim.GetAttribute(_mush->smoothWeights),

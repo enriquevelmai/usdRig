@@ -2256,7 +2256,8 @@ A point whose result is not finite, or whose transport frame is degenerate,
 keeps its incoming position while the rest of the mesh deforms. Invalid rest
 data, a displacement out of range or an invalid `computationToTarget` passes
 the whole mesh through. With fixed topology, `edges` and `iterations`, each
-vertex group runs on its own and reads only the groups its smoothing reaches.
+vertex group runs on its own and reads only the groups its smoothing reaches;
+a constrained mush runs whole.
 
 The defaults are rest-weighted smoothing (`smoothing = rest`) and
 vertex-frame transport (`frameTransport = vertex`). Choose `smoothing = simple` or `lengthWeighted` with
@@ -2269,18 +2270,29 @@ the final envelope. Explicit `edges` preserve loose edges, `onlySmooth`
 disables detail restoration, and `displacement` scales restored detail.
 `restPoints` stores the actual reference or saved bind coordinates.
 
+`inwardConstraint` and `outwardConstraint` keep the contour while smoothing.
+Every iteration takes each vertex's normal on the points it reads, the
+triangle transport's normal, and the step loses that share of its component
+along it: `inwardConstraint` of a step below the surface, `outwardConstraint`
+of one above it, so at 1 a vertex does not sink or rise at all. The reference
+is smoothed under the same constraints; the detail is restored unconstrained.
+Nonzero values need `frameTransport = triangle` and a uniform average,
+`smoothing = simple` or `rest` with `distanceWeight = 0`; under anything else
+the mover fails.
+
 `computationToTarget`, optionally followed by the `rigExec:frame` provider,
 keeps smoothing in the original object's coordinate space under nonuniform
 scale. Saved rest points stay in that computation space.
 
-`.rigexec` exports carry these settings from format revision 21. A revision
-20 file has none of them and plays the default smoothing and transport.
+`.rigexec` exports carry these settings from format revision 21, and the
+constraints from revision 78. A revision 20 file has none of them and plays
+the default smoothing and transport.
 
 With `RIGEXEC_GPU_DEFORM=readback`, a mush that ends a chain of skins and
 blend shapes runs on the GPU device after them, as float smoothing passes
 and one pass that restores the detail (`docs/specs/gpu-device.md`). A mush
-with `frameTransport = corner`, a `computationToTarget` other than the
-identity or a `rigExec:frame` provider stays on the CPU.""",
+with `frameTransport = corner`, a constraint, a `computationToTarget` other
+than the identity or a `rigExec:frame` provider stays on the CPU.""",
         "wiring": [("`rigExec:moves`", "Mesh points property to deform.", "yes")],
         "param_groups": [("Common mover envelope", "RigExecMoverAPI")],
         "example": "The animated mesh demonstrates smoothing with rest-detail restoration.",

@@ -45,6 +45,8 @@ RIGEXEC_DEFINE_PORT_HANDLE(DeltaMushFrame)
 RIGEXEC_DEFINE_PORT_HANDLE(DeltaMushBase)
 RIGEXEC_DEFINE_PORT_HANDLE(DeltaMushIterations)
 RIGEXEC_DEFINE_PORT_HANDLE(DeltaMushEdges)
+RIGEXEC_DEFINE_PORT_HANDLE(DeltaMushInwardConstraint)
+RIGEXEC_DEFINE_PORT_HANDLE(DeltaMushOutwardConstraint)
 
 namespace {
 
@@ -74,6 +76,8 @@ enum DeltaMushField : uint32_t {
     kEdges,
     kOnlySmooth,
     kWhole,
+    kInwardConstraint,
+    kOutwardConstraint,
 };
 
 /// Instance \p k's settings, its lists read in place.
@@ -106,6 +110,8 @@ PayloadAt(const rigExec::RigExecOpBatch &batch, size_t k)
     const auto edges = ListAt<int32_t>(batch, kEdges, k);
     p.settings.edges = {edges.data, edges.Size()};
     p.settings.onlySmooth = FlagAt(batch, kOnlySmooth, k);
+    p.settings.inwardConstraint = ValueAt<float>(batch, kInwardConstraint, k);
+    p.settings.outwardConstraint = ValueAt<float>(batch, kOutwardConstraint, k);
     return p;
 }
 
@@ -231,18 +237,42 @@ SettingsOf(const rigExec::RigExecOpBatch &batch, size_t k,
         s.edges.assign(p.settings.edges.begin(), p.settings.edges.end());
     const uint8_t *only = In<uint8_t>(io, DeltaMushOnlySmooth());
     s.onlySmooth = only ? *only != 0 : p.settings.onlySmooth;
+    s.inwardConstraint = FedOr<float>(io, DeltaMushInwardConstraint(),
+                                      p.settings.inwardConstraint);
+    s.outwardConstraint = FedOr<float>(io, DeltaMushOutwardConstraint(),
+                                       p.settings.outwardConstraint);
+    for (float c : {s.inwardConstraint, s.outwardConstraint}) {
+        if (!std::isfinite(c) || c < 0 || c > 1)
+            return Fail(error, "DeltaMush",
+                        "inputs:inwardConstraint or inputs:outwardConstraint "
+                        "is not finite or outside [0, 1]");
+    }
+    if (!s.Constrains())
+        return true;
+    if (s.frameTransport != rigExec::RigExecDeltaMushFrameTransport::Triangle)
+        return Fail(error, "DeltaMush",
+                    "inputs:inwardConstraint and inputs:outwardConstraint "
+                    "need frameTransport = triangle");
+    if (s.smoothing == rigExec::RigExecDeltaMushSmoothing::LengthWeighted ||
+        (s.smoothing == rigExec::RigExecDeltaMushSmoothing::Rest &&
+         out->distanceWeight != 0))
+        return Fail(error, "DeltaMush",
+                    "inputs:inwardConstraint and inputs:outwardConstraint "
+                    "need simple smoothing, or rest smoothing with no "
+                    "distanceWeight");
     return true;
 }
 
 /// The region the ranges read: the rest builder's own graph over rest
 /// points that weigh nothing, rebuilt only when the topology, the explicit
-/// edges, the iteration count or the point count move.
+/// edges, the iteration count or the point count move. A constrained mush
+/// has none: each of its ranges reads every point.
 void
 PrepareReach(const rigExec::RigExecOpBatch &batch, size_t k,
              const RigExecOpIo &io, size_t count, MushState *state)
 {
     const MushInstance p = PayloadAt(batch, k);
-    if (p.whole)
+    if (p.whole || p.settings.Constrains())
         return;
     const auto &counts = *In<RigExecArray<int>>(io, DeltaMushCounts());
     const auto &indices = *In<RigExecArray<int>>(io, DeltaMushIndices());
@@ -440,6 +470,8 @@ Values(const void *payload, rigExec::RigExecFieldValues &out)
     SetList(out, kEdgeCount, p.settings.edges);
     SetFlag(out, kOnlySmooth, p.settings.onlySmooth);
     SetFlag(out, kWhole, p.whole);
+    out.Set(kInwardConstraint, p.settings.inwardConstraint);
+    out.Set(kOutwardConstraint, p.settings.outwardConstraint);
 }
 
 rigExec::RigExecRangePlan
@@ -458,6 +490,7 @@ const int32_t kDefaultIterations = 10;
 const rigExec::RigExecReal kHalf = 0.5;
 const rigExec::RigExecReal kZero = 0.0;
 const rigExec::RigExecReal kOne = 1.0;
+const float kFree = 0.0f;
 const bool kTrue = true;
 const bool kFalse = false;
 const uint32_t kRestSmoothing =
@@ -515,6 +548,19 @@ uses polygon incidence.)");
 const rigExec::RigExecPropertyInfo kOnlySmoothProperty = authoring::Property(
     names::inputsOnlySmooth, &kFalse,
     R"(Return the smoothed incoming shape without restoring detail.)");
+const rigExec::RigExecPropertyInfo kInwardConstraintProperty =
+    authoring::Property(
+        names::inputsInwardConstraint, &kFree,
+        R"(The share, in [0,1], every smoothing step loses of its motion below
+the surface, along the vertex normal of the iteration it reads, in both
+reference and incoming iterations. Nonzero needs frameTransport =
+triangle, whose normal it shares, and simple smoothing or rest smoothing
+with no distanceWeight.)");
+const rigExec::RigExecPropertyInfo kOutwardConstraintProperty =
+    authoring::Property(
+        names::inputsOutwardConstraint, &kFree,
+        R"(The share, in [0,1], every smoothing step loses of its motion above
+the surface; otherwise as inwardConstraint.)");
 const rigExec::RigExecPropertyInfo kComputationToTarget = authoring::WithType(
     authoring::Property(
         names::inputsComputationToTarget, &kIdentity,
@@ -551,6 +597,10 @@ const rigExec::RigExecFieldDesc kFields[] = {
     Authored(Items("edges", rigExecStd::IntType(), kEdgeCount), kEdgesProperty),
     Authored(Flag("onlySmooth"), kOnlySmoothProperty),
     Flag("whole"),
+    Authored(Value("inwardConstraint", rigExecStd::FloatType()),
+             kInwardConstraintProperty),
+    Authored(Value("outwardConstraint", rigExecStd::FloatType()),
+             kOutwardConstraintProperty),
 };
 
 } // namespace
@@ -601,6 +651,10 @@ const rigExec::RigExecPortDesc kPorts[] = {
     {&DeltaMushBase(), &rigExecStd::Vec3fArray(), kOptional, "base"},
     {&DeltaMushIterations(), &rigExecStd::IntType(), kOptional, "iterations"},
     {&DeltaMushEdges(), &rigExecStd::IntArray(), kOptional, "edges"},
+    {&DeltaMushInwardConstraint(), &rigExecStd::FloatType(), kOptional,
+     "inwardConstraint"},
+    {&DeltaMushOutwardConstraint(), &rigExecStd::FloatType(), kOptional,
+     "outwardConstraint"},
 };
 
 const rigExec::RigExecOpDesc kDesc = [] {
@@ -620,7 +674,7 @@ const rigExec::RigExecOpDesc kDesc = [] {
     d.capabilities = rigExec::kRigExecOpBakeable | rigExec::kRigExecOpRanged;
     d.payloadFields = kFields;
     d.payloadFieldCount = std::size(kFields);
-    d.payloadVersion = 1;
+    d.payloadVersion = 2;
     d.payloadValues = &Values;
     return d;
 }();

@@ -694,7 +694,23 @@ ClassifyRevision(const RoleReads &reads,
                 return false;
             }
         }
-        for (const int k : keys) {
+        // inputs:inwardConstraint and inputs:outwardConstraint, pinned at
+        // zero: a constrained mush reads every point from each group
+        // (RigExecDeltaMushGroupReads), so it runs whole.
+        const std::array<int, 2> constraints = {leaves.decl.scalarBegin + 5,
+                                                leaves.decl.scalarBegin + 6};
+        for (const int k : constraints) {
+            if (size_t(k) >= leaves.hops.size() || !reads.Usable(leaves, k) ||
+                reads.Reaches(leaves.hops[size_t(k)])) {
+                return false;
+            }
+            const VtValue held = reads.Value(leaves, k);
+            if (held.IsHolding<float>() && held.UncheckedGet<float>() != 0) {
+                return false;
+            }
+        }
+        for (const int k : {keys[0], keys[1], keys[2], keys[3], constraints[0],
+                            constraints[1]}) {
             if (k < 0) {
                 continue;
             }
@@ -1280,9 +1296,12 @@ AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
             }
         }
         if (mush && revision.leaves.decl.scalarBegin >= 0) {
-            rebuildOn(revision.leaves.decl
-                          .keys[size_t(revision.leaves.decl.scalarBegin)]
-                          .path);
+            for (const int scalar : {0, 5, 6}) {
+                rebuildOn(
+                    revision.leaves.decl
+                        .keys[size_t(revision.leaves.decl.scalarBegin + scalar)]
+                        .path);
+            }
         }
         if (!ClassifyRevision(reads, &revision, &pinned[r])) {
             revision.pins.clear();

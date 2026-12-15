@@ -35,6 +35,8 @@ TF_DEFINE_PRIVATE_TOKENS(
     ((pinBorders, SchemaAttrText::inputsPinBorders))
     ((distanceWeight, SchemaAttrText::inputsDistanceWeight))
     ((displacement, SchemaAttrText::inputsDisplacement))
+    ((inwardConstraint, SchemaAttrText::inputsInwardConstraint))
+    ((outwardConstraint, SchemaAttrText::inputsOutwardConstraint))
     ((neighborDistance, SchemaAttrText::inputsNeighborDistance))
     ((restLengthScale, SchemaAttrText::inputsRestLengthScale))
     ((stretchStiffness, SchemaAttrText::inputsStretchStiffness))
@@ -63,6 +65,8 @@ _VisitIterativeMoverScalars(RigExecRevisionOp op,
         fn(T.pinBorders, true, params.mushPinBorders);
         fn(T.distanceWeight, 0.0f, params.mushDistanceWeight);
         fn(T.displacement, 1.0f, params.mushDisplacement);
+        fn(T.inwardConstraint, 0.0f, params.mushSettings.inwardConstraint);
+        fn(T.outwardConstraint, 0.0f, params.mushSettings.outwardConstraint);
     } else if (op == RigExecRevisionOp::Wrinkle) {
         auto &settings = params.wrinkleSettings;
         fn(T.iterations, 80, settings.iterations);

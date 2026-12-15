@@ -755,6 +755,8 @@ struct MushRig {
     float layerWeight = 1.0f;
     // The delta mush before the skins, not after them.
     bool mushFirst = false;
+    // The delta mush's inputs:inwardConstraint.
+    float inwardConstraint = 0.0f;
 };
 
 // A bumpy sheet skinned by one control, skinned again by a layered skin of
@@ -874,6 +876,10 @@ MakeMushRig(const MushRig &rig)
                              SdfValueTypeNames->Token, false,
                              SdfVariabilityUniform)
             .Set(TfToken(rig.frameTransport));
+        if (rig.inwardConstraint != 0.0f)
+            mush.CreateAttribute(TfToken("inputs:inwardConstraint"),
+                                 SdfValueTypeNames->Float)
+                .Set(rig.inwardConstraint);
     };
     if (rig.mushFirst) {
         addSkins();
@@ -974,17 +980,19 @@ TestMushOpChainOnDevice(bool device)
 }
 
 // What the device does not run of a delta mush chain stays on the CPU, bit
-// for bit, with the runner registered: corner frames and a mask under a
-// mover envelope do not translate, and a delta mush with a mover after it is
-// not taken at all.
+// for bit, with the runner registered: corner frames, a constraint and a
+// mask under a mover envelope do not translate, and a delta mush with a
+// mover after it is not taken at all.
 void
 TestMushChainsOnCpu()
 {
     RigExecGpuRegisterDeformRunner();
-    for (int variant = 0; variant < 3; ++variant) {
+    for (int variant = 0; variant < 4; ++variant) {
         MushRig rig;
         if (variant == 0)
             rig.frameTransport = "corner";
+        if (variant == 3)
+            rig.inwardConstraint = 0.5f;
         if (variant == 1) {
             rig.masked = true;
             rig.layerWeight = 0.5f;
@@ -1282,7 +1290,8 @@ main()
         CHECK(translation.LayoutBuilds() == 2);
 
         // What the passes do not run is refused, and its chain stays on the
-        // CPU: corner frames, a computation map, a mush that is not last.
+        // CPU: corner frames, a constraint, a computation map, a mush that
+        // is not last.
         const auto refused = [&](const std::vector<Revision> &revisions) {
             std::vector<RigExecGpuRevisionInput> inputs;
             for (const Revision &r : revisions) {
@@ -1298,6 +1307,10 @@ main()
         };
         CHECK(refused(
             {skin, mush(Smoothing::Rest, Transport::Corner, FullStrength())}));
+        Revision held =
+            mush(Smoothing::Rest, Transport::Triangle, FullStrength());
+        held.packet.mushSettings.outwardConstraint = 0.5f;
+        CHECK(refused({skin, held}));
         Revision mapped =
             mush(Smoothing::Rest, Transport::Vertex, FullStrength());
         mapped.packet.mushComputationToTarget.SetScale(GfVec3d(1, 2, 1));

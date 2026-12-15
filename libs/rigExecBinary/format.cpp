@@ -1365,7 +1365,7 @@ private:
             if (lookup && lookup->source == 10) {
                 if (!_f.geometry ||
                     lookup->object >= _f.geometry->revisionIndex.size() ||
-                    lookup->read > 60)
+                    lookup->read > 62)
                     return _Bad("op_graph.lookups: a revision lookup reads no "
                                 "input of a revision");
                 const auto &at = _f.geometry->revisionIndex[lookup->object];
@@ -1426,7 +1426,9 @@ private:
                     (lookup->read == 52 && !ribbon) ||
                     (lookup->read >= 53 && lookup->read <= 55 && !wrinkle) ||
                     (lookup->read == 56 && !guides && !ribbon) ||
-                    (lookup->read > 56 && op != uint8_t(fb::RevisionOp::Skin)))
+                    (lookup->read > 56 && lookup->read <= 60 &&
+                     op != uint8_t(fb::RevisionOp::Skin)) ||
+                    (lookup->read > 60 && !mush))
                     return _Bad("op_graph.lookups: a revision input lookup "
                                 "reads a revision of another operation");
                 continue;

@@ -1023,6 +1023,10 @@ AddPointChainOps(const RigExecBakedProgramImpl &B,
                                      Read::MushSmoothWeights),
                       std::make_pair(&rigExecOps::DeltaMushOnlySmooth(),
                                      Read::MushOnlySmooth),
+                      std::make_pair(&rigExecOps::DeltaMushInwardConstraint(),
+                                     Read::MushInwardConstraint),
+                      std::make_pair(&rigExecOps::DeltaMushOutwardConstraint(),
+                                     Read::MushOutwardConstraint),
                       std::make_pair(
                           &rigExecOps::DeltaMushComputationToTarget(),
                           Read::MushComputationToTarget)})
