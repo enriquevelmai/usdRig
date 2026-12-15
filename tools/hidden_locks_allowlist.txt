@@ -118,6 +118,7 @@ libs/rigExec/internal/frameCacheSparsity.cpp | lock | std::lock_guard<std::mutex
 libs/rigExec/internal/frameCacheSparsity.cpp | lock | std::lock_guard<std::mutex> lock(_mutex);
 libs/rigExec/internal/frameCacheSparsity.cpp | lock | std::lock_guard<std::mutex> lock(_mutex);
 libs/rigExec/internal/frameCacheSparsity.cpp | lock | std::lock_guard<std::mutex> lock(_mutex);
+libs/rigExec/internal/frameCacheSparsity.cpp | env | const int mebibytes = TfGetenvInt("RIGEXEC_FRAME_CACHE_MB", 0);
 libs/rigExec/internal/frameCacheSparsity.cpp | env | return TfGetenvBool("RIGEXEC_FRAME_CACHE_VERIFY", false);
 
 libs/rigExec/internal/frameCacheSparsity.h | lock | mutable std::mutex _mutex;

@@ -485,6 +485,14 @@ RigExecNoteCaptureIndex(RigExecFrameCache &cache, RigExecTaskListCache &memo,
     return true;
 }
 
+size_t
+RigExecFrameCacheByteCapRequested()
+{
+    const int mebibytes = TfGetenvInt("RIGEXEC_FRAME_CACHE_MB", 0);
+    return mebibytes > 0 ? size_t(mebibytes) * 1024 * 1024
+                         : kRigExecFrameCacheDefaultByteCap;
+}
+
 bool
 RigExecFrameCacheVerifyRequested()
 {

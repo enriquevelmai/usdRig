@@ -883,6 +883,35 @@ TestAnAnimatedRestRigServesWarmedHits()
     registry->Deactivate();
 }
 
+// CAP. A rig's cache takes its byte cap from RIGEXEC_FRAME_CACHE_MB when it
+// activates.
+void
+TestTheByteCapComesFromTheEnvironment()
+{
+    std::printf("progress: TestTheByteCapComesFromTheEnvironment\n");
+    std::fflush(stdout);
+    SetEnv("RIGEXEC_FRAME_CACHE_MB", "0");
+    CHECK(RigExecFrameCacheByteCapRequested() ==
+          kRigExecFrameCacheDefaultByteCap);
+    SetEnv("RIGEXEC_FRAME_CACHE_MB", "64");
+    CHECK(RigExecFrameCacheByteCapRequested() == size_t(64) * 1024 * 1024);
+    const UsdStageRefPtr stage = MakeRestRig();
+    const SdfPath rig("/Asset/Rig");
+    const RigExecImagingRegistry::Ptr registry =
+        RigExecImagingRegistry::ForStage(stage, /* create = */ true);
+    CHECK(registry);
+    std::vector<std::string> errors;
+    if (registry && registry->Activate(stage, rig, UsdTimeCode(1.0), &errors)) {
+        RigExecImagingBridge *bridge = registry->GetBridge(rig);
+        CHECK(bridge && bridge->GetFrameCache()->GetByteCap() ==
+                            size_t(64) * 1024 * 1024);
+        registry->Deactivate();
+    }
+    SetEnv("RIGEXEC_FRAME_CACHE_MB", "");
+    CHECK(RigExecFrameCacheByteCapRequested() ==
+          kRigExecFrameCacheDefaultByteCap);
+}
+
 // COMPILED RIG. A stage notice that hits the baked capture index drops the compiled rig's
 // cached frames eagerly on the notice -- while the compiled rig half still names
 // them -- instead of leaving them for LRU; a notice that misses the index
@@ -7148,6 +7177,7 @@ main(int argc, char **argv)
     TestStaticControlEditInvalidatesCachedFrames();
     TestARestEditIsNotServedStale();
     TestAnAnimatedRestRigServesWarmedHits();
+    TestTheByteCapComesFromTheEnvironment();
     TestCaptureIndexHitDropsCompiledRigEagerly();
     TestOverlayChangeClearsCache();
     TestPlaybackBypassesCache(scratch);

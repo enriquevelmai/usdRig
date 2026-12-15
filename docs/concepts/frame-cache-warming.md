@@ -77,11 +77,13 @@ reason. It does not select a different evaluator.
 |---|---|---|
 | `RIGEXEC_FRAME_CACHE` | `on` | `on`, `off`, or `warm-off` (serve cached frames, but fill nothing in the background). `off` restores exact current behavior — the rollback is one variable. |
 | `RIGEXEC_ENABLE_PARALLEL_EVAL=0` | unset | Cache reads are still served; background fill is disabled. |
+| `RIGEXEC_FRAME_CACHE_MB` | `1280` | The memory bound of each rig's cache, in MiB. Raise it when a shot's range is longer than the frames the cache holds: frames past the bound are evaluated every time they play. |
 | `RIGEXEC_FRAME_CACHE_VERIFY=1` | off | Shadow mode: every cache hit is also live-evaluated and compared, and mismatches are reported as diagnostics. For debugging, not for production. |
 
 Each rig reads `RIGEXEC_FRAME_CACHE` and `RIGEXEC_FRAME_CACHE_VERIFY` when it
 activates. To apply a change to rigs that are already active, call
-`RigExecImagingRegistry::RefreshFrameCacheSettings()`.
+`RigExecImagingRegistry::RefreshFrameCacheSettings()`. `RIGEXEC_FRAME_CACHE_MB`
+is read when a rig activates and stands until it deactivates.
 
 ## Limits worth knowing
 

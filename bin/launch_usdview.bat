@@ -13,6 +13,9 @@ rem   (the default), on the GPU with the points read back, or in Storm's
 rem   own compute shaders. Sets RIGEXEC_GPU_DEFORM.
 rem   --no-build, anywhere, opens the tree as it was last built: no toolchain
 rem   set up and no build, only a warning when a source is newer.
+rem   own compute shaders. Sets RIGEXEC_GPU_DEFORM. And --cache-mb N, the
+rem   memory each rig's frame cache may hold, in MiB (1280 when not given).
+rem   Sets RIGEXEC_FRAME_CACHE_MB.
 setlocal EnableDelayedExpansion
 set "NO_BUILD="
 set ARGS=%*
@@ -123,6 +126,12 @@ if /i "%~1"=="--no-build" (
 )
 if /i "%~1"=="--deform" (
     if /i "%~2"=="cpu" (set "RIGEXEC_GPU_DEFORM=") else set "RIGEXEC_GPU_DEFORM=%~2"
+    shift
+    shift
+    goto :collect
+)
+if /i "%~1"=="--cache-mb" (
+    set "RIGEXEC_FRAME_CACHE_MB=%~2"
     shift
     shift
     goto :collect

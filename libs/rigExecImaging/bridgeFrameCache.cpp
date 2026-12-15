@@ -36,6 +36,7 @@ _Profiler(const RigExecCacheCall &call)
 RigExecBridgeFrameCache::RigExecBridgeFrameCache(const SdfPath &rigPath)
     : _rigPath(rigPath), _frameCache(std::make_shared<RigExecFrameCache>())
 {
+    _frameCache->SetByteCap(RigExecFrameCacheByteCapRequested());
 }
 
 void

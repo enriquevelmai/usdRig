@@ -195,6 +195,11 @@ bool RigExecNoteCaptureIndex(RigExecFrameCache &cache,
                              const RigExecBakedProgram &program,
                              const UsdNotice::ObjectsChanged &notice);
 
+/// The byte cap a rig's frame cache starts with: RIGEXEC_FRAME_CACHE_MB
+/// mebibytes when that is a whole number above zero, else
+/// kRigExecFrameCacheDefaultByteCap.
+size_t RigExecFrameCacheByteCapRequested();
+
 // RIGEXEC_FRAME_CACHE_VERIFY shadow mode.
 
 /// Whether RIGEXEC_FRAME_CACHE_VERIFY asks every cache hit to also
