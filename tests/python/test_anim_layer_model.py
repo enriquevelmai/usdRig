@@ -89,7 +89,7 @@ def Xform "Asset"
                 double avars:sx = 1
                 double avars:rotationOrder = 0
                 double avars:wired = 0
-                double avars:wired.connect = </Asset/Rig/Controls/Ctrl.avars:tx>
+                double avars:wired.connect = </Asset/Rig/Math.outputs:result>
             }
         }
     }
