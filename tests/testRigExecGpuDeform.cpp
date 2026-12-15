@@ -13,6 +13,7 @@
 #include "pxr/base/gf/rotation.h"
 #include "pxr/base/gf/vec3f.h"
 #include "pxr/base/plug/registry.h"
+#include "pxr/usd/sdf/layer.h"
 #include "pxr/usd/sdf/types.h"
 #include "pxr/usd/usd/attribute.h"
 #include "pxr/usd/usd/prim.h"
@@ -27,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <random>
 #include <thread>
@@ -1460,6 +1462,34 @@ TestOneGroupChainOnDevice(bool device)
     }
 }
 
+// \p stage's sheet at \p time as \p readback's device chain leaves it, which
+// is as a CPU evaluator compiled now does.
+VtVec3fArray
+SheetReadBack(const UsdStageRefPtr &stage, RigExecRigEvaluator &readback,
+              UsdTimeCode time, const char *what, bool device)
+{
+    RigExecRigEvaluator cpu(stage, kSkinRig);
+    CHECK(cpu.Compile());
+    const VtVec3fArray a = SheetOf(cpu.Evaluate(time));
+    // An edit may compile the program again, in the mode it finds.
+    SetEnv("RIGEXEC_GPU_DEFORM", "readback");
+    const VtVec3fArray b = SheetOf(readback.Evaluate(time));
+    SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+    CHECK(a.size() == kSheetSide * kSheetSide && b.size() == a.size());
+    float worst = 0.0f;
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+        for (int axis = 0; axis < 3; ++axis)
+            worst = std::max(worst, std::fabs(a[i][axis] - b[i][axis]));
+    if (worst > kTolerance)
+        std::printf("after %s: %.3g\n", what, worst);
+    CHECK(worst <= kTolerance);
+    const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
+    CHECK(chain && chain->gpu && chain->gpuTranslated);
+    if (device)
+        CHECK(chain && chain->gpuLastSerial != 0);
+    return b;
+}
+
 // The weights a chain holds from frame to frame are the stage's: an edit of
 // a skin's, a layered skin's, its mask's or a delta mush's reaches the
 // device on the next frame, and the old ones do when they are put back.
@@ -1474,28 +1504,8 @@ TestWeightEditsReachTheDevice(bool device)
     CHECK(readback.Compile());
     SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
     RigExecGpuRegisterDeformRunner();
-    const UsdTimeCode time(3.0);
     const auto agrees = [&](const char *what) {
-        RigExecRigEvaluator cpu(stage, kSkinRig);
-        CHECK(cpu.Compile());
-        const VtVec3fArray a = SheetOf(cpu.Evaluate(time));
-        // An edit may compile the program again, in the mode it finds.
-        SetEnv("RIGEXEC_GPU_DEFORM", "readback");
-        const VtVec3fArray b = SheetOf(readback.Evaluate(time));
-        SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
-        CHECK(a.size() == kSheetSide * kSheetSide && b.size() == a.size());
-        float worst = 0.0f;
-        for (size_t i = 0; i < a.size() && i < b.size(); ++i)
-            for (int axis = 0; axis < 3; ++axis)
-                worst = std::max(worst, std::fabs(a[i][axis] - b[i][axis]));
-        if (worst > kTolerance)
-            std::printf("after %s: %.3g\n", what, worst);
-        CHECK(worst <= kTolerance);
-        const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
-        CHECK(chain && chain->gpu && chain->gpuTranslated);
-        if (device)
-            CHECK(chain && chain->gpuLastSerial != 0);
-        return b;
+        return SheetReadBack(stage, readback, UsdTimeCode(3.0), what, device);
     };
     const VtVec3fArray first = agrees("compiling");
     CHECK(agrees("nothing") == first);
@@ -1516,6 +1526,99 @@ TestWeightEditsReachTheDevice(bool device)
         CHECK(attribute.Set(authored));
         CHECK(agrees("undoing it") == first);
     }
+}
+
+// So are weights with time samples, frame by frame and back.
+void
+TestSampledWeightsReachTheDevice(bool device)
+{
+    RigExecGpuRegisterDeformRunner();
+    for (const auto &[prim, name] :
+         {std::make_pair("/Asset/Rig/Layer", "rigExec:jointWeights"),
+          std::make_pair("/Asset/Rig/Layer", "inputs:mask"),
+          std::make_pair("/Asset/Rig/MushWeights", "rigExec:values")}) {
+        MushRig rig;
+        rig.masked = true;
+        UsdStageRefPtr stage = MakeMushRig(rig);
+        const UsdAttribute attribute =
+            stage->GetPrimAtPath(SdfPath(prim)).GetAttribute(TfToken(name));
+        VtFloatArray authored;
+        CHECK(attribute.Get(&authored) && !authored.empty());
+        const auto compiled = [&] {
+            SetEnv("RIGEXEC_GPU_DEFORM", "readback");
+            auto evaluator =
+                std::make_unique<RigExecRigEvaluator>(stage, kSkinRig);
+            CHECK(evaluator->Compile());
+            SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+            return evaluator;
+        };
+        const VtVec3fArray still = SheetReadBack(
+            stage, *compiled(), UsdTimeCode(3.0), "compiling", device);
+        for (int t = 1; t <= 4; ++t) {
+            VtFloatArray sample = authored;
+            for (float &w : sample)
+                w *= 0.25f * float(t);
+            CHECK(attribute.Set(sample, UsdTimeCode(double(t))));
+        }
+        const auto readback = compiled();
+        VtVec3fArray third;
+        for (const double t : {3.0, 1.0, 1.0, 4.0, 3.0}) {
+            const VtVec3fArray sheet =
+                SheetReadBack(stage, *readback, UsdTimeCode(t), name, device);
+            if (t == 3.0) {
+                CHECK(sheet != still);
+                CHECK(third.empty() || sheet == third);
+                third = sheet;
+            }
+        }
+    }
+}
+
+// And the weights of a layer read again from its file.
+void
+TestReloadedWeightsReachTheDevice(bool device)
+{
+    const std::filesystem::path file = std::filesystem::temp_directory_path() /
+                                       "testRigExecGpuDeformReload.usda";
+    MushRig rig;
+    rig.masked = true;
+    const UsdStageRefPtr source = MakeMushRig(rig);
+    CHECK(source->GetRootLayer()->Export(file.string()));
+    {
+        const UsdStageRefPtr stage = UsdStage::Open(file.string());
+        CHECK(stage);
+        SetEnv("RIGEXEC_GPU_DEFORM", "readback");
+        RigExecRigEvaluator readback(stage, kSkinRig);
+        CHECK(readback.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+        RigExecGpuRegisterDeformRunner();
+        const auto agrees = [&](const char *what) {
+            return SheetReadBack(stage, readback, UsdTimeCode(3.0), what,
+                                 device);
+        };
+        const VtVec3fArray first = agrees("opening the file");
+        for (const char *prim : {"/Asset/Rig/Skin", "/Asset/Rig/Layer"}) {
+            const UsdAttribute attribute =
+                source->GetPrimAtPath(SdfPath(prim))
+                    .GetAttribute(TfToken("rigExec:jointWeights"));
+            VtFloatArray authored;
+            CHECK(attribute.Get(&authored) && !authored.empty());
+            VtFloatArray edited = authored;
+            for (float &w : edited)
+                w *= 0.5f;
+            const auto reload = [&](const VtFloatArray &weights) {
+                CHECK(attribute.Set(weights));
+                CHECK(source->GetRootLayer()->Export(file.string()));
+                CHECK(stage->GetRootLayer()->Reload(/* force = */ true));
+            };
+            reload(edited);
+            CHECK(agrees("reloading other weights") != first);
+            reload(authored);
+            CHECK(agrees("reloading the first ones") == first);
+        }
+    }
+    std::error_code ignored;
+    std::filesystem::remove(file, ignored);
 }
 
 // What the device does not run of a delta mush chain stays on the CPU, bit
@@ -1707,6 +1810,8 @@ main()
     TestBaseLayeredSkinOnDevice(device);
     TestOneGroupChainOnDevice(device);
     TestWeightEditsReachTheDevice(device);
+    TestSampledWeightsReachTheDevice(device);
+    TestReloadedWeightsReachTheDevice(device);
     TestMushChainsOnCpu();
     TestSoftModChainOnDevice(device);
     TestSoftModChainsOnCpu();
