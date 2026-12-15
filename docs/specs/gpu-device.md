@@ -30,7 +30,7 @@ which have their own float judge.
 `RIGEXEC_GPU_DEFORM` (`readback`, or `shader` for a consumer that draws
 the program) is opt-in and changes no chain's build: every chain compiles
 as with the mode off. A chain then runs on the device only when it is an op
-chain cut into two or more vertex groups whose members are all Range skins,
+chain whose members are all Range skins,
 layered skins that skin the points entering them or the chain's base
 (`inputs:useBaseInput`), and blend shapes of
 sparse targets with activations fixed at Build, with or without one delta
@@ -43,7 +43,7 @@ a chain is published as its program in place of its points, except a chain
 that ends in a delta mush, which the device runs and reads back as with
 `readback`: the two kinds of chain stand side by side in one rig. Every other
 chain runs its op steps on the CPU, bit for bit as with the mode off: a
-one-group chain, a chain holding a Matrix, Wire or any other mover, a skin
+chain holding a Matrix, Wire or any other mover, a skin
 whose layout can move, a layered skin that
 carries the entering points by a transform, a blend with dense or phased
 targets, live activations or a `surfaceFrame` delta space, and a delta mush
@@ -52,6 +52,10 @@ framed by a provider (`rigExec:frame`) is carried to that space and back by
 one pass each side of its own.
 `RIGEXEC_GPU_DEFORM_STATS=1` prints one `GPUSTATS cpu` line at Build for
 each such chain, with the first mover that keeps it there and why.
+
+A mesh too small to be cut into vertex groups is a chain of one group and
+runs on the device like any other. A blend in such a chain is looked up each frame, so its activations
+count as live and keep the chain on the CPU.
 
 A layered skin of the base is the same skin entry with one field set: it
 skins the point that entered the chain, and its mask blends the result into

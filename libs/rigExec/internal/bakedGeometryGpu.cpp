@@ -764,12 +764,12 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
                     revision ? revision->moverPathText + ": " + why : why;
             eligible = false;
         };
-        // An op chain cut into vertex groups whose every member the device
-        // takes; every other chain runs its op steps on the CPU.
+        // An op chain whose every member the device takes, of one vertex
+        // group or many; every other chain runs its op steps on the CPU.
         if (blocked[c])
             refuse("a step outside the chain reads its points");
-        else if (chain.groupBounds.size() < 3)
-            refuse("the chain is one vertex group");
+        else if (chain.groupBounds.size() < 2)
+            refuse("the chain is not cut into vertex groups");
         for (size_t r = 0; eligible && r < chain.revisions.size(); ++r)
             if (const char *why = DeviceOpMemberRefusal(
                     chain, r, !chain.revisions[r].opMush || runsMush()))

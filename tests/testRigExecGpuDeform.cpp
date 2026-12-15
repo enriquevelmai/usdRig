@@ -716,9 +716,10 @@ StepKinds(const RigExecRigEvaluator &evaluator)
     return kinds;
 }
 
-// A chain the device program does not cover -- one vertex group, or a skin
-// whose layout can move -- is built in GPU mode exactly as without it and runs
-// on the CPU, bit for bit.
+// A chain the device program does not cover -- a blend in a chain of one
+// vertex group, which is looked up each frame, or a skin whose layout can
+// move -- is built in GPU mode exactly as without it and runs on the CPU,
+// bit for bit.
 void
 TestUncoveredChainsRunOnCpu()
 {
@@ -1130,6 +1131,75 @@ TestBaseLayeredSkinOnDevice(bool device)
     }
 }
 
+// A mesh too small to be cut is a chain of one vertex group, and runs on
+// the device like any other: a skin and a masked layered skin of the base,
+// drawn as their program or ending in a delta mush.
+void
+TestOneGroupChainOnDevice(bool device)
+{
+    for (const bool mushless : {true, false}) {
+        MushRig rig;
+        rig.layerFromBase = true;
+        rig.layerMethod = "dualQuaternion";
+        rig.masked = true;
+        rig.turns = true;
+        rig.mushless = mushless;
+        UsdStageRefPtr stage = MakeMushRig(rig);
+        SetEnv("RIGEXEC_BAKED_GROUP_CAP", "1");
+        RigExecRigEvaluator cpu(stage, kSkinRig);
+        CHECK(cpu.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", "readback");
+        RigExecRigEvaluator readback(stage, kSkinRig);
+        CHECK(readback.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", "shader");
+        RigExecRigEvaluator shader(stage, kSkinRig);
+        shader.SetAcceptsGpuDeformPublications(true);
+        CHECK(shader.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+        SetEnv("RIGEXEC_BAKED_GROUP_CAP", nullptr);
+        const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
+        const RigExecBakedProgramImpl::GeomChain *drawn = SheetChain(shader);
+        CHECK(chain && chain->groupBounds.size() == 2 && chain->gpu &&
+              chain->gpuRefusal.empty());
+        CHECK(drawn && drawn->gpu && drawn->gpuReadback == !mushless);
+        CHECK(StepKinds(cpu) == StepKinds(readback));
+        if (!chain || !chain->gpu)
+            continue;
+
+        RigExecSetGpuDeformRunner(nullptr);
+        for (int t = 1; t <= 4; ++t) {
+            const VtVec3fArray a = SheetOf(cpu.Evaluate(UsdTimeCode(t)));
+            const VtVec3fArray b = SheetOf(readback.Evaluate(UsdTimeCode(t)));
+            CHECK(a.size() == kSheetSide * kSheetSide && a == b);
+            CHECK(chain->gpuTranslated && chain->gpuLastSerial == 0);
+        }
+
+        RigExecGpuRegisterDeformRunner();
+        float worst = 0.0f;
+        for (int t = 1; t <= 4; ++t) {
+            const VtVec3fArray a = SheetOf(cpu.Evaluate(UsdTimeCode(t)));
+            const VtVec3fArray b = SheetOf(readback.Evaluate(UsdTimeCode(t)));
+            const VtVec3fArray c = SheetOf(shader.Evaluate(UsdTimeCode(t)));
+            CHECK(a.size() == kSheetSide * kSheetSide && b.size() == a.size() &&
+                  c.size() == a.size());
+            for (size_t i = 0; i < a.size() && i < b.size() && i < c.size();
+                 ++i)
+                for (int axis = 0; axis < 3; ++axis)
+                    worst =
+                        std::max({worst, std::fabs(a[i][axis] - b[i][axis]),
+                                  std::fabs(a[i][axis] - c[i][axis])});
+            if (device)
+                CHECK(chain->gpuLastSerial != 0);
+            else
+                CHECK(a == b);
+        }
+        std::printf("one vertex group%s: device and program vs CPU ops %.3g\n",
+                    mushless ? "" : ", delta mush", worst);
+        CHECK(worst <= kTolerance);
+        CHECK(chain->gpuTranslation.LayoutBuilds() == 1);
+    }
+}
+
 // What the device does not run of a delta mush chain stays on the CPU, bit
 // for bit, with the runner registered: a mask under a mover envelope does
 // not translate, and corner frames, a delta mush with a mover after it or
@@ -1317,6 +1387,7 @@ main()
     TestUncoveredChainsRunOnCpu();
     TestMushOpChainOnDevice(device);
     TestBaseLayeredSkinOnDevice(device);
+    TestOneGroupChainOnDevice(device);
     TestMushChainsOnCpu();
     Report("matrix full strength",
            CompareOne(RigExecRevisionOp::Matrix,

@@ -3553,8 +3553,8 @@ VtValue
 RigExecBakedChainPublication(const RigExecBakedProgramImpl::GeomChain &chain);
 
 /// Chooses the point chains that run as one GPU program, from the mode
-/// RIGEXEC_GPU_DEFORM names. A chain qualifies when it is an op chain cut
-/// into two or more vertex groups whose members are all Range skins and
+/// RIGEXEC_GPU_DEFORM names. A chain qualifies when it is an op chain, of
+/// one vertex group or many, whose members are all Range skins and
 /// blends of Build-fixed sparse samples, and no step outside the chain reads
 /// its points, versions or statuses; its derived steps run at the
 /// publication boundary. Every other chain runs on the CPU, built as with
