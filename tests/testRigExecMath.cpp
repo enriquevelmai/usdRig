@@ -496,8 +496,9 @@ RestAt(const GfVec3d &origin)
 }
 
 // The bend at inner joint \p j: the angle between the bones it joins.
+template <class Frames>
 static double
-SpringBend(const std::array<RigExecPointFrame, 4> &frames, size_t j)
+SpringBend(const Frames &frames, size_t j)
 {
     const GfVec3d a = frames[j].Origin() - frames[j - 1].Origin();
     const GfVec3d b = frames[j + 1].Origin() - frames[j].Origin();
@@ -787,6 +788,149 @@ TestSpringIkReachTurnsBack()
     CHECK(std::abs(closed[3].Origin().GetLength() - 0.5) <
           RigExecTestTol::Solve);
     CHECK(SpringBend(closed, 1) < 120.0 * kPi / 180.0);
+}
+
+// Chains of four and five bones: one weight per inner joint.
+static void
+TestSpringIkChains()
+{
+    const GfMatrix4d unspaced(1.0);
+    for (const size_t bones : {size_t(4), size_t(5)}) {
+        // A zig-zag in the XY plane, each joint turned 40 degrees.
+        std::vector<std::array<GfVec3d, 4>> rests;
+        std::vector<double> lengths, restBends(bones - 1, 40.0 * kPi / 180.0);
+        GfVec3d at(0.0);
+        double angle = 0.0, chain = 0.0;
+        for (size_t i = 0; i <= bones; ++i) {
+            rests.push_back(RestAt(at));
+            lengths.push_back(1.0 + 0.25 * double(i));
+            angle += (i == 0 ? -20.0 : i % 2 ? 40.0 : -40.0) * kPi / 180.0;
+            at += GfVec3d(std::cos(angle), std::sin(angle), 0) * lengths[i];
+            chain += i < bones ? lengths[i] : 0.0;
+        }
+        const GfVec3d aim = rests[bones][0].GetNormalized();
+        const double restReach = rests[bones][0].GetLength();
+        RigExecPointFrame root, effector, pole;
+        root.points = rests[0];
+        // The pole is in the rest plane, on the first inner joint's side.
+        pole.points = RestAt(rests[1][0] * 4.0);
+        const auto solve = [&](double distance,
+                               const std::vector<float> &weights,
+                               double maxReach = 1.0) {
+            effector.points = RestAt(aim * distance);
+            const auto frames = RigExecSolveSpringIk(
+                root, effector, &pole, rests, unspaced, weights, maxReach);
+            CHECK(frames.size() == bones + 1);
+            for (size_t i = 0; i < bones; ++i)
+                CHECK(std::abs((frames[i + 1].Origin() - frames[i].Origin())
+                                   .GetLength() -
+                               lengths[i]) < RigExecTestTol::Solve);
+            return frames;
+        };
+        const std::vector<float> even(bones - 1, 1.0f);
+
+        // The effector at its rest place returns the rest pose.
+        std::vector<float> uneven = even;
+        uneven[1] = 2.5f;
+        for (const auto &weights : {even, uneven, std::vector<float>()}) {
+            const auto frames = solve(restReach, weights);
+            for (size_t i = 0; i <= bones; ++i)
+                for (size_t p = 0; p < 4; ++p)
+                    CHECK(Near(frames[i].points[p], rests[i][p],
+                               RigExecTestTol::Solve));
+        }
+
+        // A goal in reach is reached, farther and nearer than at rest, and
+        // only the weights' ratios count: none at all share evenly.
+        for (const double distance : {0.8 * restReach, 1.05 * restReach}) {
+            const auto frames = solve(distance, uneven);
+            CHECK(std::abs(frames[bones].Origin().GetLength() - distance) <
+                  RigExecTestTol::Solve);
+            std::vector<float> doubled = uneven;
+            for (float &w : doubled)
+                w *= 2.0f;
+            const auto same = solve(distance, doubled);
+            const auto shared = solve(distance, even);
+            const auto unweighted = solve(distance, {});
+            for (size_t i = 0; i <= bones; ++i) {
+                CHECK(Near(frames[i].Origin(), same[i].Origin(),
+                           RigExecTestTol::Solve));
+                CHECK(Near(shared[i].Origin(), unweighted[i].Origin(),
+                           RigExecTestTol::Solve));
+            }
+        }
+
+        // Past the chain it is straight, and held short by maxReach.
+        auto frames = solve(2.0 * chain, uneven);
+        CHECK(std::abs(frames[bones].Origin().GetLength() - chain) <
+              RigExecTestTol::Solve);
+        for (size_t j = 1; j < bones; ++j)
+            CHECK(SpringBend(frames, j) < RigExecTestTol::Loose);
+        frames = solve(2.0 * chain, uneven, 0.9);
+        CHECK(std::abs(frames[bones].Origin().GetLength() - 0.9 * chain) <
+              RigExecTestTol::Solve);
+
+        // A joint with no weight keeps its rest bend while the others take
+        // the end towards the goal.
+        for (size_t held = 0; held + 1 < bones; ++held) {
+            std::vector<float> weights = even;
+            weights[held] = 0.0f;
+            for (const double distance : {0.9 * restReach, 1.03 * restReach}) {
+                frames = solve(distance, weights);
+                CHECK(std::abs(frames[bones].Origin().GetLength() - distance) <
+                      std::abs(restReach - distance));
+                CHECK(std::abs(SpringBend(frames, held + 1) - restBends[held]) <
+                      RigExecTestTol::Solve);
+            }
+        }
+
+        // No pole is a pole on the root's line to the goal.
+        effector.points = RestAt(aim * 0.9 * restReach);
+        RigExecPointFrame onLine = effector;
+        const auto free = RigExecSolveSpringIk(root, effector, nullptr, rests,
+                                               unspaced, even, 1.0);
+        const auto lined = RigExecSolveSpringIk(root, effector, &onLine, rests,
+                                                unspaced, even, 1.0);
+        for (size_t i = 0; i <= bones; ++i)
+            for (size_t p = 0; p < 4; ++p)
+                CHECK(free[i].points[p] == lined[i].points[p]);
+    }
+
+    // Three bones weighted 1 + bias and 2 - bias are the biased solve.
+    const double three[3] = {1.2, 1.0, 1.1};
+    const auto fixed = SpringChain(three, 35.0, -50.0);
+    const std::vector<std::array<GfVec3d, 4>> listed(fixed.begin(),
+                                                     fixed.end());
+    RigExecPointFrame root, effector, pole;
+    root.points = fixed[0];
+    pole.points = RestAt(GfVec3d(0.5, 4, 0));
+    for (const double scale : {0.7, 1.1}) {
+        effector.points = RestAt(fixed[3][0] * scale);
+        const auto biased = RigExecSolveSpringIk(root, effector, pole, fixed,
+                                                 unspaced, 0.25, 1.0);
+        const auto weighted = RigExecSolveSpringIk(
+            root, effector, &pole, listed, unspaced, {1.25f, 1.75f}, 1.0);
+        for (size_t i = 0; i < 4; ++i)
+            for (size_t p = 0; p < 4; ++p)
+                CHECK(biased[i].points[p] == weighted[i].points[p]);
+    }
+    // Fewer than three bones are not a spring chain.
+    const auto short3 =
+        RigExecSolveSpringIk(root, effector, &pole,
+                             {fixed[0], fixed[1], fixed[2]}, unspaced, {}, 1.0);
+    CHECK(short3.size() == 3 && short3[0].IsDegenerate() &&
+          short3[2].IsDegenerate());
+
+    // More bones than the solve holds in place.
+    std::vector<std::array<GfVec3d, 4>> many;
+    for (size_t i = 0; i <= 12; ++i)
+        many.push_back(RestAt(GfVec3d(double(i), i % 2 ? 0.3 : 0.0, 0)));
+    root.points = many[0];
+    effector.points = RestAt(many[12][0] * 0.8);
+    const auto long12 =
+        RigExecSolveSpringIk(root, effector, &pole, many, unspaced, {}, 1.0);
+    CHECK(long12.size() == 13);
+    CHECK(Near(long12[12].Origin(), many[12][0] * 0.8, RigExecTestTol::Solve));
 }
 
 static void
@@ -4292,6 +4436,7 @@ main()
     TestTwoBoneIk();
     TestSpringIk();
     TestSpringIkReachTurnsBack();
+    TestSpringIkChains();
     TestBlendFrames();
     TestTwistDistribution();
     TestParamsRoundTrip();

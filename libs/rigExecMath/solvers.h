@@ -62,6 +62,14 @@ std::array<RrPointFrame, 4> RigExecSolveSpringIk(
     const std::array<std::array<RrVec3r, 4>, 4> &restPoints,
     const RrMat4r &space, RigExecReal bias, RigExecReal maxReach);
 
+/// The spring IK of any chain of three bones or more: one of \p bendWeights
+/// per inner joint, and \p poleFrame null for a chain with no pole.
+std::vector<RrPointFrame> RigExecSolveSpringIk(
+    const RrPointFrame &rootFrame, const RrPointFrame &effectorFrame,
+    const RrPointFrame *poleFrame,
+    const std::vector<std::array<RrVec3r, 4>> &restPoints, const RrMat4r &space,
+    const std::vector<float> &bendWeights, RigExecReal maxReach);
+
 enum class RigExecRotationBlend {
     ShortestArc,
 };
