@@ -107,9 +107,14 @@ MeshText(int mesh, int columns = 40)
         }
     return "        def Mesh \"M" + std::to_string(mesh) +
            "\" (prepend apiSchemas = [\"RigExecVisibilityAPI\"])\n        {\n"
-           "            int[] faceVertexCounts = [" + counts + "]\n"
-           "            int[] faceVertexIndices = [" + indices + "]\n"
-           "            point3f[] points = [" + points + "]\n        }\n";
+           "            int[] faceVertexCounts = [" +
+           counts +
+           "]\n"
+           "            int[] faceVertexIndices = [" +
+           indices +
+           "]\n"
+           "            point3f[] points = [" +
+           points + "]\n        }\n";
 }
 
 // Whether the meshes' skins are followed by a delta mush.
@@ -131,9 +136,9 @@ MoversText(int mesh, const std::string &enabled, int columns = 40)
             weights += w;
             indices += (indices.empty() ? "0, 1" : ", 0, 1");
         }
-    const std::string moves =
-        enabled + "                rel rigExec:moves = </A/Geom/M" + id +
-        ".points>\n";
+    const std::string moves = enabled +
+                              "                rel rigExec:moves = </A/Geom/M" +
+                              id + ".points>\n";
     const std::string mush =
         "            def RigExecDeltaMushMover \"Mush" + id +
         "\" (prepend apiSchemas = [\"RigExecMoverAPI\"])\n            {\n" +
@@ -145,9 +150,11 @@ MoversText(int mesh, const std::string &enabled, int columns = 40)
            "                rel rigExec:influences = [</A/Rig/Still>, "
            "</A/Rig/Bend>]\n"
            "                int rigExec:elementSize = 2\n"
-           "                int[] rigExec:jointIndices = [" + indices + "]\n"
-           "                float[] rigExec:jointWeights = [" + weights +
-           "]\n            }\n";
+           "                int[] rigExec:jointIndices = [" +
+           indices +
+           "]\n"
+           "                float[] rigExec:jointWeights = [" +
+           weights + "]\n            }\n";
 }
 
 // The result chain of one mesh's rigExec:visible: the enum, then a curve
@@ -157,9 +164,8 @@ std::string
 SwitchText(int mesh)
 {
     const std::string id = std::to_string(mesh);
-    const std::string moves =
-        "                rel rigExec:moves = </A/Geom/M" + id +
-        ".rigExec:visible>\n";
+    const std::string moves = "                rel rigExec:moves = </A/Geom/M" +
+                              id + ".rigExec:visible>\n";
     const std::string api = "\" (prepend apiSchemas = [\"RigExecMoverAPI\"])";
     const auto key = [&](double at, int value) {
         return "(" + std::to_string(mesh + at) + ", " + std::to_string(value) +
@@ -170,14 +176,15 @@ SwitchText(int mesh)
            "                uniform token rigExec:operation = \"clamp\"\n"
            "                float inputs:min = 0\n"
            "                float inputs:max = 1\n            }\n"
-           "            def RigExecFloatMathMover \"Pick" + id + api +
-           "\n            {\n" + moves +
+           "            def RigExecFloatMathMover \"Pick" +
+           id + api + "\n            {\n" + moves +
            "                uniform token rigExec:operation = \"curve\"\n"
-           "                float2[] inputs:keys = [" + key(-0.51, 0) + ", " +
-           key(-0.49, 1) + ", " + key(0.49, 1) + ", " + key(0.51, 0) +
+           "                float2[] inputs:keys = [" +
+           key(-0.51, 0) + ", " + key(-0.49, 1) + ", " + key(0.49, 1) + ", " +
+           key(0.51, 0) +
            "]\n            }\n"
-           "            def RigExecFloatMathMover \"Lod" + id + api +
-           "\n            {\n" + moves +
+           "            def RigExecFloatMathMover \"Lod" +
+           id + api + "\n            {\n" + moves +
            "                uniform token rigExec:operation = \"blend\"\n"
            "                float inputs:value.connect = "
            "</A/Rig/Switch.avars:lod>\n            }\n";
@@ -414,8 +421,8 @@ TestEnabledOverride()
 void
 TestEnabledRefusesOtherTypes()
 {
-    const UsdStageRefPtr stage = MakeStage(
-        {0}, [](int) { return Connected("/A/Rig/Switch.number"); });
+    const UsdStageRefPtr stage =
+        MakeStage({0}, [](int) { return Connected("/A/Rig/Switch.number"); });
     if (!stage)
         return;
     RigExecRigEvaluator evaluator(stage, kRig);
@@ -506,10 +513,9 @@ TestThreeMeshesOnOneSwitch()
                   visible->second.IsHolding<double>() &&
                   (visible->second.UncheckedGet<double>() != 0.0) == shown);
             if (deviceOk)
-                worst = std::max(
-                    worst,
-                    Farthest(PointsOf(device.Evaluate(time), Points(mesh)),
-                             want));
+                worst = std::max(worst, Farthest(PointsOf(device.Evaluate(time),
+                                                          Points(mesh)),
+                                                 want));
         }
     }
     std::printf("three meshes%s, device vs CPU %.3g\n",

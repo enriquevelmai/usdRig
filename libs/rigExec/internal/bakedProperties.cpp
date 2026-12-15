@@ -459,7 +459,8 @@ struct BindState {
             type == HeadType::Float || type == HeadType::Bool;
         // A float or bool read of a double attribute is GetAttribute<double>
         // from it, cast: no overlay of its own type is consulted at its head.
-        if (readsDouble && attribute.GetTypeName() == SdfValueTypeNames->Double) {
+        if (readsDouble &&
+            attribute.GetTypeName() == SdfValueTypeNames->Double) {
             DoubleTail(attribute, reader, &walk.doubleHops);
             return walk;
         }

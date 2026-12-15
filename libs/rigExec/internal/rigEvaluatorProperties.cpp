@@ -545,8 +545,8 @@ RigExecRigEvaluator::_CompilePropertyChains(
                               [&recorded](const SdfPath &hop) {
                                   return recorded.count(hop) != 0;
                               });
-        if (keep[i] && candidates[i].connection.consumerType ==
-                           SdfValueTypeNames->Bool) {
+        if (keep[i] &&
+            candidates[i].connection.consumerType == SdfValueTypeNames->Bool) {
             const SdfPath &consumer = candidates[i].connection.consumer;
             bool notCompiled = false;
             const SdfPath owner =

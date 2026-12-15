@@ -317,8 +317,7 @@ _RrLongWay(const RrProgram &program, const std::vector<uint32_t> &walk,
         if (_RrSlotOverlay(program, walk[k], tag, &answer->value)) {
             return true;
         }
-        if (_RrReadsDouble(tag) &&
-            slot.type() == RigExecWireInputTag::Double) {
+        if (_RrReadsDouble(tag) && slot.type() == RigExecWireInputTag::Double) {
             return narrowFrom(k);
         }
     }

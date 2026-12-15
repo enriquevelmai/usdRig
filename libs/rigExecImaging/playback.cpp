@@ -535,9 +535,8 @@ RigExecBakedPlayback::EvaluateAndPublishResult(UsdTimeCode time)
     for (const RigExecRuntimeScalarPrimvar &scalar :
          _reader->GetScalarPrimvars()) {
         const _OutputPath &output = _ResolveOutputPath(scalar.path);
-        const bool visibility =
-            output.ok && output.isProperty &&
-            output.name == _playbackTokens->rigExecVisible;
+        const bool visibility = output.ok && output.isProperty &&
+                                output.name == _playbackTokens->rigExecVisible;
         if (!output.ok || !output.isProperty ||
             (output.primvar.IsEmpty() && !visibility)) {
             continue;
