@@ -1548,13 +1548,19 @@ class RigExecUsdviewContainer(PluginContainer):
         if imaging is None or not imaging.Has("SetShownGuides"):
             return
         dataModel = self._api.dataModel
-        imaging.SetShownGuides(dataModel.selection.getPrimPaths())
+        # With nothing selected usdview selects the pseudo-root.
+        imaging.SetShownGuides(
+            [path for path in dataModel.selection.getPrimPaths()
+             if path.IsPrimPath()])
         # usdview keeps the bounds it computed while a control was hidden,
         # and frames the selection from them.
         clearCaches = getattr(dataModel, "_clearCaches", None)
         if clearCaches is not None:
             clearCaches()
-        self._api.UpdateViewport()
+        # The first stage is replaced before usdview has its viewport.
+        controller = getattr(self._api, "_UsdviewApi__appController", None)
+        if getattr(controller, "_stageView", None) is not None:
+            self._api.UpdateViewport()
 
     def _OnStageReplaced(self):
         stage = self._api.dataModel.stage
