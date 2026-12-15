@@ -2264,7 +2264,10 @@ vertex-frame transport (`frameTransport = vertex`). Choose `smoothing = simple` 
 `frameTransport = corner` for deformation-dependent smoothing and corner-frame
 detail restoration. `frameTransport = triangle` keeps the vertex frame but sums
 its normal over the triangle at each face corner, which in a quad leaves out
-the opposite vertex, and takes its edge from the vertex's first corner.
+the opposite vertex, and takes its edge from the vertex's first corner in
+face order: the same mesh with its faces listed in another order restores
+its detail on other tangents, so a mesh matched against Maya keeps the face
+order it was exported with.
 `smoothWeights` participates inside every smoothing iteration, separate from
 the final envelope. Explicit `edges` preserve loose edges, `onlySmooth`
 disables detail restoration, and `displacement` scales restored detail.
@@ -2272,28 +2275,35 @@ disables detail restoration, and `displacement` scales restored detail.
 
 `inwardConstraint` and `outwardConstraint` keep the contour while smoothing.
 Every iteration takes each vertex's normal on the points it reads, the
-triangle transport's normal, and the step loses that share of its component
-along it: `inwardConstraint` of a step below the surface, `outwardConstraint`
-of one above it, so at 1 a vertex does not sink or rise at all. The reference
-is smoothed under the same constraints; the detail is restored unconstrained.
-Nonzero values need `frameTransport = triangle` and a uniform average,
-`smoothing = simple` or `rest` with `distanceWeight = 0`; under anything else
-the mover fails.
+triangle transport's normal under any `frameTransport`, and the step loses
+that share of its component along it: `inwardConstraint` of a step below the
+surface, `outwardConstraint` of one above it, so at 1 a vertex does not sink
+or rise at all. Below and above follow the mesh's `orientation`. The
+reference is smoothed under the same constraints; the detail is restored
+unconstrained. Nonzero values need a uniform average, `smoothing = simple`
+or `rest` with `distanceWeight = 0`: `lengthWeighted` steps are not held, and
+a `distanceWeight` is unverified, so under either the mover fails.
+
+To match Maya's deltaMush, author `smoothing = rest` with
+`frameTransport = triangle`, and `inputs:step` at 0.9 times Maya's
+`smoothingStep`: Maya's default 0.5 is `inputs:step = 0.45`. Maya's
+`inwardConstraint` and `outwardConstraint` carry over as they are.
 
 `computationToTarget`, optionally followed by the `rigExec:frame` provider,
 keeps smoothing in the original object's coordinate space under nonuniform
 scale. Saved rest points stay in that computation space.
 
-`.rigexec` exports carry these settings from format revision 21, and the
-constraints from revision 78. A revision 20 file has none of them and plays
-the default smoothing and transport.
+`.rigexec` exports carry these settings and the mesh's handedness.
 
 With `RIGEXEC_GPU_DEFORM=readback`, a mush that ends a chain of skins and
 blend shapes runs on the GPU device after them, as float smoothing passes
 and one pass that restores the detail (`docs/specs/gpu-device.md`). With
 `shader` the same chain runs there too and its points are read back, since
-Storm draws one pass per point. A mush with `frameTransport = corner`, a `computationToTarget` other than the
-identity or a `rigExec:frame` provider stays on the CPU.""",
+Storm draws one pass per point. Animating `displacement` or the mover's
+envelope weight rebuilds nothing there. A mush with `frameTransport = corner`,
+constraints under `frameTransport = vertex`, more than 1000 iterations, a
+`computationToTarget` other than the identity or a `rigExec:frame` provider
+stays on the CPU.""",
         "wiring": [("`rigExec:moves`", "Mesh points property to deform.", "yes")],
         "param_groups": [("Common mover envelope", "RigExecMoverAPI")],
         "example": "The animated mesh demonstrates smoothing with rest-detail restoration.",
