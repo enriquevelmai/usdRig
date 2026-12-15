@@ -1603,10 +1603,10 @@ TestControlGuides(const std::string &examplesDir)
         CHECK(std::abs(readOpacity(elbowFk) - 0.6f) < 1e-6f);
         CHECK(observer.added.empty() &&
               observer.dirtied == SdfPathVector{guidePath(shoulderFk)});
-        CHECK(observer.dirtiedLocators.size() == 1 &&
-              observer.dirtiedLocators[0] ==
-                  HdDataSourceLocatorSet{
-                      HdPrimvarsSchema::GetDefaultLocator()});
+        CHECK(
+            observer.dirtiedLocators.size() == 1 &&
+            observer.dirtiedLocators[0] ==
+                HdDataSourceLocatorSet{HdPrimvarsSchema::GetDefaultLocator()});
         results->SetShownGuides({shoulderFk});
         CHECK(observer.dirtied.size() == 1);
         results->SetShownGuides({});
@@ -2206,11 +2206,11 @@ TestStandaloneControlGuide()
             CHECK(std::find(shown.begin(), shown.end(), child) != shown.end());
             CHECK(controlPrim.GetAttribute(TfToken("avars:ty")).Set(3.0));
             CHECK(bridge.EvaluateAndPublish(UsdTimeCode::Default()));
-            CHECK(HdXformSchema::GetFromParent(
-                      results->GetPrim(child).dataSource)
-                      .GetMatrix()
-                      ->GetTypedValue(0)
-                      .ExtractTranslation()[1] == 3.0);
+            CHECK(
+                HdXformSchema::GetFromParent(results->GetPrim(child).dataSource)
+                    .GetMatrix()
+                    ->GetTypedValue(0)
+                    .ExtractTranslation()[1] == 3.0);
             CHECK(controlPrim.GetAttribute(TfToken("avars:ty")).Clear());
             CHECK(bridge.EvaluateAndPublish(UsdTimeCode::Default()));
             CHECK(shownObserver.removed.empty());

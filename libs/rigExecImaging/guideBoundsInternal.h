@@ -38,12 +38,10 @@ PXR_NS::GfRange3d _CustomControlRange(const PXR_NS::VtVec3fArray &points,
 bool _AccumulateGuideBounds(const rigExec::RigExecPublishedPrim &published,
                             PXR_NS::GfRange3d *range, bool shown = false);
 
-bool
-_AccumulateSubtreeGuideBounds(const rigExec::RigExecImagingSnapshot &snapshot,
-                              const PXR_NS::SdfPath &path,
-                              const PXR_NS::TfToken &purpose,
-                              PXR_NS::GfRange3d *range,
-                              const PXR_NS::SdfPathSet &shown = {});
+bool _AccumulateSubtreeGuideBounds(
+    const rigExec::RigExecImagingSnapshot &snapshot,
+    const PXR_NS::SdfPath &path, const PXR_NS::TfToken &purpose,
+    PXR_NS::GfRange3d *range, const PXR_NS::SdfPathSet &shown = {});
 
 void _WriteBounds(const PXR_NS::GfRange3d &range, double outMinMax[6]);
 

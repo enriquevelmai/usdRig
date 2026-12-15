@@ -110,8 +110,7 @@ _AccumulateGuideBounds(const rigExec::RigExecPublishedPrim &published,
     // index's own predicate whether anything is: an unrecognized
     // shape/drawMode pair synthesizes no prim, and reporting a box for it
     // would frame a host's camera on empty space.
-    if (published.hasControlGuide &&
-        (published.guideOpacity > 0.0f || shown) &&
+    if (published.hasControlGuide && (published.guideOpacity > 0.0f || shown) &&
         rigExec::RigExecControlGuideIsDrawn(published.controlGuideShape,
                                             published.controlGuideDrawMode)) {
         // Wire curves are drawn with a width, in the guide's own local

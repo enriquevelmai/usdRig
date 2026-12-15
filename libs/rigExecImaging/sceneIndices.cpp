@@ -1561,8 +1561,7 @@ HdContainerDataSourceHandle
 _BuildControlGuidePrim(const RigExecPublishedPrim &published,
                        const _ControlGuideShape &templateShape,
                        const HdContainerDataSourceHandle &parentDataSource,
-                       const GfMatrix4d &assetRootWorld,
-                       float opacity = -1.0f)
+                       const GfMatrix4d &assetRootWorld, float opacity = -1.0f)
 {
     _ControlGuideShape custom;
     if (published.controlGuideShape == _controlGuideTokens->custom) {
@@ -3873,9 +3872,8 @@ RigExecResultsSceneIndex::SetShownGuides(const SdfPathSet &controls)
     std::vector<SdfPath> changed;
     {
         std::lock_guard<std::mutex> lock(_shownGuidesMutex);
-        std::set_symmetric_difference(_shownGuides.begin(),
-                                      _shownGuides.end(), controls.begin(),
-                                      controls.end(),
+        std::set_symmetric_difference(_shownGuides.begin(), _shownGuides.end(),
+                                      controls.begin(), controls.end(),
                                       std::back_inserter(changed));
         if (changed.empty()) {
             return;
