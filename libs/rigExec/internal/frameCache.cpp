@@ -722,13 +722,11 @@ RigExecSampleDigestible(const RigExecSampledInput &sample)
 }
 
 // `paths` is the recorded sequence; `order[j]` the index of the j-th
-// first-win path in sorted order and `prefix[j]` its _SamplePrefix;
-// `pathTextBytes` the text bytes of every path in `paths`.
+// first-win path in sorted order and `prefix[j]` its _SamplePrefix.
 struct RigExecFrameDigestOrder {
     std::vector<SdfPath> paths;
     std::vector<uint32_t> order;
     std::vector<uint64_t> prefix;
-    size_t pathTextBytes = 0;
 };
 
 std::shared_ptr<const RigExecFrameDigestOrder>
@@ -742,7 +740,6 @@ RigExecRecordFrameDigestOrder(const std::vector<RigExecSampledInput> &values,
     first.reserve(values.size());
     for (size_t i = 0; i < values.size(); ++i) {
         order->paths.push_back(values[i].path);
-        order->pathTextBytes += values[i].path.GetString().size();
         first.emplace(values[i].path, uint32_t(i));
     }
     // The first-win paths ascending by SdfPath's operator<, each with its
@@ -813,12 +810,6 @@ RigExecFrameDigestOrderMatches(const RigExecFrameDigestOrder *order,
         }
     }
     return true;
-}
-
-size_t
-RigExecFrameDigestOrderPathTextBytes(const RigExecFrameDigestOrder *order)
-{
-    return order ? order->pathTextBytes : 0;
 }
 
 bool

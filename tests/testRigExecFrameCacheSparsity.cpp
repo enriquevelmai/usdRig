@@ -607,8 +607,8 @@ TestUpstreamMissesSparseReuse()
 
 // A sample copied from the vector's static table shares its payload with
 // every frame sampled under that table, which the frame keeps alive, so
-// only its path and flag are the frame's own. A marked sample the table
-// does not hold is counted in full.
+// only its entry is the frame's own. A marked sample the table does not
+// hold is counted in full.
 void
 TestRetainedBytesShareTheStaticTable()
 {
@@ -632,9 +632,9 @@ TestRetainedBytesShareTheStaticTable()
     inputs.Add(fresh, VtValue(mesh));
     const size_t bytes =
         RigExecCaptureRetainedState(inputs, {}, 7, 3, 0).RetainedBytes();
-    const size_t expected =
-        sizeof(RigExecRetainedFrameState) + points.GetString().size() +
-        fresh.GetString().size() + 2 * sizeof(bool) + 1000 * sizeof(GfVec3f);
+    const size_t expected = sizeof(RigExecRetainedFrameState) +
+                            2 * sizeof(RigExecSampledInput) +
+                            1000 * sizeof(GfVec3f);
     CHECK(bytes == expected);
 
     RigExecFrameInputs stray = inputs;
@@ -647,10 +647,10 @@ TestRetainedBytesShareTheStaticTable()
           expected + 1000 * sizeof(GfVec3f));
 }
 
-// Retained bytes are the same number whether the path text comes from the
-// vector's recorded digest order or from each sample: every sample's path
-// text (a repeated path twice), a flag, and its payload. An order recorded
-// for another sequence is not used.
+// Retained bytes are a sample's entry and its payload, a repeated path
+// twice, with or without the vector's recorded digest order: the order and
+// the paths' text are shared by the frames, so a long path costs a frame no
+// more than a short one.
 void
 TestRetainedBytesUnchangedByTheOrder()
 {
@@ -668,11 +668,7 @@ TestRetainedBytesUnchangedByTheOrder()
     const RigExecFrameDigestOrder *order = inputs.digestOrder.get();
     CHECK(RigExecFrameDigestOrderMatches(order, inputs.values));
 
-    // The order's text total counts the repeat; HasPath answers its
-    // first-win paths and nothing else.
-    CHECK(RigExecFrameDigestOrderPathTextBytes(order) ==
-          points.size() + 2 * tx.size() + ty.size());
-    CHECK(RigExecFrameDigestOrderPathTextBytes(nullptr) == 0);
+    // HasPath answers the order's first-win paths and nothing else.
     CHECK(RigExecFrameDigestOrderHasPath(order, SdfPath(points)));
     CHECK(RigExecFrameDigestOrderHasPath(order, SdfPath(tx)));
     CHECK(RigExecFrameDigestOrderHasPath(order, SdfPath(ty)));
@@ -681,13 +677,12 @@ TestRetainedBytesUnchangedByTheOrder()
     CHECK(!RigExecFrameDigestOrderHasPath(order, SdfPath()));
     CHECK(!RigExecFrameDigestOrderHasPath(nullptr, SdfPath(tx)));
 
-    // The per-sample sum frameCacheSparsity.cpp kept before the order:
-    // path text and a flag per sample, an array's elements, a scalar's
-    // VtValue, nothing for a valueless sample.
+    // The per-sample sum: an entry per sample, an array's elements, a
+    // scalar's VtValue, nothing more for a valueless sample.
     const auto reference = [](const RigExecFrameInputs &sampled) {
         size_t total = sizeof(RigExecRetainedFrameState);
         for (const RigExecSampledInput &sample : sampled.values) {
-            total += sample.path.GetString().size() + sizeof(bool);
+            total += sizeof(RigExecSampledInput);
             if (!sample.hasValue) {
                 continue;
             }
@@ -698,8 +693,8 @@ TestRetainedBytesUnchangedByTheOrder()
         }
         return total;
     };
-    const size_t expected = sizeof(RigExecRetainedFrameState) + points.size() +
-                            2 * tx.size() + ty.size() + 4 * sizeof(bool) +
+    const size_t expected = sizeof(RigExecRetainedFrameState) +
+                            4 * sizeof(RigExecSampledInput) +
                             5 * sizeof(GfVec3f) + 2 * sizeof(VtValue);
     CHECK(reference(inputs) == expected);
     const auto bytes = [](const RigExecFrameInputs &sampled) {
@@ -713,26 +708,30 @@ TestRetainedBytesUnchangedByTheOrder()
     plain.digestOrder.reset();
     CHECK(bytes(plain) == expected);
 
-    // Without the repeat, both routes drop one path's text, flag and value.
+    // Without the repeat, both routes drop one entry and its value.
     RigExecFrameInputs single = inputs;
     single.values.pop_back();
     single.digestOrder = RigExecRecordFrameDigestOrder(single.values);
     const size_t singleExpected =
-        expected - tx.size() - sizeof(bool) - sizeof(VtValue);
+        expected - sizeof(RigExecSampledInput) - sizeof(VtValue);
     CHECK(reference(single) == singleExpected);
     CHECK(bytes(single) == singleExpected);
     single.digestOrder.reset();
     CHECK(bytes(single) == singleExpected);
 
     // A grown vector keeps the shorter sequence's order, which no longer
-    // matches: every sample counts its own text.
+    // matches, and counts the same.
     RigExecFrameInputs grown = inputs;
     grown.Add(SdfPath(rz), VtValue(4.0));
     CHECK(
         !RigExecFrameDigestOrderMatches(grown.digestOrder.get(), grown.values));
     CHECK(bytes(grown) == reference(grown));
     CHECK(bytes(grown) ==
-          expected + rz.size() + sizeof(bool) + sizeof(VtValue));
+          expected + sizeof(RigExecSampledInput) + sizeof(VtValue));
+    RigExecFrameInputs renamed = inputs;
+    renamed.values[1].path =
+        SdfPath("/Rig/A/Much/Longer/Path/To/The/Same/Control.avars:tx");
+    CHECK(bytes(renamed) == expected);
 }
 
 // A frame retained under other values of a listed external input

@@ -80,8 +80,9 @@ struct RigExecRetainedFrameState {
     size_t RetainedBytes() const;
 };
 
-/// Accounted bytes of the source snapshot: path strings plus value
-/// payloads (array payloads and scalar sizes). An estimate the cap holds
+/// Accounted bytes of the source snapshot: each sample's entry plus its
+/// value payload (array payloads and scalar sizes), and nothing for what
+/// the frames of one program state share. An estimate the cap holds
 /// monotonically, not a heap measure.
 size_t RigExecRetainedSourcesBytes(const RigExecRetainedFrameState &state);
 

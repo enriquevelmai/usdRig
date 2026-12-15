@@ -186,12 +186,6 @@ bool
 RigExecFrameDigestOrderMatches(const RigExecFrameDigestOrder *order,
                                const std::vector<RigExecSampledInput> &values);
 
-/// The text bytes of every path in \p order's recorded sequence (the sum of
-/// GetString().size(), duplicates included), computed once when the order
-/// was recorded. 0 for null.
-size_t
-RigExecFrameDigestOrderPathTextBytes(const RigExecFrameDigestOrder *order);
-
 /// Whether \p path is one of \p order's first-win paths (binary search over
 /// the recorded sorted order). False for null.
 bool RigExecFrameDigestOrderHasPath(const RigExecFrameDigestOrder *order,

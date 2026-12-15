@@ -104,22 +104,16 @@ _ArrayBytes(const VtValue &value)
 size_t
 RigExecRetainedSourcesBytes(const RigExecRetainedFrameState &state)
 {
-    // The constant head leaves and the static samples (staticSamples) are
-    // tables every frame sampled under one program state shares, so no
-    // frame counts them; a retained frame keeps its state's tables alive.
+    // The constant head leaves, the static samples (staticSamples) and the
+    // digest order are tables every frame sampled under one program state
+    // shares, so no frame counts them; a retained frame keeps its state's
+    // tables alive.
     size_t total = sizeof(RigExecRetainedFrameState);
-    // A vector that still repeats its recorded digest order counts the
-    // order's path text total, recorded once: the same sum per sample.
-    const RigExecFrameDigestOrder *order = state.inputs.digestOrder.get();
-    const bool ordered =
-        RigExecFrameDigestOrderMatches(order, state.inputs.values);
-    if (ordered) {
-        total += RigExecFrameDigestOrderPathTextBytes(order);
-    }
     const RigExecFrozenStaticSamples *table = state.inputs.staticSamples.get();
     for (const RigExecSampledInput &sampled : state.inputs.values) {
-        total += ordered ? sizeof(bool)
-                         : sampled.path.GetString().size() + sizeof(bool);
+        // The frame's own part of a sample is its entry: a path's text is
+        // kept once by Sdf, however many frames name it.
+        total += sizeof(RigExecSampledInput);
         // A copy of a static table entry shares the table's payload.
         const bool fromTable =
             table && sampled.staticSample >= 0 &&
