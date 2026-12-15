@@ -49,9 +49,9 @@ struct RigExecGpuRevisionInput {
 };
 
 /// Whether \p op with packet \p p has a GPU program op at all, or is a
-/// delta mush the device's passes run: one in its mesh's own space whose
-/// frames are per vertex. A chain is translated only when every revision
-/// answers true; anything else stays on the CPU kernels.
+/// delta mush the device's passes run: one whose frames are per vertex. A
+/// chain is translated only when every revision answers true; anything
+/// else stays on the CPU kernels.
 bool RigExecGpuDeformSupports(RigExecRevisionOp op,
                               const RigExecMoverParameters &p,
                               const std::vector<RigExecBlendChannel> *channels,

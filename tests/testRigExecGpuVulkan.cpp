@@ -546,6 +546,7 @@ MushChain(uint32_t points, RigExecGpuDeltaMushLayout mush, float displacement,
         std::make_shared<const RigExecGpuDeltaMushLayout>(std::move(mush));
     b.layout->mushFrame = int32_t(b.frame.size());
     b.frame.insert(b.frame.end(), {1.0f, displacement, 1.0f});
+    b.frame.resize(size_t(b.layout->mushFrame) + kRigExecGpuDeformMushFloats);
     return b.Finish(serial);
 }
 

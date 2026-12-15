@@ -40,7 +40,15 @@ namespace rigExec {
 /// contract (shaders/deltaMush.comp): append, never renumber.
 enum RigExecGpuDeltaMushPass : int32_t {
     kRigExecGpuDeltaMushSmooth = 0,
-    kRigExecGpuDeltaMushReconstruct = 1
+    kRigExecGpuDeltaMushReconstruct = 1,
+    /// A frame whose mush runs in a computation space: the points entering
+    /// it carried there, before the layout's passes, which then read them
+    /// as the entering points.
+    kRigExecGpuDeltaMushCarry = 2,
+    /// And their result carried back, after them. A point the mush keeps
+    /// (no weight, no rest frame, a result that does not carry back
+    /// finite) keeps its entering bytes.
+    kRigExecGpuDeltaMushCarryBack = 3
 };
 
 /// How a smoothing pass weighs a vertex's neighbours. Values are part of
@@ -86,7 +94,9 @@ enum RigExecGpuDeltaMushVertex : int32_t {
 /// normal, the same sum over its row of terms on the points the pass reads,
 /// when it moves against that normal and along it (the builder trades them
 /// on a leftHanded mesh): both zero for free steps, and otherwise every
-/// vertex that smooths has its terms.
+/// vertex that smooths has its terms. `map` is the row-vector affine a
+/// carry pass takes its points through, rows of three: a frame sets it
+/// with that pass.
 struct RigExecGpuDeltaMushUniforms {
     int32_t pointCount = 0;
     int32_t pass = kRigExecGpuDeltaMushSmooth;
@@ -108,6 +118,7 @@ struct RigExecGpuDeltaMushUniforms {
     float outwardConstraint = 0.0f;
     float displacement = 1.0f;
     float strength = 1.0f;
+    float map[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
 };
 
 /// The most iterations a layout holds. Each is a dispatch of every point in
@@ -350,6 +361,38 @@ RigExecRunGpuDeltaMushReconstruct(const RigExecGpuDeltaMushView &view,
     }
 }
 
+/// A carry pass over points [begin, end): each \p source point through the
+/// view's map, written to \p target. Carrying back, a point the mush keeps
+/// takes its bytes from \p entering, the points as they were before the
+/// frame carried them.
+inline void
+RigExecRunGpuDeltaMushCarry(const RigExecGpuDeltaMushView &view, bool back,
+                            const float *entering, const float *source,
+                            float *target, size_t begin, size_t end)
+{
+    using namespace gpuDeltaMushDetail;
+    const RigExecGpuDeltaMushUniforms &t = view.tables;
+    const float *m = t.map;
+    for (size_t i = begin; i < end; ++i) {
+        const Vec3 p = At(source, int32_t(i));
+        Vec3 carried{p.x * m[0] + p.y * m[3] + p.z * m[6] + m[9],
+                     p.x * m[1] + p.y * m[4] + p.z * m[7] + m[10],
+                     p.x * m[2] + p.y * m[5] + p.z * m[8] + m[11]};
+        if (back) {
+            const float w =
+                (t.envelope < 0 ? 1.0f : view.floats[t.envelope + i]) *
+                t.strength;
+            const bool kept =
+                w <= 0.0f || (t.displacement != 0.0f &&
+                              view.ints[t.vertices + i] ==
+                                  kRigExecGpuDeltaMushKept);
+            if (kept || !Finite(carried))
+                carried = At(entering, int32_t(i));
+        }
+        Put(target, i, carried);
+    }
+}
+
 /// Pass \p pass over points [begin, end): \p target written from \p source,
 /// what the pass before it wrote, and the \p entering points.
 inline void
@@ -359,17 +402,23 @@ RigExecRunGpuDeltaMushPass(const RigExecGpuDeltaMushView &view, int32_t pass,
 {
     if (pass == kRigExecGpuDeltaMushSmooth)
         RigExecRunGpuDeltaMushSmooth(view, source, target, begin, end);
-    else
+    else if (pass == kRigExecGpuDeltaMushReconstruct)
         RigExecRunGpuDeltaMushReconstruct(view, entering, source, target, begin,
                                           end);
+    else
+        RigExecRunGpuDeltaMushCarry(view, pass == kRigExecGpuDeltaMushCarryBack,
+                                    entering, source, target, begin, end);
 }
 
 /// The delta mush of \p layout over \p points (pointCount xyz triples, in
 /// place) at a frame's \p displacement and envelope \p strength, pass by
-/// pass as a device runs it.
+/// pass as a device runs it. \p maps, when the frame's mush runs in a
+/// computation space, is the affine that carries the points there and the
+/// one that carries them back, twelve floats each.
 inline void
 RigExecRunGpuDeltaMush(const RigExecGpuDeltaMushLayout &layout, float *points,
-                       float displacement = 1.0f, float strength = 1.0f)
+                       float displacement = 1.0f, float strength = 1.0f,
+                       const float *maps = nullptr)
 {
     if (layout.passes.empty())
         return;
@@ -377,10 +426,22 @@ RigExecRunGpuDeltaMush(const RigExecGpuDeltaMushLayout &layout, float *points,
     view.tables.displacement = displacement;
     view.tables.strength = strength;
     const size_t n = size_t(layout.tables.pointCount);
-    std::vector<float> current(points, points + 3 * n), next(3 * n);
+    std::vector<float> entering(points, points + 3 * n), next(3 * n);
+    if (maps) {
+        std::memcpy(view.tables.map, maps, sizeof view.tables.map);
+        RigExecRunGpuDeltaMushPass(view, kRigExecGpuDeltaMushCarry, points,
+                                   points, entering.data(), 0, n);
+    }
+    std::vector<float> current = entering;
     for (const int32_t pass : layout.passes) {
-        RigExecRunGpuDeltaMushPass(view, pass, points, current.data(),
+        RigExecRunGpuDeltaMushPass(view, pass, entering.data(), current.data(),
                                    next.data(), 0, n);
+        current.swap(next);
+    }
+    if (maps) {
+        std::memcpy(view.tables.map, maps + 12, sizeof view.tables.map);
+        RigExecRunGpuDeltaMushPass(view, kRigExecGpuDeltaMushCarryBack, points,
+                                   current.data(), next.data(), 0, n);
         current.swap(next);
     }
     std::memcpy(points, current.data(), 3 * n * sizeof(float));

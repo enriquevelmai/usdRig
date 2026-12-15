@@ -774,6 +774,10 @@ struct MushRig {
     float scale = 1.0f;
     // No delta mush ends the chain.
     bool mushless = false;
+    // A control that scales frames the delta mush, under this computation
+    // map along x.
+    bool framed = false;
+    double mapScale = 1.0;
 };
 
 // A bumpy sheet skinned by one control, skinned again by a layered skin of
@@ -915,6 +919,25 @@ MakeMushRig(const MushRig &rig)
             mush.CreateAttribute(TfToken("inputs:inwardConstraint"),
                                  SdfValueTypeNames->Float)
                 .Set(rig.inwardConstraint);
+        if (!rig.framed)
+            return;
+        // At rest on the first frame, where the mush runs as unframed.
+        const UsdPrim frame = stage->DefinePrim(SdfPath("/Asset/Rig/Frame"),
+                                                TfToken("RigExecControl"));
+        for (int t = 1; t <= 4; ++t)
+            for (const char *avar : {"avars:sx", "avars:sy", "avars:sz"})
+                frame.GetAttribute(TfToken(avar))
+                    .Set(1.0 + 0.3 * double(t - 1), UsdTimeCode(double(t)));
+        mush.CreateRelationship(TfToken("rigExec:frame"))
+            .SetTargets({frame.GetPath()});
+        mush.CreateAttribute(TfToken("inputs:restPoints"),
+                             SdfValueTypeNames->Point3fArray)
+            .Set(points);
+        GfMatrix4d map(1.0);
+        map.SetScale(GfVec3d(rig.mapScale, 1, 1));
+        mush.CreateAttribute(TfToken("inputs:computationToTarget"),
+                             SdfValueTypeNames->Matrix4d)
+            .Set(map);
     };
     if (rig.mushless) {
         addSkins();
@@ -1035,7 +1058,7 @@ void
 TestBaseLayeredSkinOnDevice(bool device)
 {
     VtVec3fArray entering;
-    for (int variant = 0; variant < 6; ++variant) {
+    for (int variant = 0; variant < 8; ++variant) {
         MushRig rig;
         rig.layerFromBase = variant != 0;
         rig.layerMethod = variant >= 2 ? "dualQuaternion" : "classicLinear";
@@ -1043,6 +1066,8 @@ TestBaseLayeredSkinOnDevice(bool device)
         rig.turns = true;
         rig.scale = variant == 4 ? 1.0f : 1.6f;
         rig.mushless = variant == 5;
+        rig.framed = variant >= 6;
+        rig.mapScale = variant == 7 ? 1.5 : 1.0;
         UsdStageRefPtr stage = MakeMushRig(rig);
         RigExecRigEvaluator cpu(stage, kSkinRig);
         CHECK(cpu.Compile());
@@ -1088,11 +1113,12 @@ TestBaseLayeredSkinOnDevice(bool device)
             else
                 CHECK(a == b);
         }
-        std::printf("op skin, %s%s layered skin of the %s points%s: device "
+        std::printf("op skin, %s%s layered skin of the %s points%s%s: device "
                     "and program vs CPU ops %.3g\n",
                     rig.masked ? "masked " : "", rig.layerMethod,
                     rig.layerFromBase ? "base" : "entering",
-                    rig.mushless ? "" : ", delta mush", worst);
+                    rig.mushless ? "" : ", delta mush",
+                    rig.framed ? " in a provider's frame" : "", worst);
         CHECK(worst <= kTolerance);
         CHECK(chain->gpuTranslation.LayoutBuilds() == 1);
         // The base is not what the skin before it made of it.
@@ -1453,9 +1479,27 @@ main()
                    Compare(chain, &translation, true, &sheet));
         }
         CHECK(translation.LayoutBuilds() == 2);
+        // A computation map carries the points there and back, and moves
+        // with the frame as the displacement does.
+        GfMatrix4d carried(1.0);
+        carried.SetRotate(GfRotation(GfVec3d(1, 2, 0), 35.0));
+        carried = GfMatrix4d().SetScale(GfVec3d(1.5, 0.7, 2.0)) * carried *
+                  GfMatrix4d().SetTranslate(GfVec3d(3, -2, 5));
+        for (const float weight : {0.6f, 0.0f, 1.0f}) {
+            chain[1].packet.mushComputationToTarget = carried;
+            chain[1].packet.weights = RigExecWeightPacket::Constant(weight);
+            Report("delta mush chain in a computation space",
+                   Compare(chain, &translation, true, &sheet));
+        }
+        chain[1].packet.weights = DenseWeights();
+        Report("delta mush chain in a computation space, painted",
+               Compare(chain, &translation, true, &sheet));
+        CHECK(translation.LayoutBuilds() == 3);
+        chain[1].packet.mushComputationToTarget.SetIdentity();
 
         // What the passes do not run is refused, and its chain stays on the
-        // CPU: corner frames, a computation map, a mush that is not last,
+        // CPU: corner frames, a map the kernel refuses, a mush that is not
+        // last,
         // constrained steps under vertex frames, a displacement the kernel
         // refuses, more iterations than a layout holds.
         const auto refused = [&](const std::vector<Revision> &revisions) {
@@ -1479,7 +1523,7 @@ main()
         CHECK(refused({skin, held}));
         Revision mapped =
             mush(Smoothing::Rest, Transport::Vertex, FullStrength());
-        mapped.packet.mushComputationToTarget.SetScale(GfVec3d(1, 2, 1));
+        mapped.packet.mushComputationToTarget.SetScale(GfVec3d(1, 0, 1));
         CHECK(refused({skin, mapped}));
         Revision displaced =
             mush(Smoothing::Rest, Transport::Vertex, FullStrength());

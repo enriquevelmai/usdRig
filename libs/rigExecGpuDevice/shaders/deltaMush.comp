@@ -25,10 +25,11 @@ layout(push_constant) uniform RxDeltaMushUniforms {
     float outwardConstraint;
     float displacement;
     float strength;
+    float map[12];
     uint rxInvocations;
 };
 
-const int kSmooth = 0, kReconstruct = 1;
+const int kSmooth = 0, kReconstruct = 1, kCarry = 2, kCarryBack = 3;
 const int kTableWeights = 0, kLengthWeights = 1;
 const int kFrame = 0, kSmoothed = 1, kKept = 2;
 
@@ -150,10 +151,28 @@ void reconstructPass(int i)
     put(i, result);
 }
 
+// The source point through the frame's map; carrying back, a point the mush
+// keeps takes its entering bytes.
+void carryPass(int i, bool back)
+{
+    vec3 p = sourceAt(i);
+    precise vec3 carried = vec3(
+        p.x * map[0] + p.y * map[3] + p.z * map[6] + map[9],
+        p.x * map[1] + p.y * map[4] + p.z * map[7] + map[10],
+        p.x * map[2] + p.y * map[5] + p.z * map[8] + map[11]);
+    if (back) {
+        precise float w = (oEnvelope < 0 ? 1.0 : mushF[oEnvelope + i]) * strength;
+        bool kept = w <= 0.0 || (displacement != 0.0 && mushI[oVertices + i] == kKept);
+        if (kept || !finite3(carried)) carried = enteringAt(i);
+    }
+    put(i, carried);
+}
+
 void main()
 {
     int i = int(gl_GlobalInvocationID.x);
     if (i >= pointCount) return;
     if (pass == kSmooth) smoothPass(i);
-    else reconstructPass(i);
+    else if (pass == kReconstruct) reconstructPass(i);
+    else carryPass(i, pass == kCarryBack);
 }

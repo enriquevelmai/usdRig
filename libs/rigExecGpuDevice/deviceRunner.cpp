@@ -39,9 +39,10 @@ struct ChainBuffers {
     uint32_t pointCount = 0;
     Storage ops, staticF, staticI, frame, base, out, status;
     uint64_t opsBytes = 0, staticFBytes = 0, staticIBytes = 0;
-    // A chain that ends in a delta mush: its tables, and the two point
-    // buffers its passes write in turn.
-    Storage mushI, mushF, smoothA, smoothB;
+    // A chain that ends in a delta mush: its tables, the two point buffers
+    // its passes write in turn, and the entering points of a frame that
+    // carries them into a computation space.
+    Storage mushI, mushF, smoothA, smoothB, carried;
     uint64_t mushIBytes = 0, mushFBytes = 0;
     uint64_t baseVersion = ~uint64_t(0);
 };
@@ -196,7 +197,8 @@ struct RigExecGpuDeviceRunner::Impl {
     {
         for (Storage *s :
              {&b->ops, &b->staticF, &b->staticI, &b->frame, &b->base, &b->out,
-              &b->status, &b->mushI, &b->mushF, &b->smoothA, &b->smoothB})
+              &b->status, &b->mushI, &b->mushF, &b->smoothA, &b->smoothB,
+              &b->carried})
             Drop(s);
         *b = ChainBuffers();
     }
@@ -260,7 +262,8 @@ struct RigExecGpuDeviceRunner::Impl {
                 if (!Ensure(&b->mushI, b->mushIBytes, kUploadUsage) ||
                     !Ensure(&b->mushF, b->mushFBytes, kUploadUsage) ||
                     !Ensure(&b->smoothA, pointBytes, kDownloadUsage) ||
-                    !Ensure(&b->smoothB, pointBytes, kDownloadUsage)) {
+                    !Ensure(&b->smoothB, pointBytes, kDownloadUsage) ||
+                    !Ensure(&b->carried, pointBytes, kDownloadUsage)) {
                     DropChain(b);
                     return false;
                 }
@@ -288,7 +291,9 @@ struct RigExecGpuDeviceRunner::Impl {
 
     // The delta mush that ends a chain, on the program's output: its passes
     // in order, each reading the buffer the pass before it wrote and writing
-    // the other of the two. Returns the buffer the last one wrote.
+    // the other of the two, between the two carry passes of a frame whose
+    // mush runs in a computation space. Returns the buffer the last one
+    // wrote.
     const Storage &DispatchMush(const RigExecGpuDeformFrame &frame,
                                 const ChainBuffers &b, uint64_t pointBytes)
     {
@@ -296,17 +301,33 @@ struct RigExecGpuDeviceRunner::Impl {
         RigExecGpuBinding bindings[kRigExecGpuDeltaMushBindingCount];
         bindings[kRigExecGpuDeltaMushInts] = Bind(b.mushI, b.mushIBytes);
         bindings[kRigExecGpuDeltaMushFloats] = Bind(b.mushF, b.mushFBytes);
-        bindings[kRigExecGpuDeltaMushEntering] = Bind(b.out, pointBytes);
         RigExecGpuDeltaMushUniforms u = RigExecGpuDeformMushUniforms(frame);
-        const Storage *source = &b.out, *target = &b.smoothA;
-        for (const int32_t pass : M.passes) {
+        const float *maps = RigExecGpuDeformMushMaps(frame);
+        const Storage *entering = &b.out, *source = &b.out;
+        const auto run = [&](int32_t pass, const Storage &target) {
             u.pass = pass;
+            bindings[kRigExecGpuDeltaMushEntering] =
+                Bind(*entering, pointBytes);
             bindings[kRigExecGpuDeltaMushSource] = Bind(*source, pointBytes);
-            bindings[kRigExecGpuDeltaMushTarget] = Bind(*target, pointBytes);
+            bindings[kRigExecGpuDeltaMushTarget] = Bind(target, pointBytes);
             commands.Dispatch(mush, bindings, kRigExecGpuDeltaMushBindingCount,
                               &u, sizeof u, uint32_t(M.tables.pointCount));
-            source = target;
-            target = source == &b.smoothA ? &b.smoothB : &b.smoothA;
+            source = &target;
+        };
+        const auto other = [&]() -> const Storage & {
+            return source == &b.smoothA ? b.smoothB : b.smoothA;
+        };
+        if (maps) {
+            std::memcpy(u.map, maps, sizeof u.map);
+            run(kRigExecGpuDeltaMushCarry, b.carried);
+            entering = &b.carried;
+        }
+        for (const int32_t pass : M.passes)
+            run(pass, other());
+        if (maps) {
+            std::memcpy(u.map, maps + 12, sizeof u.map);
+            entering = &b.out;
+            run(kRigExecGpuDeltaMushCarryBack, other());
         }
         return *source;
     }

@@ -100,7 +100,7 @@ inline constexpr int RigExecGpuRadialFloats = 27;
 ///    posed-minus-rest delta per control point].
 /// Row starts are absolute entry indices into the b and c tables.
 /// Floats a frame holds for the delta mush that ends its chain.
-constexpr uint32_t kRigExecGpuDeformMushFloats = 3;
+constexpr uint32_t kRigExecGpuDeformMushFloats = 28;
 
 struct RigExecGpuDeformLayout {
     uint32_t pointCount = 0;
@@ -112,7 +112,10 @@ struct RigExecGpuDeformLayout {
     /// The delta mush that ends the chain, run on the program's output, or
     /// null. frame[mushFrame] is 1 when it applies this frame and 0 when
     /// the program's output is the chain's; the two floats after it are the
-    /// frame's displacement and envelope strength.
+    /// frame's displacement and envelope strength. The next is 1 when the
+    /// mush runs in a computation space this frame, and the 24 after it the
+    /// affine that carries the points there and the one that carries them
+    /// back (RigExecRunGpuDeltaMush).
     std::shared_ptr<const RigExecGpuDeltaMushLayout> mush;
     int32_t mushFrame = -1;
     /// Distinct per built layout, so an executor keys its uploads by it.
@@ -494,6 +497,15 @@ RigExecGpuDeformMushUniforms(const RigExecGpuDeformFrame &frame)
     return u;
 }
 
+/// The affines of the delta mush that ends \p frame's chain, which applies,
+/// or null when it runs where its points lie this frame.
+inline const float *
+RigExecGpuDeformMushMaps(const RigExecGpuDeformFrame &frame)
+{
+    const float *mush = frame.frame.data() + frame.layout->mushFrame;
+    return mush[3] != 0.0f ? mush + 4 : nullptr;
+}
+
 /// The whole chain of \p frame over \p points (pointCount xyz triples,
 /// updated in place): its program, then the passes of its delta mush. What
 /// a device run of the chain is judged against.
@@ -506,7 +518,7 @@ RigExecRunGpuDeformChain(const RigExecGpuDeformFrame &frame, float *points)
         const RigExecGpuDeltaMushUniforms u =
             RigExecGpuDeformMushUniforms(frame);
         RigExecRunGpuDeltaMush(*frame.layout->mush, points, u.displacement,
-                               u.strength);
+                               u.strength, RigExecGpuDeformMushMaps(frame));
     }
     return ok;
 }

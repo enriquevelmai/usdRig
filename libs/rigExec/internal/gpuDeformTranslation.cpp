@@ -235,9 +235,8 @@ RigExecGpuDeformSupports(RigExecRevisionOp op, const RigExecMoverParameters &p,
     case RigExecRevisionOp::Wire:
         return true;
     case RigExecRevisionOp::DeltaMush:
-        // The passes smooth and frame the points where they lie: a
-        // computation map would carry every one of them there and back.
-        if (!(p.mushComputationToTarget == GfMatrix4d(1)))
+        // A map the kernel refuses is the CPU op's to report.
+        if (!deltaMushDetail::ComputationMapValid(p.mushComputationToTarget))
             return _Fail(why, "delta mush computation map");
         if (!p.mushSettings.onlySmooth &&
             p.mushSettings.frameTransport ==
@@ -901,6 +900,16 @@ RigExecGpuDeformTranslation::_FillFrame(
             mush[0] = in.applies ? 1.0f : 0.0f;
             mush[1] = p.mushDisplacement;
             mush[2] = _IsOneWeight(p.weights) ? p.weights.defaultWeight : 1.0f;
+            if (!(p.mushComputationToTarget == GfMatrix4d(1))) {
+                // deltaMushDetail::ApplyInComputationSpace's two affines.
+                GfMatrix4d affine = p.mushComputationToTarget;
+                affine.SetColumn(3, GfVec4d(0, 0, 0, 1));
+                GfMatrix4d targetToComputation = affine.GetInverse();
+                targetToComputation.SetColumn(3, GfVec4d(0, 0, 0, 1));
+                mush[3] = 1.0f;
+                _PutAffine(targetToComputation, mush + 4);
+                _PutAffine(affine, mush + 4 + RigExecGpuAffineFloats);
+            }
             continue;
         }
         const int32_t *op = L.ops.data() + r * RigExecGpuOpStride;

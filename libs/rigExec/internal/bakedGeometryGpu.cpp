@@ -250,9 +250,10 @@ OpLayeredSkinPacket(const RigExecBakedProgramImpl &B,
 // An op delta mush member as the translation reads it: every setting its
 // chain head looked up, else the payload's, over the topology, edges and
 // iteration count Build pinned unless the member runs whole and looks them
-// up too; the rest points authored, else the chain's base, copied when
-// \p restVersion says it moved; and the packet its weighting names. False
-// where the CPU op would fail its frame.
+// up too; its computation map under the provider that frames it; the rest
+// points authored, else the chain's base, copied when \p restVersion says
+// it moved; and the packet its weighting names. False where the CPU op
+// would fail its frame.
 bool
 OpMushPacket(const RigExecBakedProgramImpl &B,
              const RigExecBakedProgramImpl::GeomChain &chain,
@@ -298,14 +299,23 @@ OpMushPacket(const RigExecBakedProgramImpl &B,
     ints(op::DeltaMushEdges(), revision.opMushEdges, &settings.edges);
     ints(op::DeltaMushCounts(), revision.opMushCounts, &p->topologyCounts);
     ints(op::DeltaMushIndices(), revision.opMushIndices, &p->topologyIndices);
-    p->mushComputationToTarget.SetIdentity();
-    if (const Mat4r *map =
+    Mat4r map(1.0);
+    if (const Mat4r *authored =
             LookedUp<Mat4r>(B, node, op::DeltaMushComputationToTarget()))
-        for (int r = 0; r < 4; ++r)
-            for (int c = 0; c < 4; ++c)
-                p->mushComputationToTarget[r][c] = (*map)[r][c];
+        map = *authored;
+    const Mat4r *frame = LookedUp<Mat4r>(B, node, op::DeltaMushFrame());
+    const bool mapped = frame || !(map == Mat4r(1.0));
+    if (frame)
+        map *= *frame;
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            p->mushComputationToTarget[r][c] = map[r][c];
     const auto *rest =
         LookedUp<RigExecArray<Vec3f>>(B, node, op::DeltaMushRest());
+    // A map or a frame carries the points to the space of authored rest
+    // points alone.
+    if (mapped && !(rest && rest->Size() > 0) && !settings.onlySmooth)
+        return false;
     if (rest && rest->Size() > 0) {
         if (rest->Size() != pointCount)
             return false;
@@ -626,9 +636,8 @@ GpuSlotChain(const RigExecBakedProgramImpl &B, RigExecBakedSlotDomain domain,
 // Why the device does not take op member \p r of \p chain, or null where
 // it does: a skin, a layered skin the program skins as one entry, a blend
 // whose samples are layouts and activations Build fixed, or a delta mush
-// that ends the chain, is framed by no provider and restores on no corner
-// frames, whose passes follow the program on a device that runs them
-// (\p mushPasses).
+// that ends the chain and restores on no corner frames, whose passes follow
+// the program on a device that runs them (\p mushPasses).
 const char *
 DeviceOpMemberRefusal(const RigExecBakedProgramImpl::GeomChain &chain,
                       size_t r, bool mushPasses)
@@ -641,8 +650,6 @@ DeviceOpMemberRefusal(const RigExecBakedProgramImpl::GeomChain &chain,
             return "the device runs no delta mush passes";
         if (r + 1 != chain.revisions.size())
             return "a mover follows the delta mush";
-        if (!revision.influenceSlots.empty())
-            return "a provider frames the delta mush";
         return revision.opMushCornerFrames ? "corner frame transport"
                                            : nullptr;
     }

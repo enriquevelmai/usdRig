@@ -47,7 +47,9 @@ one-group chain, a chain holding a Matrix, Wire or any other mover, a skin
 whose layout can move, a layered skin that
 carries the entering points by a transform, a blend with dense or phased
 targets, live activations or a `surfaceFrame` delta space, and a delta mush
-that is followed by another mover or framed by a provider.
+that is followed by another mover. A delta mush under a computation map or
+framed by a provider (`rigExec:frame`) is carried to that space and back by
+one pass each side of its own.
 `RIGEXEC_GPU_DEFORM_STATS=1` prints one `GPUSTATS cpu` line at Build for
 each such chain, with the first mover that keeps it there and why.
 
