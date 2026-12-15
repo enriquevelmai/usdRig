@@ -382,10 +382,9 @@ RigExecRunGpuDeltaMushCarry(const RigExecGpuDeltaMushView &view, bool back,
             const float w =
                 (t.envelope < 0 ? 1.0f : view.floats[t.envelope + i]) *
                 t.strength;
-            const bool kept =
-                w <= 0.0f || (t.displacement != 0.0f &&
-                              view.ints[t.vertices + i] ==
-                                  kRigExecGpuDeltaMushKept);
+            const bool kept = w <= 0.0f || (t.displacement != 0.0f &&
+                                            view.ints[t.vertices + i] ==
+                                                kRigExecGpuDeltaMushKept);
             if (kept || !Finite(carried))
                 carried = At(entering, int32_t(i));
         }

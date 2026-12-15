@@ -444,12 +444,11 @@ OpSphereWeight(const RigExecBakedProgramImpl &B, uint32_t node, bool clamp,
     const float ends[2] = {out->invert, 1.0f - out->invert};
     const bool linear = out->falloffCount < 2;
     const float *data = linear ? ends : out->falloff;
-    return std::all_of(data, data + (linear ? 2 : out->falloffCount),
-                       [&](float value) {
-                           const float w = value * out->strength;
-                           return std::isfinite(w) &&
-                                  (clamp || (w >= 0.0f && w <= 1.0f));
-                       });
+    return std::all_of(
+        data, data + (linear ? 2 : out->falloffCount), [&](float value) {
+            const float w = value * out->strength;
+            return std::isfinite(w) && (clamp || (w >= 0.0f && w <= 1.0f));
+        });
 }
 
 // Whether a device measures the weight field of \p revision.
@@ -562,9 +561,10 @@ TranslateGpuOpChain(RigExecBakedProgramImpl &B,
         }
         if (in.measured) {
             spheres[measured].applies = spheres[measured].applies || in.applies;
-        } else if (
-            revision.weightObject >= 0 && revision.weightPacketValue >= 0 &&
-            size_t(revision.weightPacketValue) < B.opAdapter.values.size()) {
+        } else if (revision.weightObject >= 0 &&
+                   revision.weightPacketValue >= 0 &&
+                   size_t(revision.weightPacketValue) <
+                       B.opAdapter.values.size()) {
             in.weightsObject = revision.weightObject;
             in.weightsRevision =
                 B.opAdapter.values[size_t(revision.weightPacketValue)].revision;
@@ -823,8 +823,8 @@ ReleaseGpuFields(RigExecBakedProgramImpl &B, size_t c)
 // blended by a weight the program measures.
 const char *
 DeviceOpMemberRefusal(const RigExecBakedProgramImpl &B,
-                      const RigExecBakedProgramImpl::GeomChain &chain,
-                      size_t r, bool mushPasses)
+                      const RigExecBakedProgramImpl::GeomChain &chain, size_t r,
+                      bool mushPasses)
 {
     const RigExecBakedProgramImpl::GeomRevision &revision = chain.revisions[r];
     if (revision.opLayeredSkin)
@@ -834,8 +834,7 @@ DeviceOpMemberRefusal(const RigExecBakedProgramImpl &B,
             return "the device runs no delta mush passes";
         if (r + 1 != chain.revisions.size())
             return "a mover follows the delta mush";
-        return revision.opMushCornerFrames ? "corner frame transport"
-                                           : nullptr;
+        return revision.opMushCornerFrames ? "corner frame transport" : nullptr;
     }
     if (revision.binding.externalSchema.GetString() ==
         SchemaTypeName::RigExecLayeredSkinMover)
@@ -910,8 +909,7 @@ GpuFieldVersion(const RigExecBakedProgramImpl &B, size_t c, size_t r)
     const auto &weight = B.weightObjects[size_t(field.object)];
     const int falloff = weight.fieldFalloffSamplesLeaf;
     if (weight.fieldKind != eval::kWeightKindSphere ||
-        (falloff >= 0 &&
-         size_t(falloff) < weight.fieldLeaves.varying.size() &&
+        (falloff >= 0 && size_t(falloff) < weight.fieldLeaves.varying.size() &&
          weight.fieldLeaves.varying[size_t(falloff)]))
         return -1;
     // The phased weight target, which is what the field's op samples.
@@ -1015,15 +1013,16 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
         // The first thing that keeps the chain on the CPU, and the mover
         // it is about.
         bool eligible = true;
-        const auto refuse = [&chain, &eligible](
-                                const char *why,
-                                const RigExecBakedProgramImpl::GeomRevision
-                                    *revision = nullptr) {
-            if (eligible)
-                chain.gpuRefusal =
-                    revision ? revision->moverPathText + ": " + why : why;
-            eligible = false;
-        };
+        const auto refuse =
+            [&chain,
+             &eligible](const char *why,
+                        const RigExecBakedProgramImpl::GeomRevision *revision =
+                            nullptr) {
+                if (eligible)
+                    chain.gpuRefusal =
+                        revision ? revision->moverPathText + ": " + why : why;
+                eligible = false;
+            };
         // An op chain whose every member the device takes, of one vertex
         // group or many; every other chain runs its op steps on the CPU.
         if (blocked[c])
@@ -1387,8 +1386,7 @@ RigExecBakedResolveGpuChains(RigExecBakedProgramImpl *program, UsdTimeCode time,
                 for (size_t n = 0; n < op.nodeRevision.size(); ++n) {
                     const int id = op.nodeRevision[n];
                     const int r = id - B.chainRevisionBegin[c];
-                    if (id < 0 || r < 0 ||
-                        size_t(r) >= chain.revisions.size())
+                    if (id < 0 || r < 0 || size_t(r) >= chain.revisions.size())
                         continue;
                     // A layered skin is two nodes: the op that makes its
                     // candidate, and the MoverBlend that blends it in. So is

@@ -177,17 +177,15 @@ MakeSoftModRig(const SoftModReferenceFixture &fixture, bool skinned)
                        fixture.baseRotate != GfVec3d(0.0);
     const auto part = [&](const char *name, const char *const channels[3],
                           const char *blend) {
-        const UsdPrim frame =
-            control((std::string("Handle") + name).c_str());
+        const UsdPrim frame = control((std::string("Handle") + name).c_str());
         for (int axis = 0; axis < 3; ++axis) {
             const TfToken avar(std::string("avars:") + channels[axis]);
             frame.GetAttribute(avar).AddConnection(
                 handle.GetPath().AppendProperty(avar));
         }
-        const UsdPrim mover =
-            stage->DefinePrim(kRig.AppendChild(TfToken(
-                                  std::string("SoftMod") + name)),
-                              TfToken("RigExecMatrixMover"));
+        const UsdPrim mover = stage->DefinePrim(
+            kRig.AppendChild(TfToken(std::string("SoftMod") + name)),
+            TfToken("RigExecMatrixMover"));
         mover.ApplyAPI(TfToken("RigExecMoverAPI"));
         mover.GetRelationship(TfToken("rigExec:moves")).SetTargets({kPoints});
         const UsdRelationship transform =
@@ -259,7 +257,8 @@ TestAgainstRecordedValues(bool onDevice)
 void
 TestAfterSkinOnDevice(const std::string &example)
 {
-    const SdfPath rig("/SoftModAsset/Rig"), points("/SoftModAsset/Geom/Board.points");
+    const SdfPath rig("/SoftModAsset/Rig"),
+        points("/SoftModAsset/Geom/Board.points");
     UsdStageRefPtr stage = UsdStage::Open(example);
     CHECK(stage);
     if (!stage)
@@ -273,10 +272,12 @@ TestAfterSkinOnDevice(const std::string &example)
     SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
     CHECK(OnDevice(device, points));
     float worst = 0.0f, moved = 0.0f;
-    const VtVec3fArray rest = PointsOf(cpu.Evaluate(UsdTimeCode(1001.0)), points);
+    const VtVec3fArray rest =
+        PointsOf(cpu.Evaluate(UsdTimeCode(1001.0)), points);
     for (const double t : {1001.0, 1006.0, 1012.0, 1020.0}) {
         const VtVec3fArray a = PointsOf(cpu.Evaluate(UsdTimeCode(t)), points);
-        const VtVec3fArray b = PointsOf(device.Evaluate(UsdTimeCode(t)), points);
+        const VtVec3fArray b =
+            PointsOf(device.Evaluate(UsdTimeCode(t)), points);
         worst = std::max(worst, Farthest(a, b));
         moved = std::max(moved, Farthest(a, rest));
     }

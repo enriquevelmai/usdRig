@@ -298,8 +298,7 @@ RigExecBakedStoreRevisionEnabled(RigExecBakedProgramImpl &B, uint32_t id,
 }
 
 void
-RigExecBakedPublishMeasuredWeight(RigExecBakedProgramImpl *program,
-                                  uint32_t id,
+RigExecBakedPublishMeasuredWeight(RigExecBakedProgramImpl *program, uint32_t id,
                                   const std::vector<float> &weights)
 {
     RigExecBakedProgramImpl &B = *program;

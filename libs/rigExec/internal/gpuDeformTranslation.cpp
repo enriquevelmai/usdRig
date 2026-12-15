@@ -121,8 +121,7 @@ _PutSphere(const RigExecGpuSphereWeight &s, float *out)
     }
     const float span = s.falloffMax - s.falloffMin;
     out[21] = s.falloffMin;
-    out[22] =
-        std::abs(span) <= std::numeric_limits<float>::min() ? 0.0f : span;
+    out[22] = std::abs(span) <= std::numeric_limits<float>::min() ? 0.0f : span;
     out[23] = s.invert;
     out[24] = s.strength;
 }
@@ -215,14 +214,12 @@ struct RigExecGpuDeformTranslation::_Key {
     {
         return op == o.op && kind == o.kind && weights == o.weights &&
                measures == o.measures && measured == o.measured &&
-               falloff == o.falloff &&
-               skinIndices == o.skinIndices && skinWeights == o.skinWeights &&
-               elementSize == o.elementSize &&
+               falloff == o.falloff && skinIndices == o.skinIndices &&
+               skinWeights == o.skinWeights && elementSize == o.elementSize &&
                influenceCount == o.influenceCount && fromBase == o.fromBase &&
-               layouts == o.layouts &&
-               channelSizes == o.channelSizes && bindCoords == o.bindCoords &&
-               knots == o.knots && order == o.order &&
-               controlCount == o.controlCount &&
+               layouts == o.layouts && channelSizes == o.channelSizes &&
+               bindCoords == o.bindCoords && knots == o.knots &&
+               order == o.order && controlCount == o.controlCount &&
                std::memcmp(&dropoff, &o.dropoff, sizeof(double)) == 0 &&
                MushHolds(o.mushIterations, o.mushStep, o.mushDistanceWeight,
                          o.mushPinBorders, o.mushSettings, o.mushRest,
@@ -894,8 +891,7 @@ RigExecGpuDeformTranslation::Translate(
 int
 RigExecGpuDeformTranslation::MeasureEntry(size_t r) const
 {
-    return r < _keys.size() && _keys[r].measures ? int(_keys[r].entry) - 1
-                                                 : -1;
+    return r < _keys.size() && _keys[r].measures ? int(_keys[r].entry) - 1 : -1;
 }
 
 bool

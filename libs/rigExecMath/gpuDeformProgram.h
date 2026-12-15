@@ -264,8 +264,8 @@ SphereWeight(const float *r, const float *curve, int32_t count, Vec3 p)
                       q.x * m[2] + q.y * m[5] + q.z * m[8]};
     for (int axis = 0; axis < 3; ++axis)
         local[axis] /= r[(local[axis] < 0.0f ? 18 : 15) + axis];
-    const float distance = std::sqrt(
-        local[0] * local[0] + local[1] * local[1] + local[2] * local[2]);
+    const float distance = std::sqrt(local[0] * local[0] + local[1] * local[1] +
+                                     local[2] * local[2]);
     const auto clamp01 = [](float x) {
         return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
     };

@@ -195,10 +195,9 @@ struct RigExecGpuDeviceRunner::Impl {
 
     void DropChain(ChainBuffers *b)
     {
-        for (Storage *s :
-             {&b->ops, &b->staticF, &b->staticI, &b->frame, &b->base, &b->out,
-              &b->status, &b->mushI, &b->mushF, &b->smoothA, &b->smoothB,
-              &b->carried})
+        for (Storage *s : {&b->ops, &b->staticF, &b->staticI, &b->frame,
+                           &b->base, &b->out, &b->status, &b->mushI, &b->mushF,
+                           &b->smoothA, &b->smoothB, &b->carried})
             Drop(s);
         *b = ChainBuffers();
     }

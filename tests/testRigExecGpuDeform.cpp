@@ -939,8 +939,8 @@ MakeMushRig(const MushRig &rig)
         const auto move = [&](const std::string &part, const char *avar,
                               double by, const char *blend,
                               const SdfPath &by_weight) {
-            const UsdPrim handle = stage->DefinePrim(
-                SdfPath(name + "/" + part), TfToken("RigExecControl"));
+            const UsdPrim handle = stage->DefinePrim(SdfPath(name + "/" + part),
+                                                     TfToken("RigExecControl"));
             for (int t = 1; t <= 4; ++t)
                 handle.GetAttribute(TfToken(avar))
                     .Set(1.0 + by * double(t), UsdTimeCode(double(t)));
@@ -1368,9 +1368,8 @@ TestBaseLayeredSkinOnDevice(bool device)
             for (size_t i = 0; i < a.size() && i < b.size() && i < c.size();
                  ++i)
                 for (int axis = 0; axis < 3; ++axis)
-                    worst =
-                        std::max({worst, std::fabs(a[i][axis] - b[i][axis]),
-                                  std::fabs(a[i][axis] - c[i][axis])});
+                    worst = std::max({worst, std::fabs(a[i][axis] - b[i][axis]),
+                                      std::fabs(a[i][axis] - c[i][axis])});
             if (device)
                 CHECK(chain->gpuLastSerial != 0);
             else
@@ -1447,9 +1446,8 @@ TestOneGroupChainOnDevice(bool device)
             for (size_t i = 0; i < a.size() && i < b.size() && i < c.size();
                  ++i)
                 for (int axis = 0; axis < 3; ++axis)
-                    worst =
-                        std::max({worst, std::fabs(a[i][axis] - b[i][axis]),
-                                  std::fabs(a[i][axis] - c[i][axis])});
+                    worst = std::max({worst, std::fabs(a[i][axis] - b[i][axis]),
+                                      std::fabs(a[i][axis] - c[i][axis])});
             if (device)
                 CHECK(chain->gpuLastSerial != 0);
             else
@@ -1495,8 +1493,8 @@ TestMushChainsOnCpu()
         const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
         CHECK(chain && chain->gpu == (variant == 1));
         // A chain that is not taken names the mover and says why.
-        CHECK(chain && (chain->gpu ||
-                        chain->gpuRefusal.find("/Asset/Rig/Mush: ") == 0));
+        CHECK(chain &&
+              (chain->gpu || chain->gpuRefusal.find("/Asset/Rig/Mush: ") == 0));
         CHECK(!StepKinds(cpu).empty() && StepKinds(cpu) == StepKinds(readback));
         for (int t = 1; t <= 4; ++t) {
             const VtVec3fArray a = SheetOf(cpu.Evaluate(UsdTimeCode(t)));
@@ -1904,11 +1902,16 @@ main()
         RigExecGpuSphereWeight second = sphere;
         second.centre = GfVec3d(-10, 5, -20);
         std::vector<Revision> chain = {
-            {RigExecRevisionOp::Matrix, MatrixPacket(FullStrength(), false), {}},
-            {RigExecRevisionOp::Matrix, MatrixPacket(FullStrength(), true), {}},
-            {RigExecRevisionOp::Skin, SkinPacket("classicLinear", true, 9, 4),
+            {RigExecRevisionOp::Matrix,
+             MatrixPacket(FullStrength(), false),
              {}},
-            {RigExecRevisionOp::Matrix, MatrixPacket(FullStrength(), false), {}},
+            {RigExecRevisionOp::Matrix, MatrixPacket(FullStrength(), true), {}},
+            {RigExecRevisionOp::Skin,
+             SkinPacket("classicLinear", true, 9, 4),
+             {}},
+            {RigExecRevisionOp::Matrix,
+             MatrixPacket(FullStrength(), false),
+             {}},
         };
         chain[0].measures = &sphere;
         chain[0].measured = chain[1].measured = chain[3].measured = true;
@@ -1925,7 +1928,8 @@ main()
         sphere.centre += GfVec3d(3, 1, -2);
         sphere.positive = GfVec3f(1.5f, 0.5f, 1.0f);
         sphere.negative = GfVec3f(0.75f, 1.0f, 2.0f);
-        Report("sphere weight moved", Compare(chain, &translation, true, &cloud));
+        Report("sphere weight moved",
+               Compare(chain, &translation, true, &cloud));
         sphere.falloffMin = 10.0f;
         sphere.falloffMax = 40.0f;
         sphere.invert = 0.25f;
