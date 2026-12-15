@@ -257,42 +257,49 @@ SettingsOf(const rigExec::RigExecOpBatch &batch, size_t k,
     return true;
 }
 
-/// The region the ranges read: the rest builder's own graph over rest
-/// points that weigh nothing, rebuilt only when the topology, the explicit
-/// edges, the iteration count or the point count move. A constrained mush
-/// has none: each of its ranges reads every point.
+/// The region the ranges read under \p settings, the ones the node runs
+/// with: the rest builder's own graph over rest points that weigh nothing,
+/// rebuilt only when the topology, the explicit edges, the iteration count
+/// or the point count move. A whole mush has none, and neither has a
+/// constrained one, however its constraints are fed: each of its ranges
+/// reads every point.
 void
-PrepareReach(const rigExec::RigExecOpBatch &batch, size_t k,
-             const RigExecOpIo &io, size_t count, MushState *state)
+PrepareReach(const RigExecOpIo &io, size_t count, bool whole,
+             const MushSettings &settings, MushState *state)
 {
-    const MushInstance p = PayloadAt(batch, k);
-    if (p.whole || p.settings.Constrains())
+    if (whole || settings.settings.Constrains()) {
+        if (state->reach) {
+            state->reach.reset();
+            state->reachCount = SIZE_MAX;
+            state->reads.clear();
+        }
         return;
+    }
     const auto &counts = *In<RigExecArray<int>>(io, DeltaMushCounts());
     const auto &indices = *In<RigExecArray<int>>(io, DeltaMushIndices());
     const auto same = [](const int *a, size_t n, const std::vector<int> &b) {
         return n == b.size() &&
                (!n || std::memcmp(a, b.data(), n * sizeof(int)) == 0);
     };
-    if (state->reachCount == count && state->reachIterations == p.iterations &&
+    if (state->reachCount == count &&
+        state->reachIterations == settings.iterations &&
         same(counts.Data(), counts.Size(), state->reachCounts) &&
         same(indices.Data(), indices.Size(), state->reachIndices) &&
-        same(p.settings.edges.data(), p.settings.edges.size(),
-             state->reachEdges))
+        settings.settings.edges == state->reachEdges)
         return;
     state->reachCount = count;
-    state->reachIterations = p.iterations;
+    state->reachIterations = settings.iterations;
     state->reachCounts = ToVector(counts);
     state->reachIndices = ToVector(indices);
-    state->reachEdges.assign(p.settings.edges.begin(), p.settings.edges.end());
+    state->reachEdges = settings.settings.edges;
     state->reads.clear();
-    rigExec::RigExecDeltaMushSettings settings;
-    settings.onlySmooth = true;
-    settings.edges = state->reachEdges;
+    rigExec::RigExecDeltaMushSettings reach;
+    reach.onlySmooth = true;
+    reach.edges = state->reachEdges;
     auto built = std::make_shared<RestData>();
     if (rigExec::RigExecBuildDeltaMushRestData<Vec3f, rigExecStd::Vec3r>(
             std::vector<Vec3f>(count, Vec3f(0.0f)), state->reachCounts,
-            state->reachIndices, p.iterations, 0.5, false, 0.0, settings,
+            state->reachIndices, settings.iterations, 0.5, false, 0.0, reach,
             built.get()))
         state->reach = std::move(built);
     else
@@ -306,7 +313,12 @@ Prepare(const rigExec::RigExecOpBatch &batch, size_t k, size_t count,
     const RigExecOpIo io = rigExec::RigExecBatchInstance(batch, k);
     MushState &state =
         *static_cast<MushState *>(rigExec::RigExecBatchState(batch, k));
-    PrepareReach(batch, k, io, count, &state);
+    // The reach first, from the settings as far as they resolve: the
+    // ranges' reads are asked for whether the node then runs or not.
+    MushSettings settings;
+    std::string refused;
+    const bool resolved = SettingsOf(batch, k, io, &settings, &refused);
+    PrepareReach(io, count, FlagAt(batch, kWhole, k), settings, &state);
     const uint8_t *enabled = In<uint8_t>(io, DeltaMushEnabled());
     state.pass = enabled && !*enabled;
     state.dense.clear();
@@ -316,9 +328,11 @@ Prepare(const rigExec::RigExecOpBatch &batch, size_t k, size_t count,
                       In<Envelope>(io, DeltaMushEnvelope()), "DeltaMush",
                       error))
         return false;
-    MushSettings settings;
-    if (!SettingsOf(batch, k, io, &settings, error))
+    if (!resolved) {
+        if (error)
+            *error = refused;
         return false;
+    }
     const Mat4r authored = MapOf(io);
     const Mat4r *frame = In<Mat4r>(io, DeltaMushFrame());
     state.map = authored;
@@ -472,8 +486,11 @@ Values(const void *payload, rigExec::RigExecFieldValues &out)
 rigExec::RigExecRangePlan
 Plan(const rigExec::RigExecOpBatch &batch, size_t k)
 {
-    return FlagAt(batch, kWhole, k) ? rigExec::RigExecRangePlan::Whole
-                                    : rigExec::RigExecRangePlan::Ranges;
+    // A constrained mush reads every point from each range, and smooths
+    // them all once as one.
+    return FlagAt(batch, kWhole, k) || PayloadAt(batch, k).settings.Constrains()
+               ? rigExec::RigExecRangePlan::Whole
+               : rigExec::RigExecRangePlan::Ranges;
 }
 
 namespace names = rigExec::SchemaAttrText;

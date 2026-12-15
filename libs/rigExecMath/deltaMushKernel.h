@@ -721,9 +721,8 @@ SmoothWithNeighbors(
     auto next = current;
     const bool weighted = !settings.smoothWeights.empty();
     const bool constrained = settings.Constrains();
-    const RigExecReal against = settings.leftHanded
-                                    ? settings.outwardConstraint
-                                    : settings.inwardConstraint,
+    const RigExecReal against = settings.leftHanded ? settings.outwardConstraint
+                                                    : settings.inwardConstraint,
                       along = settings.leftHanded ? settings.inwardConstraint
                                                   : settings.outwardConstraint;
     std::vector<Wide> normals;
@@ -1169,6 +1168,77 @@ template <class Point> struct RigExecDeltaMushMaskMemo {
     std::shared_ptr<const Result> result;
 };
 
+namespace deltaMushDetail {
+// Jacobi relaxation of \p points over \p members only, written to their
+// entries of \p smoothPosed: the same per-vertex arithmetic as
+// SmoothWithNeighbors, frozen elsewhere. A member's next value reads only
+// the previous iteration, so each iteration may be split across the members.
+// Unconstrained settings only.
+template <class Point, class Wide>
+void
+RelaxMembers(const std::vector<Point> &points,
+             const RigExecDeltaMushRestData<Point, Wide> &restData,
+             const std::vector<int> &members, const RigExecRangeRunner *ranges,
+             std::vector<Point> *smoothPosed)
+{
+    const size_t n = points.size();
+    const RigExecDeltaMushSettings &settings = restData.settings;
+    std::vector<Wide> current(n), nextValues;
+    for (size_t i = 0; i < n; ++i)
+        current[i] = Convert<Wide>(points[i]);
+    nextValues = current;
+    const bool weighted = !settings.smoothWeights.empty();
+    for (int iteration = 0; iteration < restData.iterations; ++iteration) {
+        RigExecRunRanges(
+            ranges, members.size(), 256, [&](size_t begin, size_t end) {
+                for (size_t m = begin; m < end; ++m) {
+                    const size_t i = size_t(members[m]);
+                    if (restData.pinned[i] || restData.neighbors[i].empty())
+                        continue;
+                    const RigExecReal influence =
+                        weighted ? RigExecReal(settings.smoothWeights[i])
+                                 : RigExecReal(1.0);
+                    Wide sum(0);
+                    RigExecReal total = 0;
+                    if (settings.smoothing ==
+                        RigExecDeltaMushSmoothing::LengthWeighted) {
+                        for (const auto &nb : restData.neighbors[i]) {
+                            const Wide edge = current[nb.first] - current[i];
+                            const RigExecReal length =
+                                RigExecToReal(edge.GetLength());
+                            sum += edge * length;
+                            total += length;
+                        }
+                        const RigExecReal divisor =
+                            total * restData.neighbors[i].size();
+                        nextValues[i] = current[i];
+                        if (divisor >
+                            std::numeric_limits<float>::epsilon() * 10)
+                            nextValues[i] +=
+                                sum * (2 * restData.step * influence / divisor);
+                    } else {
+                        for (const auto &nb : restData.neighbors[i]) {
+                            const RigExecReal w =
+                                settings.smoothing ==
+                                        RigExecDeltaMushSmoothing::Simple
+                                    ? 1
+                                    : nb.second;
+                            sum += current[nb.first] * w;
+                            total += w;
+                        }
+                        nextValues[i] =
+                            current[i] + restData.step * influence *
+                                             (sum / total - current[i]);
+                    }
+                }
+            });
+        current.swap(nextValues);
+    }
+    for (int vi : members)
+        (*smoothPosed)[size_t(vi)] = Convert<Point>(current[size_t(vi)]);
+}
+} // namespace deltaMushDetail
+
 /// RigExecApplyDeltaMushWithRestData restricted to the vertices flagged in
 /// \p active: bit for bit the same result at every active vertex, while every
 /// other point is left exactly as it entered. Callers pass the support of the
@@ -1279,10 +1349,16 @@ RigExecApplyDeltaMushWithRestDataMasked(
                 return false;
         }
         for (size_t i = 0; i < n; ++i)
-            if ((active[i] || constrained) && !region[i]) {
+            if (active[i] && !region[i]) {
                 region[i] = 1;
                 frontier.push_back(int(i));
             }
+        // Constrained, the full relaxation runs: no members, and every point
+        // is read.
+        if (constrained) {
+            frontier.clear();
+            region.assign(n, 1);
+        }
         // Dilate F by one smoothing ring per iteration.
         plan.members = frontier;
         for (int ring = 0; ring < restData.iterations && !frontier.empty();
@@ -1368,71 +1444,16 @@ RigExecApplyDeltaMushWithRestDataMasked(
         memo->result = std::move(kept);
     };
 
-    // Jacobi relaxation over the region only: the same per-vertex arithmetic
-    // as deltaMushDetail::SmoothWithNeighbors, frozen elsewhere. A member's
-    // next value reads only the previous iteration, so each iteration may be
-    // split across the members.
-    std::vector<Wide> current(n), nextValues;
-    for (size_t i = 0; i < n; ++i)
-        current[i] = deltaMushDetail::Convert<Wide>((*points)[i]);
-    nextValues = current;
-    const bool weighted = !settings.smoothWeights.empty();
-    for (int iteration = 0; !constrained && iteration < restData.iterations;
-         ++iteration) {
-        RigExecRunRanges(
-            ranges, members.size(), 256, [&](size_t begin, size_t end) {
-                for (size_t m = begin; m < end; ++m) {
-                    const size_t i = size_t(members[m]);
-                    if (restData.pinned[i] || restData.neighbors[i].empty())
-                        continue;
-                    const RigExecReal influence =
-                        weighted ? RigExecReal(settings.smoothWeights[i])
-                                 : RigExecReal(1.0);
-                    Wide sum(0);
-                    RigExecReal total = 0;
-                    if (settings.smoothing ==
-                        RigExecDeltaMushSmoothing::LengthWeighted) {
-                        for (const auto &nb : restData.neighbors[i]) {
-                            const Wide edge = current[nb.first] - current[i];
-                            const RigExecReal length =
-                                RigExecToReal(edge.GetLength());
-                            sum += edge * length;
-                            total += length;
-                        }
-                        const RigExecReal divisor =
-                            total * restData.neighbors[i].size();
-                        nextValues[i] = current[i];
-                        if (divisor >
-                            std::numeric_limits<float>::epsilon() * 10)
-                            nextValues[i] +=
-                                sum * (2 * restData.step * influence / divisor);
-                    } else {
-                        for (const auto &nb : restData.neighbors[i]) {
-                            const RigExecReal w =
-                                settings.smoothing ==
-                                        RigExecDeltaMushSmoothing::Simple
-                                    ? 1
-                                    : nb.second;
-                            sum += current[nb.first] * w;
-                            total += w;
-                        }
-                        nextValues[i] =
-                            current[i] + restData.step * influence *
-                                             (sum / total - current[i]);
-                    }
-                }
-            });
-        current.swap(nextValues);
-    }
-    std::vector<Point> smoothPosed(*points);
-    if (constrained)
+    std::vector<Point> smoothPosed;
+    if (constrained) {
         smoothPosed = deltaMushDetail::SmoothWithNeighbors<Point, Wide>(
             *points, restData.neighbors, restData.pinned, restData.iterations,
             restData.step, settings, indices, restData.ConstraintTriangles());
-    else
-        for (int vi : members)
-            smoothPosed[size_t(vi)] =
-                deltaMushDetail::Convert<Point>(current[size_t(vi)]);
+    } else {
+        smoothPosed = *points;
+        deltaMushDetail::RelaxMembers(*points, restData, members, ranges,
+                                      &smoothPosed);
+    }
     const auto finitePoint = [](const Point &p) {
         return std::isfinite(p[0]) && std::isfinite(p[1]) &&
                std::isfinite(p[2]);
@@ -1991,6 +2012,70 @@ template <class Point, class Wide> struct RigExecDeltaMushGroupState {
     std::vector<Wide> current, next, posedNormals;
 };
 
+namespace deltaMushDetail {
+// RelaxMembers over a group plan's local tables: \p in holds the points the
+// plan reads.
+template <class Point, class Wide>
+void
+RelaxGroupMembers(const std::vector<Point> &in,
+                  const RigExecDeltaMushRestData<Point, Wide> &restData,
+                  const RigExecDeltaMushGroupPlan<Point> &plan,
+                  RigExecDeltaMushGroupState<Point, Wide> *state,
+                  std::vector<Point> *smoothPosed)
+{
+    const size_t m = in.size();
+    const RigExecDeltaMushSettings &settings = restData.settings;
+    std::vector<Wide> &current = state->current, &nextValues = state->next;
+    current.resize(m);
+    for (size_t l = 0; l < m; ++l)
+        current[l] = Convert<Wide>(in[l]);
+    nextValues = current;
+    const bool weighted = !settings.smoothWeights.empty();
+    for (int iteration = 0; iteration < restData.iterations; ++iteration) {
+        for (size_t member = 0; member < plan.members.size(); ++member) {
+            const size_t l = size_t(plan.members[member]);
+            const size_t i = size_t(plan.reads[l]);
+            const auto &ring = plan.memberNeighbors[member];
+            if (restData.pinned[i] || ring.empty())
+                continue;
+            const RigExecReal influence =
+                weighted ? RigExecReal(settings.smoothWeights[i])
+                         : RigExecReal(1.0);
+            Wide sum(0);
+            RigExecReal total = 0;
+            if (settings.smoothing ==
+                RigExecDeltaMushSmoothing::LengthWeighted) {
+                for (const auto &nb : ring) {
+                    const Wide edge = current[size_t(nb.first)] - current[l];
+                    const RigExecReal length = RigExecToReal(edge.GetLength());
+                    sum += edge * length;
+                    total += length;
+                }
+                const RigExecReal divisor = total * ring.size();
+                nextValues[l] = current[l];
+                if (divisor > std::numeric_limits<float>::epsilon() * 10)
+                    nextValues[l] +=
+                        sum * (2 * restData.step * influence / divisor);
+            } else {
+                for (const auto &nb : ring) {
+                    const RigExecReal w =
+                        settings.smoothing == RigExecDeltaMushSmoothing::Simple
+                            ? 1
+                            : nb.second;
+                    sum += current[size_t(nb.first)] * w;
+                    total += w;
+                }
+                nextValues[l] = current[l] + restData.step * influence *
+                                                 (sum / total - current[l]);
+            }
+        }
+        current.swap(nextValues);
+    }
+    for (int l : plan.members)
+        (*smoothPosed)[size_t(l)] = Convert<Point>(current[size_t(l)]);
+}
+} // namespace deltaMushDetail
+
 /// Vertex group [begin, end) of RigExecApplyDeltaMushInSpaceWithRestData's
 /// result over the points \p groups holds, bit for bit, written to
 /// out[i - begin]: the masked kernel's region arithmetic over the group's
@@ -2101,66 +2186,19 @@ RigExecApplyDeltaMushGroup(
             publish(k, in[size_t(plan.active[k])]);
         return true;
     }
-    // The masked kernel's Jacobi relaxation over the members; constrained,
-    // the plan reads every point and the full kernel's relaxation runs.
-    std::vector<Wide> &current = state->current, &nextValues = state->next;
-    current.resize(m);
-    for (size_t l = 0; l < m; ++l)
-        current[l] = deltaMushDetail::Convert<Wide>(in[l]);
-    nextValues = current;
-    const bool weighted = !settings.smoothWeights.empty();
-    for (int iteration = 0; !constrained && iteration < restData.iterations;
-         ++iteration) {
-        for (size_t member = 0; member < plan.members.size(); ++member) {
-            const size_t l = size_t(plan.members[member]);
-            const size_t i = size_t(plan.reads[l]);
-            const auto &ring = plan.memberNeighbors[member];
-            if (restData.pinned[i] || ring.empty())
-                continue;
-            const RigExecReal influence =
-                weighted ? RigExecReal(settings.smoothWeights[i])
-                         : RigExecReal(1.0);
-            Wide sum(0);
-            RigExecReal total = 0;
-            if (settings.smoothing ==
-                RigExecDeltaMushSmoothing::LengthWeighted) {
-                for (const auto &nb : ring) {
-                    const Wide edge = current[size_t(nb.first)] - current[l];
-                    const RigExecReal length = RigExecToReal(edge.GetLength());
-                    sum += edge * length;
-                    total += length;
-                }
-                const RigExecReal divisor = total * ring.size();
-                nextValues[l] = current[l];
-                if (divisor > std::numeric_limits<float>::epsilon() * 10)
-                    nextValues[l] +=
-                        sum * (2 * restData.step * influence / divisor);
-            } else {
-                for (const auto &nb : ring) {
-                    const RigExecReal w =
-                        settings.smoothing == RigExecDeltaMushSmoothing::Simple
-                            ? 1
-                            : nb.second;
-                    sum += current[size_t(nb.first)] * w;
-                    total += w;
-                }
-                nextValues[l] = current[l] + restData.step * influence *
-                                                 (sum / total - current[l]);
-            }
-        }
-        current.swap(nextValues);
-    }
+    // Constrained, the plan reads every point and the full kernel's
+    // relaxation runs over them.
     std::vector<Point> &smoothPosed = state->smoothPosed;
-    smoothPosed = in;
-    if (constrained)
+    if (constrained) {
         smoothPosed = deltaMushDetail::SmoothWithNeighbors<Point, Wide>(
             in, restData.neighbors, restData.pinned, restData.iterations,
             restData.step, settings, restData.indices,
             restData.ConstraintTriangles());
-    else
-        for (int l : plan.members)
-            smoothPosed[size_t(l)] =
-                deltaMushDetail::Convert<Point>(current[size_t(l)]);
+    } else {
+        smoothPosed = in;
+        deltaMushDetail::RelaxGroupMembers(in, restData, plan, state,
+                                           &smoothPosed);
+    }
     if (settings.onlySmooth) {
         for (size_t k = 0; k < n; ++k) {
             const Point &p = smoothPosed[size_t(plan.active[k])];
