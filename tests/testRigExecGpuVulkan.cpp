@@ -158,6 +158,28 @@ struct LayoutBuilder {
         frame.insert(frame.end(), radial, radial + 15);
     }
 
+    // A matrix blended by the weight of a sphere at the point's place.
+    void Sphere(int32_t samples)
+    {
+        const int32_t a = int32_t(layout->staticF.size());
+        for (int32_t i = 0; i < samples; ++i) {
+            const float u = float(i) / float(samples - 1);
+            layout->staticF.push_back(u * u * (3.0f - 2.0f * u));
+        }
+        Op(RigExecGpuOpKind::SphereWeight, -1, a, 0, samples);
+        float m[12];
+        RandomAffine(m, false);
+        const float centre[6] = {5.3f, -2.7f, 9.1f, 1e-7f, -2e-7f, 3e-7f};
+        const float shape[10] = {1.0f, 0.8f,  1.2f, 0.9f, 1.1f,
+                                 1.0f, 10.0f, 30.f, 0.1f, 0.9f};
+        frame.insert(frame.end(), centre, centre + 6);
+        frame.insert(frame.end(), m, m + 9);
+        frame.insert(frame.end(), shape, shape + 10);
+        Op(RigExecGpuOpKind::Matrix, kRigExecGpuMeasuredEnvelope);
+        RandomAffine(m, true);
+        frame.insert(frame.end(), m, m + 12);
+    }
+
     void Skin(bool dualQuat, int32_t influences, int32_t k)
     {
         const int32_t a = int32_t(layout->staticI.size());
@@ -350,8 +372,10 @@ TestRoundedChain(RigExecGpuDeviceRunner &runner, const char *name, bool exact)
 {
     LayoutBuilder b = Builder(kPoints);
     b.Radial();
+    b.Sphere(257);
     b.Skin(true, 7, 3);
     b.Matrix(true);
+    b.Sphere(0);
     const RigExecGpuDeformFrame frame = b.Finish(2);
     const std::vector<float> base = RandomPoints(kPoints);
     bool judgeOk = false;
@@ -364,7 +388,8 @@ TestRoundedChain(RigExecGpuDeviceRunner &runner, const char *name, bool exact)
     float worst = 0.0f;
     for (size_t i = 0; i < out.size(); ++i)
         worst = std::max(worst, std::fabs(out[i] - judge[i]));
-    std::printf("%s: radial, dual quaternion chain vs the float judge %.3g\n",
+    std::printf("%s: radial, sphere weight, dual quaternion chain vs the "
+                "float judge %.3g\n",
                 name, worst);
     if (exact)
         CHECK(SameBits(judge.data(), out.data(), out.size(), nullptr));

@@ -44,16 +44,41 @@ vec3 rxRadial(int r, float w, vec3 p)
     return moved;
 }
 
+float rxSphereWeight(int r, int curve, int count, vec3 p)
+{
+    RX_PRECISE vec3 q = (p - vec3(RX_FR(r + 0), RX_FR(r + 1), RX_FR(r + 2))) - vec3(RX_FR(r + 3), RX_FR(r + 4), RX_FR(r + 5));
+    RX_PRECISE vec3 local = vec3(q.x * RX_FR(r + 6) + q.y * RX_FR(r + 9) + q.z * RX_FR(r + 12),
+                                 q.x * RX_FR(r + 7) + q.y * RX_FR(r + 10) + q.z * RX_FR(r + 13),
+                                 q.x * RX_FR(r + 8) + q.y * RX_FR(r + 11) + q.z * RX_FR(r + 14));
+    local = vec3(local.x / RX_FR(r + (local.x < 0.0 ? 18 : 15)),
+                 local.y / RX_FR(r + (local.y < 0.0 ? 19 : 16)),
+                 local.z / RX_FR(r + (local.z < 0.0 ? 20 : 17)));
+    RX_PRECISE float away = sqrt(dot(local, local));
+    float falloffMin = RX_FR(r + 21);
+    float span = RX_FR(r + 22);
+    RX_PRECISE float u = span == 0.0 ? (away < falloffMin ? 0.0 : 1.0) : clamp((away - falloffMin) / span, 0.0, 1.0);
+    u = u + (1.0 - 2.0 * u) * RX_FR(r + 23);
+    RX_PRECISE float w = 1.0 - u;
+    if (count >= 2) {
+        RX_PRECISE float x = clamp(w, 0.0, 1.0) * float(count - 1);
+        int at = min(int(floor(x)), count - 2);
+        float lo = RX_SF(curve + at);
+        w = lo + (RX_SF(curve + at + 1) - lo) * (x - float(at));
+    }
+    return clamp(w * RX_FR(r + 24), 0.0, 1.0);
+}
+
 vec3 rxDeform(int i, vec3 entering)
 {
     RX_PRECISE vec3 p = entering;
+    float measured = 0.0;
     for (int o = 0; o < RX_OP_COUNT; ++o) {
         int e = o * 8;
         int kind = RX_OP(e + 0);
         int env = RX_OP(e + 1);
         int fb = RX_OP(e + 2);
         if (RX_FR(fb) == 0.0) continue;
-        float w = env < 0 ? 1.0 : RX_SF(env + i);
+        float w = env == -2 ? measured : env < 0 ? 1.0 : RX_SF(env + i);
         int a = RX_OP(e + 3);
         int b = RX_OP(e + 4);
         int c = RX_OP(e + 5);
@@ -164,6 +189,8 @@ vec3 rxDeform(int i, vec3 entering)
             }
             RX_PRECISE vec3 full = p + delta;
             p = rxEnvelope(p, full, w);
+        } else if (kind == 7) {
+            measured = rxSphereWeight(fb + 1, a, c, p);
         }
     }
     return p;

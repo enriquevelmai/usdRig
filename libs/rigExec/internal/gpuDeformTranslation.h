@@ -15,7 +15,9 @@
 #include "rigExec/api/types.h"
 #include "rigExecMath/gpuDeformProgram.h"
 
+#include "pxr/base/gf/matrix3d.h"
 #include "pxr/base/gf/matrix4d.h"
+#include "pxr/base/gf/vec3d.h"
 #include "pxr/base/gf/vec3f.h"
 #include "pxr/base/vt/array.h"
 
@@ -28,6 +30,22 @@
 namespace rigExec {
 
 struct RigExecMoverParameters;
+
+/// A sphere weight the program measures on the points that reach it, under
+/// the clamp range policy. Its falloff samples are layout, the rest moves
+/// with the frame.
+struct RigExecGpuSphereWeight {
+    /// False when no revision it feeds applies this run.
+    bool applies = true;
+    /// The sphere's centre, and the row-vector map from there to its axes.
+    GfVec3d centre{0.0};
+    GfMatrix3d toSphere{1.0};
+    GfVec3f positive{1.0f}, negative{1.0f};
+    float falloffMin = 0.0f, falloffMax = 1.0f;
+    float invert = 0.0f, strength = 1.0f;
+    const float *falloff = nullptr;
+    size_t falloffCount = 0;
+};
 
 /// One revision of a chain, as the translation reads it.
 struct RigExecGpuRevisionInput {
@@ -46,6 +64,11 @@ struct RigExecGpuRevisionInput {
     /// skips comparing the weights by value. -1 when not known.
     int weightsObject = -1;
     uint64_t weightsRevision = 0;
+    /// A sphere weight measured on the points entering this revision, for
+    /// the revisions from here on that are `measured`, or null.
+    const RigExecGpuSphereWeight *measures = nullptr;
+    /// A matrix blended by the last weight measured, not by its packet's.
+    bool measured = false;
 };
 
 /// Whether \p op with packet \p p has a GPU program op at all, or is a
@@ -207,6 +230,9 @@ public:
     {
         return _layoutBuilds;
     }
+
+    /// The program entry of the weight revision \p r measures, or -1.
+    int MeasureEntry(size_t r) const;
 
 private:
     struct _Key;

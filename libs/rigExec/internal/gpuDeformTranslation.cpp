@@ -107,6 +107,26 @@ _BlendScales(const std::vector<RigExecBlendChannel> &channels,
     return true;
 }
 
+// The frame floats of a sphere weight, after its enable flag.
+void
+_PutSphere(const RigExecGpuSphereWeight &s, float *out)
+{
+    for (int k = 0; k < 3; ++k) {
+        out[k] = float(s.centre[k]);
+        out[3 + k] = float(s.centre[k] - double(out[k]));
+        for (int c = 0; c < 3; ++c)
+            out[6 + 3 * k + c] = float(s.toSphere[k][c]);
+        out[15 + k] = s.positive[k];
+        out[18 + k] = s.negative[k];
+    }
+    const float span = s.falloffMax - s.falloffMin;
+    out[21] = s.falloffMin;
+    out[22] =
+        std::abs(span) <= std::numeric_limits<float>::min() ? 0.0f : span;
+    out[23] = s.invert;
+    out[24] = s.strength;
+}
+
 size_t
 _SampleCount(const std::vector<RigExecBlendChannel> &channels)
 {
@@ -144,6 +164,13 @@ struct RigExecGpuDeformTranslation::_Key {
     int order = 0;
     size_t controlCount = 0;
     double dropoff = 0.0;
+    // The sphere weight measured before the revision, and whether the
+    // revision blends by a measured one.
+    bool measures = false;
+    bool measured = false;
+    std::vector<float> falloff;
+    /// The revision's program entry, behind that of the weight it measures.
+    size_t entry = 0;
     // Delta mush: everything its rest data and its tables are built from.
     // `kind` says nothing for it; it is the passes after the program. Its
     // displacement is each frame's, and so is the weight of an envelope
@@ -176,9 +203,19 @@ struct RigExecGpuDeformTranslation::_Key {
                          p.topologyCounts, p.topologyIndices);
     }
 
+    bool MeasureHolds(const RigExecGpuRevisionInput &in) const
+    {
+        const RigExecGpuSphereWeight *s = in.measures;
+        return measured == in.measured && measures == (s != nullptr) &&
+               (!s || (falloff.size() == s->falloffCount &&
+                       std::equal(falloff.begin(), falloff.end(), s->falloff)));
+    }
+
     bool operator==(const _Key &o) const
     {
         return op == o.op && kind == o.kind && weights == o.weights &&
+               measures == o.measures && measured == o.measured &&
+               falloff == o.falloff &&
                skinIndices == o.skinIndices && skinWeights == o.skinWeights &&
                elementSize == o.elementSize &&
                influenceCount == o.influenceCount && fromBase == o.fromBase &&
@@ -502,6 +539,9 @@ RigExecGpuDeformTranslation::Translate(
     for (size_t r = 0; r + 1 < revisions.size(); ++r)
         if (revisions[r].op == RigExecRevisionOp::DeltaMush)
             return _Fail(why, "delta mush before the chain's end");
+    for (const RigExecGpuRevisionInput &in : revisions)
+        if (in.measured && in.op != RigExecRevisionOp::Matrix)
+            return _Fail(why, "a measured weight on no matrix");
     // The steady state: every stored key still holds, compared in place
     // so a frame copies no packet.
     bool holds = _layout && pointCount == _pointCount &&
@@ -522,6 +562,7 @@ RigExecGpuDeformTranslation::Translate(
     // Keys first: a changed key anywhere rebuilds the whole layout, since
     // every later op's offsets move with it.
     std::vector<_Key> keys(revisions.size());
+    size_t entries = 0;
     for (size_t r = 0; r < revisions.size(); ++r) {
         const RigExecGpuRevisionInput &in = revisions[r];
         if (!in.parameters)
@@ -536,6 +577,15 @@ RigExecGpuDeformTranslation::Translate(
             key.weights.defaultWeight = 1.0f;
         key.weightsObject = in.weightsObject;
         key.weightsRevision = in.weightsRevision;
+        key.measured = in.measured;
+        if (const RigExecGpuSphereWeight *s = in.measures) {
+            key.measures = true;
+            key.falloff.assign(s->falloff, s->falloff + s->falloffCount);
+            ++entries;
+        }
+        key.entry = entries;
+        if (in.op != RigExecRevisionOp::DeltaMush)
+            ++entries;
         switch (in.op) {
         case RigExecRevisionOp::Matrix:
             key.kind = p.radialWeight ? RigExecGpuOpKind::MatrixRadial
@@ -587,7 +637,6 @@ RigExecGpuDeformTranslation::Translate(
         layout->pointCount = uint32_t(pointCount);
         const bool mushes = !revisions.empty() &&
                             revisions.back().op == RigExecRevisionOp::DeltaMush;
-        const size_t entries = revisions.size() - (mushes ? 1 : 0);
         layout->ops.assign(entries * RigExecGpuOpStride, 0);
         uint32_t frameFloats = 0;
         bool mushOk = true;
@@ -620,17 +669,32 @@ RigExecGpuDeformTranslation::Translate(
                     std::make_shared<const RigExecGpuDeltaMushLayout>(
                         std::move(mush));
         }
-        for (size_t r = 0; r < entries; ++r) {
+        for (size_t r = 0; r < revisions.size(); ++r) {
             const RigExecGpuRevisionInput &in = revisions[r];
             const RigExecMoverParameters &p = *in.parameters;
             _Key &key = keys[r];
-            int32_t *op = layout->ops.data() + r * RigExecGpuOpStride;
+            int32_t *op = layout->ops.data() + key.entry * RigExecGpuOpStride;
+            if (key.measures) {
+                int32_t *measure = op - RigExecGpuOpStride;
+                measure[RigExecGpuOpKindField] =
+                    int32_t(RigExecGpuOpKind::SphereWeight);
+                measure[RigExecGpuOpEnvelopeField] = -1;
+                measure[RigExecGpuOpFrameField] = int32_t(frameFloats);
+                measure[RigExecGpuOpAField] = int32_t(layout->staticF.size());
+                measure[RigExecGpuOpCField] = int32_t(key.falloff.size());
+                layout->staticF.insert(layout->staticF.end(),
+                                       key.falloff.begin(), key.falloff.end());
+                frameFloats += 1 + RigExecGpuSphereFloats;
+            }
+            if (key.op == RigExecRevisionOp::DeltaMush)
+                continue;
             op[RigExecGpuOpKindField] = int32_t(key.kind);
             op[RigExecGpuOpFrameField] = int32_t(frameFloats);
             // The envelope, resolved once: -1 at constant full strength.
             std::vector<float> envelope;
-            op[RigExecGpuOpEnvelopeField] = -1;
-            if (!RigExecEnvelopeIsFullStrength(p.weights)) {
+            op[RigExecGpuOpEnvelopeField] =
+                key.measured ? kRigExecGpuMeasuredEnvelope : -1;
+            if (!key.measured && !RigExecEnvelopeIsFullStrength(p.weights)) {
                 if (p.weights.ResolveAll(pointCount, &envelope)) {
                     op[RigExecGpuOpEnvelopeField] =
                         int32_t(layout->staticF.size());
@@ -801,6 +865,8 @@ RigExecGpuDeformTranslation::Translate(
                 blockFloats += 3 * uint32_t(key.controlCount);
                 break;
             }
+            case RigExecGpuOpKind::SphereWeight:
+                break;
             }
             frameFloats += blockFloats;
         }
@@ -825,11 +891,20 @@ RigExecGpuDeformTranslation::Translate(
     return true;
 }
 
+int
+RigExecGpuDeformTranslation::MeasureEntry(size_t r) const
+{
+    return r < _keys.size() && _keys[r].measures ? int(_keys[r].entry) - 1
+                                                 : -1;
+}
+
 bool
 RigExecGpuDeformTranslation::_KeyHolds(const _Key &key,
                                        const RigExecGpuRevisionInput &in)
 {
     const RigExecMoverParameters &p = *in.parameters;
+    if (!key.MeasureHolds(in))
+        return false;
     const bool samePacket = in.weightsObject >= 0 &&
                             key.weightsObject == in.weightsObject &&
                             key.weightsRevision == in.weightsRevision;
@@ -912,7 +987,7 @@ RigExecGpuDeformTranslation::_FillFrame(
             }
             continue;
         }
-        const int32_t *op = L.ops.data() + r * RigExecGpuOpStride;
+        const int32_t *op = L.ops.data() + key.entry * RigExecGpuOpStride;
         float *block = frame->frame.data() + op[RigExecGpuOpFrameField];
         bool applies = in.applies && key.staticOk;
         switch (key.kind) {
@@ -979,8 +1054,19 @@ RigExecGpuDeformTranslation::_FillFrame(
                 block[3 + 3 * j] = delta[2];
             }
             break;
+        case RigExecGpuOpKind::SphereWeight:
+            break;
         }
         block[0] = applies ? 1.0f : 0.0f;
+    }
+    for (size_t r = 0; r < revisions.size(); ++r) {
+        const int entry = MeasureEntry(r);
+        if (entry < 0 || !revisions[r].measures->applies)
+            continue;
+        const int32_t *op = L.ops.data() + size_t(entry) * RigExecGpuOpStride;
+        float *block = frame->frame.data() + op[RigExecGpuOpFrameField];
+        block[0] = 1.0f;
+        _PutSphere(*revisions[r].measures, block + 1);
     }
 }
 
