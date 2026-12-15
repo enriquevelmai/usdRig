@@ -64,6 +64,9 @@ struct RigExecGpuRevisionInput {
     /// skips comparing the weights by value. -1 when not known.
     int weightsObject = -1;
     uint64_t weightsRevision = 0;
+    /// Which influence lists a skin's parameters carry: equal values other
+    /// than 0 hold equal lists, so the steady state compares neither.
+    uint64_t skinRevision = 0;
     /// A sphere weight measured on the points entering this revision, for
     /// the revisions from here on that are `measured`, or null.
     const RigExecGpuSphereWeight *measures = nullptr;

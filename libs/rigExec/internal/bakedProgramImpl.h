@@ -899,6 +899,24 @@ struct RigExecBakedGeomChain {
     std::vector<uint32_t> gpuOpWeights;
     std::vector<RigExecMoverParameters> gpuOpPackets;
     std::vector<std::vector<RigExecBlendChannel>> gpuOpChannels;
+    /// What a member's packet in `gpuOpPackets` holds since an earlier
+    /// frame: the weight packet by object and op value revision (-1 for
+    /// none), and a skin's influence lists, which take a new `skinRevision`
+    /// when they change and are judged once for the sizes in `judged*`.
+    /// `pinned*` are the Build lists they were copied from.
+    struct GpuHeldPacket {
+        int weightsObject = -1;
+        uint64_t weightsRevision = 0;
+        VtIntArray pinnedIndices;
+        VtFloatArray pinnedWeights;
+        uint64_t skinRevision = 0;
+        bool judged = false;
+        bool usable = false;
+        size_t judgedPoints = 0;
+        size_t judgedInfluences = 0;
+        int judgedElementSize = 0;
+    };
+    std::vector<GpuHeldPacket> gpuHeldPackets;
     /// The base version a delta mush member's packet copied its rest points
     /// at, or none while they are authored.
     uint64_t gpuMushRestVersion = ~uint64_t(0);

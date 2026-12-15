@@ -151,6 +151,7 @@ struct RigExecGpuDeformTranslation::_Key {
     // Skin.
     std::vector<int> skinIndices;
     std::vector<float> skinWeights;
+    uint64_t skinRevision = 0;
     int elementSize = 0;
     size_t influenceCount = 0;
     bool fromBase = false;
@@ -594,6 +595,7 @@ RigExecGpuDeformTranslation::Translate(
                            : RigExecGpuOpKind::SkinLinear;
             key.skinIndices = p.skinIndices;
             key.skinWeights = p.skinWeights;
+            key.skinRevision = in.skinRevision;
             key.elementSize = p.skinElementSize;
             key.influenceCount = p.skinTransforms.size();
             key.fromBase = in.fromBase;
@@ -922,9 +924,10 @@ RigExecGpuDeformTranslation::_KeyHolds(const _Key &key,
             key.fromBase != in.fromBase) {
             return false;
         }
-        return key.skinIndices == p.skinIndices &&
-               key.skinWeights == p.skinWeights &&
-               key.elementSize == p.skinElementSize;
+        return key.elementSize == p.skinElementSize &&
+               ((in.skinRevision != 0 && key.skinRevision == in.skinRevision) ||
+                (key.skinIndices == p.skinIndices &&
+                 key.skinWeights == p.skinWeights));
     case RigExecRevisionOp::BlendShape: {
         if (key.channelSizes.size() != in.channels->size())
             return false;

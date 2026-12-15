@@ -1460,6 +1460,64 @@ TestOneGroupChainOnDevice(bool device)
     }
 }
 
+// The weights a chain holds from frame to frame are the stage's: an edit of
+// a skin's, a layered skin's, its mask's or a delta mush's reaches the
+// device on the next frame, and the old ones do when they are put back.
+void
+TestWeightEditsReachTheDevice(bool device)
+{
+    MushRig rig;
+    rig.masked = true;
+    UsdStageRefPtr stage = MakeMushRig(rig);
+    SetEnv("RIGEXEC_GPU_DEFORM", "readback");
+    RigExecRigEvaluator readback(stage, kSkinRig);
+    CHECK(readback.Compile());
+    SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+    RigExecGpuRegisterDeformRunner();
+    const UsdTimeCode time(3.0);
+    const auto agrees = [&](const char *what) {
+        RigExecRigEvaluator cpu(stage, kSkinRig);
+        CHECK(cpu.Compile());
+        const VtVec3fArray a = SheetOf(cpu.Evaluate(time));
+        // An edit may compile the program again, in the mode it finds.
+        SetEnv("RIGEXEC_GPU_DEFORM", "readback");
+        const VtVec3fArray b = SheetOf(readback.Evaluate(time));
+        SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+        CHECK(a.size() == kSheetSide * kSheetSide && b.size() == a.size());
+        float worst = 0.0f;
+        for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+            for (int axis = 0; axis < 3; ++axis)
+                worst = std::max(worst, std::fabs(a[i][axis] - b[i][axis]));
+        if (worst > kTolerance)
+            std::printf("after %s: %.3g\n", what, worst);
+        CHECK(worst <= kTolerance);
+        const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
+        CHECK(chain && chain->gpu && chain->gpuTranslated);
+        if (device)
+            CHECK(chain && chain->gpuLastSerial != 0);
+        return b;
+    };
+    const VtVec3fArray first = agrees("compiling");
+    CHECK(agrees("nothing") == first);
+    for (const auto &[prim, name] :
+         {std::make_pair("/Asset/Rig/Skin", "rigExec:jointWeights"),
+          std::make_pair("/Asset/Rig/Layer", "rigExec:jointWeights"),
+          std::make_pair("/Asset/Rig/Layer", "inputs:mask"),
+          std::make_pair("/Asset/Rig/MushWeights", "rigExec:values")}) {
+        const UsdAttribute attribute =
+            stage->GetPrimAtPath(SdfPath(prim)).GetAttribute(TfToken(name));
+        VtFloatArray authored;
+        CHECK(attribute.Get(&authored) && !authored.empty());
+        VtFloatArray edited = authored;
+        for (float &w : edited)
+            w *= 0.5f;
+        CHECK(attribute.Set(edited));
+        CHECK(agrees(name) != first);
+        CHECK(attribute.Set(authored));
+        CHECK(agrees("undoing it") == first);
+    }
+}
+
 // What the device does not run of a delta mush chain stays on the CPU, bit
 // for bit, with the runner registered: a mask under a mover envelope does
 // not translate, and corner frames, a delta mush with a mover after it or
@@ -1648,6 +1706,7 @@ main()
     TestMushOpChainOnDevice(device);
     TestBaseLayeredSkinOnDevice(device);
     TestOneGroupChainOnDevice(device);
+    TestWeightEditsReachTheDevice(device);
     TestMushChainsOnCpu();
     TestSoftModChainOnDevice(device);
     TestSoftModChainsOnCpu();

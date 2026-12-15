@@ -75,6 +75,65 @@ namespace rigExec {
 
 namespace {
 
+using GpuHeldPacket = RigExecBakedProgramImpl::GeomChain::GpuHeldPacket;
+
+// \p p's weights: the packet of \p revision's weight object, kept where
+// \p held says it is the one \p p has, else \p defaultWeight's.
+void
+TakeWeights(const RigExecBakedProgramImpl &B,
+            const RigExecBakedProgramImpl::GeomRevision &revision,
+            float defaultWeight, RigExecMoverParameters *p, GpuHeldPacket *held)
+{
+    const int object = revision.weightObject;
+    if (object < 0) {
+        held->weightsObject = -1;
+        p->weights = RigExecWeightPacket::Constant(defaultWeight);
+        return;
+    }
+    const int value = revision.weightPacketValue;
+    const bool known = value >= 0 && size_t(value) < B.opAdapter.values.size();
+    const uint64_t moved =
+        known ? B.opAdapter.values[size_t(value)].revision : 0;
+    if (known && held->weightsObject == object &&
+        held->weightsRevision == moved)
+        return;
+    p->weights = B.weightPackets[size_t(object)];
+    held->weightsObject = known ? object : -1;
+    held->weightsRevision = moved;
+}
+
+// A name for influence lists no packet has held before, in any program.
+uint64_t
+NewSkinRevision()
+{
+    static std::atomic<uint64_t> last{0};
+    return ++last;
+}
+
+// Whether the CPU op takes \p p's influence lists over \p pointCount points
+// and as many influences as it has matrices, judged again only when the
+// lists or the counts moved.
+bool
+SkinListsAreUsable(const RigExecMoverParameters &p, size_t pointCount,
+                   GpuHeldPacket *held)
+{
+    const size_t influences = p.skinTransforms.size();
+    if (!held->judged || held->judgedPoints != pointCount ||
+        held->judgedInfluences != influences ||
+        held->judgedElementSize != p.skinElementSize) {
+        held->judged = true;
+        held->judgedElementSize = p.skinElementSize;
+        held->judgedPoints = pointCount;
+        held->judgedInfluences = influences;
+        held->usable = std::all_of(p.skinWeights.begin(), p.skinWeights.end(),
+                                   [](float w) {
+                                       return std::isfinite(w) && w >= 0.0f;
+                                   }) &&
+                       RigExecSkinLayoutIsUsable(p, pointCount);
+    }
+    return held->usable;
+}
+
 // An op skin member as the translation reads it: the layout and weights
 // Build pinned, the influence matrices its chain head resolved and the
 // packet its weighting names. False where the CPU op would fail its frame:
@@ -83,7 +142,7 @@ bool
 OpSkinPacket(const RigExecBakedProgramImpl &B,
              const RigExecBakedProgramImpl::GeomRevision &revision,
              uint32_t node, size_t pointCount, RigExecMoverParameters *p,
-             bool *applies)
+             GpuHeldPacket *held, bool *applies)
 {
     RigExecBakedOpMember member;
     if (!RigExecBakedReadOpMember(B, node, true, &member, &p->skinTransforms))
@@ -93,23 +152,24 @@ OpSkinPacket(const RigExecBakedProgramImpl &B,
                             : RigExecBakedGeometryTokens->classicLinear;
     p->skinTopology.reset();
     p->skinElementSize = revision.partitionElementSize;
-    if (p->skinIndices.size() != revision.partitionIndices.size())
+    if (held->skinRevision == 0 ||
+        !held->pinnedIndices.IsIdentical(revision.partitionIndices) ||
+        !held->pinnedWeights.IsIdentical(revision.opSkinWeights)) {
+        held->pinnedIndices = revision.partitionIndices;
+        held->pinnedWeights = revision.opSkinWeights;
         p->skinIndices.assign(revision.partitionIndices.cbegin(),
                               revision.partitionIndices.cend());
-    if (p->skinWeights.size() != revision.opSkinWeights.size())
         p->skinWeights.assign(revision.opSkinWeights.cbegin(),
                               revision.opSkinWeights.cend());
-    p->weights = revision.weightObject >= 0
-                     ? B.weightPackets[size_t(revision.weightObject)]
-                     : RigExecWeightPacket::Constant(member.defaultWeight);
+        held->skinRevision = NewSkinRevision();
+        held->judged = false;
+    }
+    TakeWeights(B, revision, member.defaultWeight, p, held);
     *applies = member.enabled;
-    for (const float w : p->skinWeights)
-        if (!std::isfinite(w) || w < 0.0f)
-            return false;
     return p->weights.valid &&
            RigExecSkinTransformsAreUsable(p->skinTransforms.data(),
                                           p->skinTransforms.size()) &&
-           RigExecSkinLayoutIsUsable(*p, pointCount);
+           SkinListsAreUsable(*p, pointCount, held);
 }
 
 // An op blend member as the translation reads it: the samples Build fixed,
@@ -120,7 +180,8 @@ bool
 OpBlendPacket(const RigExecBakedProgramImpl &B,
               const RigExecBakedProgramImpl::GeomRevision &revision,
               uint32_t node, size_t pointCount, RigExecMoverParameters *p,
-              std::vector<RigExecBlendChannel> *channels, bool *applies)
+              std::vector<RigExecBlendChannel> *channels, GpuHeldPacket *held,
+              bool *applies)
 {
     RigExecBakedOpMember member;
     if (!RigExecBakedReadOpMember(B, node, false, &member, nullptr) ||
@@ -142,9 +203,7 @@ OpBlendPacket(const RigExecBakedProgramImpl &B,
         (*channels)[ch].weight = member.weights[ch];
     }
     p->blendSurfaceFrame = false;
-    p->weights = revision.weightObject >= 0
-                     ? B.weightPackets[size_t(revision.weightObject)]
-                     : RigExecWeightPacket::Constant(member.defaultWeight);
+    TakeWeights(B, revision, member.defaultWeight, p, held);
     *applies = member.enabled;
     return p->weights.valid &&
            RigExecBlendChannelsAreUsable(*channels, pointCount);
@@ -167,16 +226,14 @@ bool
 MoverEnvelope(const RigExecBakedProgramImpl &B,
               const RigExecBakedProgramImpl::GeomRevision &revision,
               uint32_t node, const RigExecPortHandle &enabledPort,
-              const RigExecPortHandle &defaultPort,
-              RigExecWeightPacket *weights, bool *applies)
+              const RigExecPortHandle &defaultPort, RigExecMoverParameters *p,
+              GpuHeldPacket *held, bool *applies)
 {
     const uint8_t *enabled = LookedUp<uint8_t>(B, node, enabledPort);
     const float *weight = LookedUp<float>(B, node, defaultPort);
     *applies = !enabled || *enabled != 0;
-    *weights = revision.weightObject >= 0
-                   ? B.weightPackets[size_t(revision.weightObject)]
-                   : RigExecWeightPacket::Constant(weight ? *weight : 1.0f);
-    return weights->valid;
+    TakeWeights(B, revision, weight ? *weight : 1.0f, p, held);
+    return p->weights.valid;
 }
 
 // A layered skin (GeomRevision::opLayeredSkin) as a skin of the program,
@@ -191,7 +248,8 @@ bool
 OpLayeredSkinPacket(const RigExecBakedProgramImpl &B,
                     const RigExecBakedProgramImpl::GeomRevision &revision,
                     uint32_t candidate, uint32_t node, size_t pointCount,
-                    RigExecMoverParameters *p, bool *applies)
+                    RigExecMoverParameters *p, GpuHeldPacket *held,
+                    bool *applies)
 {
     using rigExecStd::Mat4r;
     using rigExecStd::RigExecArray;
@@ -203,12 +261,7 @@ OpLayeredSkinPacket(const RigExecBakedProgramImpl &B,
         B, candidate, rigExecOps::LayeredSkinWeights());
     const auto *mask = LookedUp<RigExecArray<float>>(
         B, candidate, rigExecOps::LayeredSkinMask());
-    if (!transforms || !indices || !weights || !mask ||
-        !RigExecLayeredSkinAccepts(transforms->Data(), transforms->Size(),
-                                   indices->Data(), indices->Size(),
-                                   weights->Data(), weights->Size(),
-                                   revision.opLayeredSkinElementSize,
-                                   mask->Data(), mask->Size(), pointCount))
+    if (!transforms || !indices || !weights || !mask)
         return false;
     p->skinTransforms.resize(transforms->Size());
     for (size_t t = 0; t < transforms->Size(); ++t)
@@ -220,20 +273,39 @@ OpLayeredSkinPacket(const RigExecBakedProgramImpl &B,
                             : RigExecBakedGeometryTokens->classicLinear;
     p->skinTopology.reset();
     p->skinElementSize = revision.opLayeredSkinElementSize;
-    // Looked up, not pinned: copied only when they moved.
-    if (p->skinIndices.size() != indices->Size() ||
-        !std::equal(p->skinIndices.begin(), p->skinIndices.end(),
-                    indices->Data()))
+    // Looked up, not pinned: copied, and judged, only when they moved.
+    if (held->skinRevision == 0 || p->skinIndices.size() != indices->Size() ||
+        p->skinWeights.size() != weights->Size() ||
+        std::memcmp(p->skinIndices.data(), indices->Data(),
+                    indices->Size() * sizeof(int)) != 0 ||
+        std::memcmp(p->skinWeights.data(), weights->Data(),
+                    weights->Size() * sizeof(float)) != 0) {
         p->skinIndices.assign(indices->Data(),
                               indices->Data() + indices->Size());
-    if (p->skinWeights.size() != weights->Size() ||
-        std::memcmp(p->skinWeights.data(), weights->Data(),
-                    weights->Size() * sizeof(float)) != 0)
         p->skinWeights.assign(weights->Data(),
                               weights->Data() + weights->Size());
+        held->skinRevision = NewSkinRevision();
+        held->judged = false;
+    }
+    if (!held->judged || held->judgedPoints != pointCount ||
+        held->judgedInfluences != transforms->Size() ||
+        held->judgedElementSize != p->skinElementSize) {
+        // The matrices and the mask are each frame's.
+        held->usable = RigExecLayeredSkinAccepts(
+            transforms->Data(), transforms->Size(), indices->Data(),
+            indices->Size(), weights->Data(), weights->Size(),
+            revision.opLayeredSkinElementSize, mask->Data(), mask->Size(),
+            pointCount);
+        held->judged = held->usable;
+        held->judgedElementSize = p->skinElementSize;
+        held->judgedPoints = pointCount;
+        held->judgedInfluences = transforms->Size();
+    }
+    if (!held->usable ||
+        !RigExecLayeredSkinAcceptsMask(mask->Data(), mask->Size(), pointCount))
+        return false;
     if (!MoverEnvelope(B, revision, node, rigExecOps::MoverBlendEnabled(),
-                       rigExecOps::MoverBlendDefaultWeight(), &p->weights,
-                       applies))
+                       rigExecOps::MoverBlendDefaultWeight(), p, held, applies))
         return false;
     if (mask->Size() != 0) {
         if (!RigExecEnvelopeIsFullStrength(p->weights))
@@ -244,6 +316,7 @@ OpLayeredSkinPacket(const RigExecBakedProgramImpl &B,
         masked.values.assign(mask->Data(), mask->Data() + mask->Size());
         masked.valid = true;
         p->weights = std::move(masked);
+        held->weightsObject = -1;
     }
     return RigExecSkinTransformsAreUsable(p->skinTransforms.data(),
                                           p->skinTransforms.size());
@@ -261,7 +334,7 @@ OpMushPacket(const RigExecBakedProgramImpl &B,
              const RigExecBakedProgramImpl::GeomChain &chain,
              const RigExecBakedProgramImpl::GeomRevision &revision,
              uint32_t node, size_t pointCount, RigExecMoverParameters *p,
-             uint64_t *restVersion, bool *applies)
+             uint64_t *restVersion, GpuHeldPacket *held, bool *applies)
 {
     namespace op = rigExecOps;
     using rigExecStd::Mat4r;
@@ -332,7 +405,7 @@ OpMushPacket(const RigExecBakedProgramImpl &B,
         *restVersion = chain.baseVersion;
     }
     if (!MoverEnvelope(B, revision, node, op::DeltaMushEnabled(),
-                       op::DeltaMushDefaultWeight(), &p->weights, applies))
+                       op::DeltaMushDefaultWeight(), p, held, applies))
         return false;
     // A group the revision does not write passes through, which the passes
     // get from zero weights; weights that reach one fail the op.
@@ -500,6 +573,7 @@ TranslateGpuOpChain(RigExecBakedProgramImpl &B,
     const size_t count = chain->revisions.size();
     chain->gpuOpPackets.resize(count);
     chain->gpuOpChannels.resize(count);
+    chain->gpuHeldPackets.resize(count);
     std::vector<RigExecGpuRevisionInput> inputs(count);
     std::vector<RigExecGpuSphereWeight> spheres(count);
     bool ok = chain->gpuOpNodes.size() == count;
@@ -521,22 +595,25 @@ TranslateGpuOpChain(RigExecBakedProgramImpl &B,
         RigExecGpuRevisionInput &in = inputs[r];
         in.op = revision.op;
         in.parameters = &chain->gpuOpPackets[r];
+        GpuHeldPacket *held = &chain->gpuHeldPackets[r];
         if (revision.op == RigExecRevisionOp::Skin) {
             ok = OpSkinPacket(B, revision, chain->gpuOpNodes[r],
                               chain->lastBase.size(), &chain->gpuOpPackets[r],
-                              &in.applies);
+                              held, &in.applies);
+            in.skinRevision = held->skinRevision;
         } else if (revision.opLayeredSkin) {
             in.op = RigExecRevisionOp::Skin;
             in.fromBase = revision.opLayeredSkinFromBase;
             ok = r < chain->gpuOpCandidates.size() &&
-                 OpLayeredSkinPacket(B, revision, chain->gpuOpCandidates[r],
-                                     chain->gpuOpNodes[r],
-                                     chain->lastBase.size(),
-                                     &chain->gpuOpPackets[r], &in.applies);
+                 OpLayeredSkinPacket(
+                     B, revision, chain->gpuOpCandidates[r],
+                     chain->gpuOpNodes[r], chain->lastBase.size(),
+                     &chain->gpuOpPackets[r], held, &in.applies);
+            in.skinRevision = held->skinRevision;
         } else if (revision.op == RigExecRevisionOp::DeltaMush) {
             ok = OpMushPacket(B, *chain, revision, chain->gpuOpNodes[r],
                               chain->lastBase.size(), &chain->gpuOpPackets[r],
-                              &chain->gpuMushRestVersion, &in.applies);
+                              &chain->gpuMushRestVersion, held, &in.applies);
         } else if (revision.op == RigExecRevisionOp::Matrix) {
             in.measured = true;
             ok = OpMatrixPacket(B, revision, chain->gpuOpCandidates[r],
@@ -546,7 +623,7 @@ TranslateGpuOpChain(RigExecBakedProgramImpl &B,
             in.channels = &chain->gpuOpChannels[r];
             ok = OpBlendPacket(B, revision, chain->gpuOpNodes[r],
                                chain->lastBase.size(), &chain->gpuOpPackets[r],
-                               &chain->gpuOpChannels[r], &in.applies);
+                               &chain->gpuOpChannels[r], held, &in.applies);
         }
         if (ok && chain->gpuOpWeights[r] != kRigExecInvalidIndex) {
             const uint32_t node = chain->gpuOpWeights[r];
@@ -561,13 +638,9 @@ TranslateGpuOpChain(RigExecBakedProgramImpl &B,
         }
         if (in.measured) {
             spheres[measured].applies = spheres[measured].applies || in.applies;
-        } else if (revision.weightObject >= 0 &&
-                   revision.weightPacketValue >= 0 &&
-                   size_t(revision.weightPacketValue) <
-                       B.opAdapter.values.size()) {
-            in.weightsObject = revision.weightObject;
-            in.weightsRevision =
-                B.opAdapter.values[size_t(revision.weightPacketValue)].revision;
+        } else {
+            in.weightsObject = held->weightsObject;
+            in.weightsRevision = held->weightsRevision;
         }
         if (!ok)
             chain->gpuRefusal =
