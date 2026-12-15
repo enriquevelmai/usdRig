@@ -2,7 +2,9 @@
 #define RIGEXEC_MATH_DELTA_MUSH_SETTINGS_H
 
 #include "borrowedSpan.h"
+#include "rigExecMath/real.h"
 
+#include <cmath>
 #include <string_view>
 #include <vector>
 
@@ -119,6 +121,37 @@ struct RigExecDeltaMushSettingsView {
         return inwardConstraint != 0 || outwardConstraint != 0;
     }
 };
+
+namespace deltaMushDetail {
+// Whether the constraints are finite and in [0, 1].
+template <class Settings>
+bool
+ConstraintsInRange(const Settings &settings)
+{
+    for (float c : {settings.inwardConstraint, settings.outwardConstraint}) {
+        if (!std::isfinite(c) || c < 0 || c > 1)
+            return false;
+    }
+    return true;
+}
+
+// Whether the constraints are in range and, when they hold anything, the
+// smoothing is a uniform average (simple, or rest-weighted with no distance
+// weight): the length-weighted step is not held, and a held step under a
+// distance weight has no reference to compare with. Any frame transport
+// goes: the normal is the corner triangles', whatever carries the detail.
+template <class Settings>
+bool
+ConstraintsValid(const Settings &settings, RigExecReal distanceWeight)
+{
+    if (!ConstraintsInRange(settings))
+        return false;
+    return !settings.Constrains() ||
+           settings.smoothing == RigExecDeltaMushSmoothing::Simple ||
+           (settings.smoothing == RigExecDeltaMushSmoothing::Rest &&
+            distanceWeight == 0);
+}
+} // namespace deltaMushDetail
 
 } // namespace rigExec
 #endif

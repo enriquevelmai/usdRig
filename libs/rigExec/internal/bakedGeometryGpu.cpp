@@ -262,64 +262,37 @@ OpMushPacket(const RigExecBakedProgramImpl &B,
     using rigExecStd::Mat4r;
     using rigExecStd::RigExecArray;
     using rigExecStd::Vec3f;
-    const op::DeltaMushPayload payload;
-    const auto value = [&B, node](const RigExecPortHandle &port,
-                                  float fallback) {
-        const float *fed = LookedUp<float>(B, node, port);
-        return fed ? *fed : fallback;
+    const auto fed = [&B, node](const RigExecPortHandle &port) {
+        return RigExecBakedOpLookedUp(B, node, port);
     };
-    const auto flag = [&B, node](const RigExecPortHandle &port, bool fallback) {
-        const uint8_t *fed = LookedUp<uint8_t>(B, node, port);
-        return fed ? *fed != 0 : fallback;
-    };
-    const auto ints = [&B, node](const RigExecPortHandle &port,
-                                 const VtIntArray &pinned,
-                                 std::vector<int> *out) {
-        const auto *fed = LookedUp<RigExecArray<int32_t>>(B, node, port);
-        const int *data = fed ? fed->Data() : pinned.cdata();
-        const size_t size = fed ? fed->Size() : pinned.size();
+    const auto ints = [&fed](const RigExecPortHandle &port,
+                             const VtIntArray &pinned, std::vector<int> *out) {
+        const auto *looked =
+            static_cast<const RigExecArray<int32_t> *>(fed(port));
+        const int *data = looked ? looked->Data() : pinned.cdata();
+        const size_t size = looked ? looked->Size() : pinned.size();
         if (out->size() != size || !std::equal(out->begin(), out->end(), data))
             out->assign(data, data + size);
     };
-    const int32_t *iterations =
-        LookedUp<int32_t>(B, node, op::DeltaMushIterations());
-    p->mushIterations = iterations ? *iterations : revision.opMushIterations;
-    p->mushStep = value(op::DeltaMushStep(), float(payload.step));
-    p->mushPinBorders = flag(op::DeltaMushPinBorders(), payload.pinBorders);
-    p->mushDistanceWeight =
-        value(op::DeltaMushDistanceWeight(), float(payload.distanceWeight));
-    p->mushDisplacement =
-        value(op::DeltaMushDisplacement(), float(payload.displacement));
+    // The op's own resolution, over the lists the packet held last frame.
+    op::DeltaMushPayload mush;
+    mush.iterations = revision.opMushIterations;
+    mush.settings.smoothWeights = std::move(p->mushSettings.smoothWeights);
+    mush.settings.edges = std::move(p->mushSettings.edges);
+    mush.settings.leftHanded = revision.binding.normalsLeftHanded;
+    if (!fed(op::DeltaMushSmoothWeights()))
+        mush.settings.smoothWeights.clear();
+    const char *why = nullptr;
+    const bool resolved = op::ResolveDeltaMush(fed, &mush, &why);
+    p->mushIterations = mush.iterations;
+    p->mushStep = float(mush.step);
+    p->mushPinBorders = mush.pinBorders;
+    p->mushDistanceWeight = float(mush.distanceWeight);
+    p->mushDisplacement = float(mush.displacement);
     RigExecDeltaMushSettings &settings = p->mushSettings;
-    const int32_t *smoothing =
-        LookedUp<int32_t>(B, node, op::DeltaMushSmoothing());
-    const int32_t *transport =
-        LookedUp<int32_t>(B, node, op::DeltaMushFrameTransport());
-    if ((smoothing &&
-         (*smoothing < 0 ||
-          *smoothing > int32_t(RigExecDeltaMushSmoothing::LengthWeighted))) ||
-        (transport &&
-         (*transport < 0 ||
-          *transport > int32_t(RigExecDeltaMushFrameTransport::Triangle))))
+    settings = std::move(mush.settings);
+    if (!resolved)
         return false;
-    settings.smoothing = smoothing ? RigExecDeltaMushSmoothing(*smoothing)
-                                   : payload.settings.smoothing;
-    settings.frameTransport = transport
-                                  ? RigExecDeltaMushFrameTransport(*transport)
-                                  : payload.settings.frameTransport;
-    settings.onlySmooth =
-        flag(op::DeltaMushOnlySmooth(), payload.settings.onlySmooth);
-    settings.inwardConstraint = value(op::DeltaMushInwardConstraint(),
-                                      payload.settings.inwardConstraint);
-    settings.outwardConstraint = value(op::DeltaMushOutwardConstraint(),
-                                       payload.settings.outwardConstraint);
-    settings.leftHanded = revision.binding.normalsLeftHanded;
-    const auto *smoothWeights =
-        LookedUp<RigExecArray<float>>(B, node, op::DeltaMushSmoothWeights());
-    settings.smoothWeights.assign(
-        smoothWeights ? smoothWeights->Data() : nullptr,
-        smoothWeights ? smoothWeights->Data() + smoothWeights->Size()
-                      : nullptr);
     ints(op::DeltaMushEdges(), revision.opMushEdges, &settings.edges);
     ints(op::DeltaMushCounts(), revision.opMushCounts, &p->topologyCounts);
     ints(op::DeltaMushIndices(), revision.opMushIndices, &p->topologyIndices);

@@ -188,73 +188,42 @@ Validate(const rigExec::RigExecOpCheck &check, std::string *error)
                         "DeltaMush", error);
 }
 
-template <class T>
-T
-FedOr(const RigExecOpIo &io, const RigExecPortHandle &port, T fallback)
-{
-    const T *value = In<T>(io, port);
-    return value ? *value : fallback;
-}
-
 /// Instance \p k's settings: each input that is fed, else its payload.
 bool
 SettingsOf(const rigExec::RigExecOpBatch &batch, size_t k,
            const RigExecOpIo &io, MushSettings *out, std::string *error)
 {
-    const MushInstance p = PayloadAt(batch, k);
-    out->iterations = FedOr<int32_t>(io, DeltaMushIterations(), p.iterations);
-    const float *step = In<float>(io, DeltaMushStep());
-    out->step = step ? rigExec::RigExecReal(*step) : p.step;
-    const uint8_t *pin = In<uint8_t>(io, DeltaMushPinBorders());
-    out->pinBorders = pin ? *pin != 0 : p.pinBorders;
-    const float *distance = In<float>(io, DeltaMushDistanceWeight());
-    out->distanceWeight =
-        distance ? rigExec::RigExecReal(*distance) : p.distanceWeight;
-    const float *displacement = In<float>(io, DeltaMushDisplacement());
-    out->displacement =
-        displacement ? rigExec::RigExecReal(*displacement) : p.displacement;
-    rigExec::RigExecDeltaMushSettings &s = out->settings;
-    const int32_t smoothing =
-        FedOr<int32_t>(io, DeltaMushSmoothing(), int32_t(p.settings.smoothing));
-    const int32_t transport = FedOr<int32_t>(
-        io, DeltaMushFrameTransport(), int32_t(p.settings.frameTransport));
-    if (smoothing < 0 ||
-        smoothing > int32_t(rigExec::RigExecDeltaMushSmoothing::LengthWeighted))
-        return Fail(error, "DeltaMush", "inputs:smoothing names no smoothing");
-    if (transport < 0 ||
-        transport > int32_t(rigExec::RigExecDeltaMushFrameTransport::Triangle))
-        return Fail(error, "DeltaMush",
-                    "inputs:frameTransport names no frame transport");
-    s.smoothing = rigExec::RigExecDeltaMushSmoothing(smoothing);
-    s.frameTransport = rigExec::RigExecDeltaMushFrameTransport(transport);
-    if (const auto *weights =
-            In<RigExecArray<float>>(io, DeltaMushSmoothWeights()))
-        s.smoothWeights = ToVector(*weights);
-    else
-        s.smoothWeights.assign(p.settings.smoothWeights.begin(),
-                               p.settings.smoothWeights.end());
-    if (const auto *edges = In<RigExecArray<int32_t>>(io, DeltaMushEdges()))
-        s.edges = ToVector(*edges);
-    else
-        s.edges.assign(p.settings.edges.begin(), p.settings.edges.end());
-    const uint8_t *only = In<uint8_t>(io, DeltaMushOnlySmooth());
-    s.onlySmooth = only ? *only != 0 : p.settings.onlySmooth;
-    s.inwardConstraint = FedOr<float>(io, DeltaMushInwardConstraint(),
-                                      p.settings.inwardConstraint);
-    s.outwardConstraint = FedOr<float>(io, DeltaMushOutwardConstraint(),
-                                       p.settings.outwardConstraint);
-    s.leftHanded = p.settings.leftHanded;
-    if (!rigExec::deltaMushDetail::ConstraintsInRange(s))
-        return Fail(error, "DeltaMush",
-                    "inputs:inwardConstraint or inputs:outwardConstraint "
-                    "is not finite or outside [0, 1]");
-    if (!rigExec::deltaMushDetail::ConstraintsValid(s, out->distanceWeight))
-        return Fail(error, "DeltaMush",
-                    "inputs:inwardConstraint and inputs:outwardConstraint "
-                    "are not held by lengthWeighted smoothing and are "
-                    "unverified with a distanceWeight: use simple smoothing, "
-                    "or rest smoothing with no distanceWeight");
-    return true;
+    const MushInstance instance = PayloadAt(batch, k);
+    const auto fed = [&io](const RigExecPortHandle &port) {
+        return io.inputs[port.Index()];
+    };
+    DeltaMushPayload p;
+    p.iterations = instance.iterations;
+    p.step = instance.step;
+    p.pinBorders = instance.pinBorders;
+    p.distanceWeight = instance.distanceWeight;
+    p.displacement = instance.displacement;
+    p.settings.smoothing = instance.settings.smoothing;
+    p.settings.frameTransport = instance.settings.frameTransport;
+    p.settings.onlySmooth = instance.settings.onlySmooth;
+    p.settings.inwardConstraint = instance.settings.inwardConstraint;
+    p.settings.outwardConstraint = instance.settings.outwardConstraint;
+    p.settings.leftHanded = instance.settings.leftHanded;
+    if (!fed(DeltaMushSmoothWeights()))
+        p.settings.smoothWeights.assign(instance.settings.smoothWeights.begin(),
+                                        instance.settings.smoothWeights.end());
+    if (!fed(DeltaMushEdges()))
+        p.settings.edges.assign(instance.settings.edges.begin(),
+                                instance.settings.edges.end());
+    const char *why = nullptr;
+    const bool resolved = ResolveDeltaMush(fed, &p, &why);
+    out->iterations = p.iterations;
+    out->step = p.step;
+    out->pinBorders = p.pinBorders;
+    out->distanceWeight = p.distanceWeight;
+    out->displacement = p.displacement;
+    out->settings = std::move(p.settings);
+    return resolved || Fail(error, "DeltaMush", why);
 }
 
 /// The region the ranges read under \p settings, the ones the node runs
