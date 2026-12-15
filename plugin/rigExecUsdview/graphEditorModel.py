@@ -1085,8 +1085,8 @@ class GraphEditorModel(object):
         survivors = self._SurvivingKeys(times)
         if not applied:
             if not self._refused:       # the edit hook said why already
-                self._notify("Nothing deleted: those keys come from a "
-                             "weaker layer, not the edit target.")
+                self._notify("Nothing deleted: those keys come from "
+                             "another layer, not the edit target.")
             return False
         self._selection = set()
         self._syncWidgets()

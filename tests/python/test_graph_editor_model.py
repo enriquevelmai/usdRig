@@ -630,6 +630,70 @@ def TestDeleteWeakerCurve():
            "the spline is cleared and no value is authored in its place")
 
 
+def TestDeleteLayerOrder():
+    """Deleting every key holds the value only from a layer stronger than
+    the one with the keys, sublayers included; from a weaker one it
+    authors nothing and says so."""
+    points = ((1001.0, 0.0), (1024.0, 5.0), (1048.0, 2.0))
+    samples = ((1001.0, 0.0), (1021.0, 4.0))
+    path = Sdf.Path("/Scope/Ctrl.tx")
+
+    def Layers():
+        """A stage over two sublayers: session, root, strong, weak."""
+        stage = Usd.Stage.CreateInMemory()
+        strong = Sdf.Layer.CreateAnonymous("strong.usda")
+        weak = Sdf.Layer.CreateAnonymous("weak.usda")
+        stage.GetRootLayer().subLayerPaths = [strong.identifier,
+                                              weak.identifier]
+        return stage, dict(session=stage.GetSessionLayer(),
+                           root=stage.GetRootLayer(),
+                           strong=strong, weak=weak)
+
+    def DeleteAll(sampled, keyed, edited):
+        stage, layers = Layers()
+        stage.SetEditTarget(stage.GetEditTargetForLocalLayer(layers[keyed]))
+        attr = stage.DefinePrim("/Scope/Ctrl").CreateAttribute(
+            "tx", Sdf.ValueTypeNames.Double)
+        if sampled:
+            for time, value in samples:
+                attr.Set(value, time)
+        else:
+            attr.SetSpline(_Spline(points))
+        stage.SetEditTarget(stage.GetEditTargetForLocalLayer(layers[edited]))
+        host = _Host(stage, _Refs("tx"), frame=1011.0)
+        model = host.model()
+        model.RefreshCurves()
+        before = layers[edited].ExportToString()
+        held = attr.Get(1011.0)
+        model.SelectKeys([("Ctrl.tx", time)
+                          for time, _ in (samples if sampled else points)])
+        deleted = model.DeleteSelectedKeys()
+        unchanged = layers[edited].ExportToString() == before
+        return attr, host, deleted, unchanged, held
+
+    for sampled in (False, True):
+        for keyed, edited in (("root", "session"), ("strong", "session"),
+                              ("strong", "root"), ("weak", "strong")):
+            attr, host, deleted, _, held = DeleteAll(sampled, keyed, edited)
+            _Check(deleted is True and host.notices == []
+                   and not attr.HasSpline() and not gm.IsSampledCurve(attr)
+                   and _Close(attr.Get(1001.0), held),
+                   "%s over %s holds the value: %s"
+                   % (edited, keyed, host.notices))
+        for keyed, edited in (("session", "root"), ("session", "strong"),
+                              ("root", "strong"), ("strong", "weak")):
+            attr, host, deleted, unchanged, _ = DeleteAll(sampled, keyed,
+                                                          edited)
+            _Check(deleted is False and unchanged
+                   and not host.stack.CanUndo(),
+                   "%s under %s authors nothing" % (edited, keyed))
+            _Check(host.notices == ["Nothing deleted: those keys come from "
+                                    "another layer, not the edit target."],
+                   "and says so: %s" % host.notices)
+            _Check(gm.IsSampledCurve(attr) if sampled else attr.HasSpline(),
+                   "the curve still plays")
+
+
 def main():
     groups = [
         ("cancel versus commit", TestCancelVsCommit),
@@ -637,6 +701,7 @@ def main():
         ("tangent break/unify", TestTangentBreakUnify),
         ("host takeover", TestHostTakeover),
         ("delete a weaker curve", TestDeleteWeakerCurve),
+        ("delete across layer order", TestDeleteLayerOrder),
     ]
     for name, fn in groups:
         fn()
