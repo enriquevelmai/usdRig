@@ -2742,6 +2742,33 @@ RigExecBakedReadOpMember(const RigExecBakedProgramImpl &B, uint32_t node,
     return found;
 }
 
+const void *
+RigExecBakedOpLookedUp(const RigExecBakedProgramImpl &B, uint32_t node,
+                       const RigExecPortHandle &port)
+{
+    if (!B.opProgram || !B.opState)
+        return nullptr;
+    const eval::OpStepLayout &layout = B.opProgram->layout;
+    if (node >= layout.lookupsOf.size())
+        return nullptr;
+    for (const uint32_t i : layout.lookupsOf[node]) {
+        if (layout.hostInputs[i].port != port.Index())
+            continue;
+        const eval::OpPortValue *value = B.opState->lookedUp[i].get();
+        return value ? value->Value() : nullptr;
+    }
+    return nullptr;
+}
+
+bool
+RigExecBakedOpNodeRuns(const RigExecBakedProgramImpl &B, uint32_t node,
+                       const RigExecOpHandle &op)
+{
+    return B.opProgram && node < B.opProgram->layout.nodes.size() &&
+           B.opProgram->layout.nodes[node].op ==
+               RigExecRegistry::Get().Op(op).desc;
+}
+
 bool
 RigExecBakedDeltaBase(const RigExecBakedProgramImpl &B, size_t k,
                       RrMat4r *matrix, bool *ok)

@@ -257,12 +257,14 @@ WirePacket(const RigExecWeightPacket &weights, bool sparseBinds)
 
 /// Runs \p revisions through the CPU kernels and through the translated
 /// program, and returns the worst coordinate difference (or a large number
-/// where either path refused).
+/// where either path refused). The points entering are \p base, or a random
+/// cloud.
 float
 Compare(const std::vector<Revision> &revisions,
-        RigExecGpuDeformTranslation *translation, bool expectApplies = true)
+        RigExecGpuDeformTranslation *translation, bool expectApplies = true,
+        const std::vector<GfVec3f> *base = nullptr)
 {
-    const std::vector<GfVec3f> mesh = Mesh();
+    const std::vector<GfVec3f> mesh = base ? *base : Mesh();
     std::vector<GfVec3f> cpu = mesh;
     std::vector<RigExecGpuRevisionInput> inputs;
     for (const Revision &r : revisions) {
@@ -290,7 +292,7 @@ Compare(const std::vector<Revision> &revisions,
         return 1e9f;
     }
     std::vector<float> judge = Flat(mesh);
-    if (!RigExecRunGpuDeformProgram(frame, judge.data(), 0, kPoints))
+    if (!RigExecRunGpuDeformChain(frame, judge.data()))
         return 1e9f;
     float error = MaxError(cpu, judge);
     if (RigExecGpuDeviceAvailable(nullptr)) {
@@ -322,6 +324,78 @@ CompareOne(RigExecRevisionOp op, const RigExecMoverParameters &packet,
 {
     RigExecGpuDeformTranslation translation;
     return Compare({{op, packet, channels}}, &translation);
+}
+
+// A bumpy sheet of kPoints points, in quads: a surface a delta mush has
+// frames on, which a random cloud is not.
+constexpr size_t kSheetColumns = 50;
+
+std::vector<GfVec3f>
+Sheet()
+{
+    std::vector<GfVec3f> points(kPoints);
+    for (size_t i = 0; i < kPoints; ++i) {
+        const float x = float(i % kSheetColumns), y = float(i / kSheetColumns);
+        points[i] = GfVec3f(x + Uniform(-0.2f, 0.2f), y + Uniform(-0.2f, 0.2f),
+                            1.5f * std::sin(0.6f * x) * std::cos(0.4f * y) +
+                                Uniform(-0.25f, 0.25f));
+    }
+    return points;
+}
+
+void
+SheetFaces(std::vector<int> *counts, std::vector<int> *indices)
+{
+    const int columns = int(kSheetColumns), rows = int(kPoints / kSheetColumns);
+    for (int r = 0; r + 1 < rows; ++r)
+        for (int c = 0; c + 1 < columns; ++c) {
+            const int a = r * columns + c;
+            counts->push_back(4);
+            indices->insert(indices->end(),
+                            {a, a + 1, a + columns + 1, a + columns});
+        }
+}
+
+// A skin that bends the sheet between two frames, its weights falling off
+// along x.
+RigExecMoverParameters
+SheetSkinPacket()
+{
+    RigExecMoverParameters p;
+    p.kind = TfToken("skin");
+    p.valid = true;
+    p.skinningMethod = TfToken("classicLinear");
+    p.skinElementSize = 2;
+    p.weights = FullStrength();
+    GfMatrix4d bent(1.0);
+    bent.SetRotate(GfRotation(GfVec3d(0, 1, 0), 35.0));
+    bent.SetTranslateOnly(GfVec3d(3, -2, 5));
+    p.skinTransforms = {GfMatrix4d(1.0), bent};
+    for (size_t i = 0; i < kPoints; ++i) {
+        const float w = float(i % kSheetColumns) / float(kSheetColumns - 1);
+        p.skinIndices.insert(p.skinIndices.end(), {0, 1});
+        p.skinWeights.insert(p.skinWeights.end(), {1.0f - w, w});
+    }
+    return p;
+}
+
+RigExecMoverParameters
+MushPacket(const std::vector<GfVec3f> &rest,
+           RigExecDeltaMushSmoothing smoothing,
+           RigExecDeltaMushFrameTransport transport,
+           const RigExecWeightPacket &weights)
+{
+    RigExecMoverParameters p;
+    p.kind = TfToken("deltaMush");
+    p.valid = true;
+    p.restPoints = rest;
+    SheetFaces(&p.topologyCounts, &p.topologyIndices);
+    p.mushIterations = 12;
+    p.mushStep = 0.45f;
+    p.mushSettings.smoothing = smoothing;
+    p.mushSettings.frameTransport = transport;
+    p.weights = weights;
+    return p;
 }
 
 void
@@ -671,6 +745,270 @@ TestUncoveredChainsRunOnCpu()
     }
 }
 
+const SdfPath kSheetPointsPath("/Asset/Geom/Sheet.points");
+constexpr size_t kSheetSide = 60;
+
+struct MushRig {
+    const char *frameTransport = "triangle";
+    // A mask on the layered skin, and the weight of its mover envelope.
+    bool masked = false;
+    float layerWeight = 1.0f;
+    // The delta mush before the skins, not after them.
+    bool mushFirst = false;
+};
+
+// A bumpy sheet skinned by one control, skinned again by a layered skin of
+// the other, then delta mushed under painted weights: a chain of op members
+// cut into vertex groups that ends in a delta mush.
+UsdStageRefPtr
+MakeMushRig(const MushRig &rig)
+{
+    UsdStageRefPtr stage = UsdStage::CreateInMemory();
+    stage->DefinePrim(SdfPath("/Asset"), TfToken("Scope"));
+    stage->DefinePrim(kSkinRig, TfToken("RigExecRoot"));
+    const UsdPrim alongX = stage->DefinePrim(SdfPath("/Asset/Rig/AlongX"),
+                                             TfToken("RigExecControl"));
+    const UsdPrim alongY = stage->DefinePrim(SdfPath("/Asset/Rig/AlongY"),
+                                             TfToken("RigExecControl"));
+    UsdAttribute tx = alongX.GetAttribute(TfToken("avars:tx"));
+    UsdAttribute ty = alongY.GetAttribute(TfToken("avars:ty"));
+    for (int t = 1; t <= 4; ++t) {
+        tx.Set(2.0 + 0.7 * double(t), UsdTimeCode(double(t)));
+        ty.Set(-3.0 + 1.3 * double(t), UsdTimeCode(double(t)));
+    }
+    const size_t count = kSheetSide * kSheetSide;
+    const UsdPrim mesh =
+        stage->DefinePrim(kSheetPointsPath.GetPrimPath(), TfToken("Mesh"));
+    VtVec3fArray points(count);
+    VtIntArray indices(count * 2), faceCounts, faceIndices;
+    VtFloatArray byColumn(count * 2), byRow(count * 2), painted(count),
+        mask(count);
+    for (size_t i = 0; i < count; ++i) {
+        const size_t c = i % kSheetSide, r = i / kSheetSide;
+        points[i] = GfVec3f(float(c) + 0.2f * float((i * 7) % 5) - 0.4f,
+                            float(r) + 0.15f * float((i * 11) % 7) - 0.45f,
+                            1.5f * std::sin(0.6f * float(c)) *
+                                    std::cos(0.4f * float(r)) +
+                                0.1f * float((i * 13) % 6));
+        indices[i * 2] = 0;
+        indices[i * 2 + 1] = 1;
+        byColumn[i * 2] = float(c) / float(kSheetSide - 1);
+        byColumn[i * 2 + 1] = 1.0f - byColumn[i * 2];
+        byRow[i * 2] = 0.5f * float(r) / float(kSheetSide - 1);
+        byRow[i * 2 + 1] = 0.25f;
+        painted[i] = c < 10 ? 0.0f : c < 30 ? float(c - 10) / 20.0f : 1.0f;
+        mask[i] = r < 20 ? 1.0f : r < 40 ? float(40 - r) / 20.0f : 0.0f;
+    }
+    for (size_t r = 0; r + 1 < kSheetSide; ++r)
+        for (size_t c = 0; c + 1 < kSheetSide; ++c) {
+            const int a = int(r * kSheetSide + c);
+            faceCounts.push_back(4);
+            for (const int v :
+                 {a, a + 1, a + int(kSheetSide) + 1, a + int(kSheetSide)})
+                faceIndices.push_back(v);
+        }
+    mesh.GetAttribute(TfToken("points")).Set(points);
+    mesh.GetAttribute(TfToken("faceVertexCounts")).Set(faceCounts);
+    mesh.GetAttribute(TfToken("faceVertexIndices")).Set(faceIndices);
+    const auto skinned = [&](const UsdPrim &prim, const UsdPrim &first,
+                             const UsdPrim &second, const VtFloatArray &weights,
+                             float envelope) {
+        prim.ApplyAPI(TfToken("RigExecMoverAPI"));
+        prim.CreateRelationship(TfToken("rigExec:moves"))
+            .SetTargets({kSheetPointsPath});
+        prim.CreateAttribute(TfToken("inputs:defaultWeight"),
+                             SdfValueTypeNames->Float)
+            .Set(envelope);
+        prim.CreateRelationship(TfToken("rigExec:influences"))
+            .SetTargets({first.GetPath(), second.GetPath()});
+        prim.CreateAttribute(TfToken("rigExec:elementSize"),
+                             SdfValueTypeNames->Int)
+            .Set(2);
+        prim.CreateAttribute(TfToken("rigExec:jointIndices"),
+                             SdfValueTypeNames->IntArray)
+            .Set(indices);
+        prim.CreateAttribute(TfToken("rigExec:jointWeights"),
+                             SdfValueTypeNames->FloatArray)
+            .Set(weights);
+    };
+    // The last mover defined runs first.
+    const auto addSkins = [&] {
+        const UsdPrim layer = stage->DefinePrim(
+            SdfPath("/Asset/Rig/Layer"), TfToken("RigExecLayeredSkinMover"));
+        skinned(layer, alongY, alongX, byRow, rig.layerWeight);
+        if (rig.masked)
+            layer
+                .CreateAttribute(TfToken("inputs:mask"),
+                                 SdfValueTypeNames->FloatArray)
+                .Set(mask);
+        skinned(stage->DefinePrim(SdfPath("/Asset/Rig/Skin"),
+                                  TfToken("RigExecSkinMover")),
+                alongX, alongY, byColumn, 1.0f);
+    };
+    const auto addMush = [&] {
+        const UsdPrim weights = stage->DefinePrim(
+            SdfPath("/Asset/Rig/MushWeights"), TfToken("RigExecStaticWeight"));
+        weights
+            .CreateAttribute(TfToken("rigExec:representation"),
+                             SdfValueTypeNames->Token)
+            .Set(TfToken("dense"));
+        weights
+            .CreateAttribute(TfToken("rigExec:values"),
+                             SdfValueTypeNames->FloatArray)
+            .Set(painted);
+        weights.CreateRelationship(TfToken("rigExec:weightTarget"))
+            .SetTargets({kSheetPointsPath});
+        const UsdPrim mush = stage->DefinePrim(
+            SdfPath("/Asset/Rig/Mush"), TfToken("RigExecDeltaMushMover"));
+        mush.ApplyAPI(TfToken("RigExecMoverAPI"));
+        mush.CreateRelationship(TfToken("rigExec:moves"))
+            .SetTargets({kSheetPointsPath});
+        mush.CreateRelationship(TfToken("rigExec:weightObject"))
+            .SetTargets({weights.GetPath()});
+        mush.CreateAttribute(TfToken("inputs:iterations"),
+                             SdfValueTypeNames->Int)
+            .Set(8);
+        mush.CreateAttribute(TfToken("inputs:step"), SdfValueTypeNames->Float)
+            .Set(0.45f);
+        mush.CreateAttribute(TfToken("inputs:frameTransport"),
+                             SdfValueTypeNames->Token, false,
+                             SdfVariabilityUniform)
+            .Set(TfToken(rig.frameTransport));
+    };
+    if (rig.mushFirst) {
+        addSkins();
+        addMush();
+    } else {
+        addMush();
+        addSkins();
+    }
+    return stage;
+}
+
+VtVec3fArray
+SheetOf(const RigExecRigPose &pose)
+{
+    const auto found = ReadFrame(pose).movedProperties.find(kSheetPointsPath);
+    if (!pose.valid || found == ReadFrame(pose).movedProperties.end() ||
+        !found->second.IsHolding<VtVec3fArray>())
+        return VtVec3fArray();
+    return found->second.UncheckedGet<VtVec3fArray>();
+}
+
+const RigExecBakedProgramImpl::GeomChain *
+SheetChain(const RigExecRigEvaluator &evaluator)
+{
+    const RigExecBakedProgram *program = evaluator.GetBakedProgram();
+    if (!program)
+        return nullptr;
+    for (const auto &chain :
+         RigExecBakedProgramAccess::StepGraph(*program).chains)
+        if (chain.target == kSheetPointsPath)
+            return &chain;
+    return nullptr;
+}
+
+// A chain of a skin and a layered skin that ends in a delta mush: with
+// readback its program and the mush's passes run on the device at the
+// boundary, or, with no device, as op bodies there, bit for bit the CPU's.
+// A consumer that draws the program runs no pass: its chain stays on the
+// CPU.
+void
+TestMushOpChainOnDevice(bool device)
+{
+    for (const bool masked : {false, true}) {
+        MushRig rig;
+        rig.masked = masked;
+        UsdStageRefPtr stage = MakeMushRig(rig);
+        RigExecRigEvaluator cpu(stage, kSkinRig);
+        CHECK(cpu.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", "readback");
+        RigExecRigEvaluator readback(stage, kSkinRig);
+        CHECK(readback.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", "shader");
+        RigExecRigEvaluator shader(stage, kSkinRig);
+        shader.SetAcceptsGpuDeformPublications(true);
+        CHECK(shader.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+        const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
+        CHECK(chain && chain->gpu && chain->revisions.size() == 3 &&
+              chain->revisions.back().op == RigExecRevisionOp::DeltaMush);
+        CHECK(SheetChain(shader) && !SheetChain(shader)->gpu);
+        CHECK(StepKinds(cpu) == StepKinds(readback));
+        if (!chain || !chain->gpu)
+            continue;
+
+        RigExecSetGpuDeformRunner(nullptr);
+        for (int t = 1; t <= 4; ++t) {
+            const VtVec3fArray a = SheetOf(cpu.Evaluate(UsdTimeCode(t)));
+            const VtVec3fArray b = SheetOf(readback.Evaluate(UsdTimeCode(t)));
+            CHECK(a.size() == kSheetSide * kSheetSide && a == b);
+            CHECK(chain->gpuTranslated && chain->gpuLastSerial == 0);
+        }
+
+        RigExecGpuRegisterDeformRunner();
+        float worst = 0.0f;
+        for (int t = 1; t <= 4; ++t) {
+            const VtVec3fArray a = SheetOf(cpu.Evaluate(UsdTimeCode(t)));
+            const RigExecRigPose between =
+                readback.Evaluate(UsdTimeCode(t + 0.5));
+            const VtVec3fArray b = SheetOf(readback.Evaluate(UsdTimeCode(t)));
+            const VtVec3fArray c = SheetOf(shader.Evaluate(UsdTimeCode(t)));
+            CHECK(between.valid);
+            CHECK(a.size() == kSheetSide * kSheetSide && b.size() == a.size());
+            CHECK(a == c);
+            for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+                for (int axis = 0; axis < 3; ++axis)
+                    worst = std::max(worst, std::fabs(a[i][axis] - b[i][axis]));
+            if (device)
+                CHECK(chain->gpuLastSerial != 0);
+            else
+                CHECK(a == b);
+        }
+        std::printf("op skin, %slayered skin, delta mush chain: device vs "
+                    "CPU ops %.3g\n",
+                    masked ? "masked " : "", worst);
+        CHECK(worst <= kTolerance);
+        CHECK(chain->gpuTranslation.LayoutBuilds() == 1);
+    }
+}
+
+// What the device does not run of a delta mush chain stays on the CPU, bit
+// for bit, with the runner registered: corner frames and a mask under a
+// mover envelope do not translate, and a delta mush with a mover after it is
+// not taken at all.
+void
+TestMushChainsOnCpu()
+{
+    RigExecGpuRegisterDeformRunner();
+    for (int variant = 0; variant < 3; ++variant) {
+        MushRig rig;
+        if (variant == 0)
+            rig.frameTransport = "corner";
+        if (variant == 1) {
+            rig.masked = true;
+            rig.layerWeight = 0.5f;
+        }
+        rig.mushFirst = variant == 2;
+        UsdStageRefPtr stage = MakeMushRig(rig);
+        RigExecRigEvaluator cpu(stage, kSkinRig);
+        CHECK(cpu.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", "readback");
+        RigExecRigEvaluator readback(stage, kSkinRig);
+        CHECK(readback.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+        const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
+        CHECK(chain && chain->gpu == !rig.mushFirst);
+        CHECK(!StepKinds(cpu).empty() && StepKinds(cpu) == StepKinds(readback));
+        for (int t = 1; t <= 4; ++t) {
+            const VtVec3fArray a = SheetOf(cpu.Evaluate(UsdTimeCode(t)));
+            const VtVec3fArray b = SheetOf(readback.Evaluate(UsdTimeCode(t)));
+            CHECK(a.size() == kSheetSide * kSheetSide && a == b);
+            CHECK(chain && !chain->gpuTranslated);
+        }
+    }
+}
+
 void
 TimeBodySizedChain()
 {
@@ -810,6 +1148,8 @@ main()
     PlugRegistry::GetInstance().RegisterPlugins(RIGEXEC_SCHEMA_RESOURCE_DIR);
     TestSkinOpChainOnDevice(device, &RigExecGpuRegisterDeformRunner, "device");
     TestUncoveredChainsRunOnCpu();
+    TestMushOpChainOnDevice(device);
+    TestMushChainsOnCpu();
     Report("matrix full strength",
            CompareOne(RigExecRevisionOp::Matrix,
                       MatrixPacket(FullStrength(), false)));
@@ -882,6 +1222,92 @@ main()
         chain[2].packet.weights = DenseWeights();
         Report("chain new envelope", Compare(chain, &translation));
         CHECK(translation.LayoutBuilds() == 2);
+    }
+
+    // A delta mush ends a chain: the passes that follow its program.
+    {
+        using Smoothing = RigExecDeltaMushSmoothing;
+        using Transport = RigExecDeltaMushFrameTransport;
+        const std::vector<GfVec3f> sheet = Sheet();
+        const Revision skin = {RigExecRevisionOp::Skin, SheetSkinPacket(), {}};
+        const auto mush = [&](Smoothing smoothing, Transport transport,
+                              const RigExecWeightPacket &weights) {
+            return Revision{RigExecRevisionOp::DeltaMush,
+                            MushPacket(sheet, smoothing, transport, weights),
+                            {}};
+        };
+        const auto compare = [&](const std::vector<Revision> &chain) {
+            RigExecGpuDeformTranslation translation;
+            return Compare(chain, &translation, true, &sheet);
+        };
+        Report("delta mush rest, vertex",
+               compare({skin, mush(Smoothing::Rest, Transport::Vertex,
+                                   FullStrength())}));
+        Report("delta mush rest, triangle",
+               compare({skin, mush(Smoothing::Rest, Transport::Triangle,
+                                   DenseWeights())}));
+        Report("delta mush simple",
+               compare({skin, mush(Smoothing::Simple, Transport::Triangle,
+                                   SparseWeights())}));
+        Report("delta mush length weighted",
+               compare({skin, mush(Smoothing::LengthWeighted, Transport::Vertex,
+                                   FullStrength())}));
+        {
+            Revision painted =
+                mush(Smoothing::Rest, Transport::Triangle, DenseWeights());
+            painted.packet.mushSettings.smoothWeights = DenseWeights().values;
+            painted.packet.mushPinBorders = false;
+            painted.packet.mushDistanceWeight = 1.0f;
+            painted.packet.mushDisplacement = 0.7f;
+            Report("delta mush painted", compare({skin, painted}));
+            painted.packet.mushSettings.onlySmooth = true;
+            Report("delta mush only smooth", compare({skin, painted}));
+            painted.packet.mushIterations = 0;
+            Report("delta mush no iterations", compare({skin, painted}));
+        }
+        // The mush is layout: a frame that moves the skin builds none.
+        std::vector<Revision> chain = {
+            skin, mush(Smoothing::Rest, Transport::Triangle, DenseWeights())};
+        RigExecGpuDeformTranslation translation;
+        Report("delta mush chain", Compare(chain, &translation, true, &sheet));
+        GfMatrix4d bent(1.0);
+        bent.SetRotate(GfRotation(GfVec3d(0, 1, 0), -20.0));
+        chain[0].packet.skinTransforms[1] = bent;
+        Report("delta mush chain next frame",
+               Compare(chain, &translation, true, &sheet));
+        CHECK(translation.LayoutBuilds() == 1);
+        chain[1].packet.mushDisplacement = 0.5f;
+        Report("delta mush chain new displacement",
+               Compare(chain, &translation, true, &sheet));
+        CHECK(translation.LayoutBuilds() == 2);
+
+        // What the passes do not run is refused, and its chain stays on the
+        // CPU: corner frames, a computation map, a mush that is not last.
+        const auto refused = [&](const std::vector<Revision> &revisions) {
+            std::vector<RigExecGpuRevisionInput> inputs;
+            for (const Revision &r : revisions) {
+                RigExecGpuRevisionInput in;
+                in.op = r.op;
+                in.parameters = &r.packet;
+                inputs.push_back(in);
+            }
+            RigExecGpuDeformTranslation refusing;
+            RigExecGpuDeformFrame frame;
+            return !refusing.Translate(inputs, kPoints, &frame) &&
+                   !frame.layout;
+        };
+        CHECK(refused(
+            {skin, mush(Smoothing::Rest, Transport::Corner, FullStrength())}));
+        Revision mapped =
+            mush(Smoothing::Rest, Transport::Vertex, FullStrength());
+        mapped.packet.mushComputationToTarget.SetScale(GfVec3d(1, 2, 1));
+        CHECK(refused({skin, mapped}));
+        CHECK(refused(
+            {mush(Smoothing::Rest, Transport::Vertex, FullStrength()), skin}));
+        Revision broken =
+            mush(Smoothing::Rest, Transport::Vertex, FullStrength());
+        broken.packet.topologyIndices.pop_back();
+        CHECK(refused({skin, broken}));
     }
 
     // A refused packet passes its points through on both paths.

@@ -1,5 +1,6 @@
 #include "rigExecSchema/schemaNames.h"
 #include "rigExecScene/geometryProgram.h"
+#include "rigExecScene/layeredSkinInputs.h"
 #include "rigExecMath/blendLayoutKernel.h"
 #include "rigExecMath/blendRangeKernel.h"
 #include "rigExec/internal/weightField.h"
@@ -1159,6 +1160,38 @@ KeyBlendChannels(const RoleReads &reads,
     }
 }
 
+/// Whether opExternal \p revision is a layered skin the device program
+/// skins as one entry: from the points entering it, carried by no
+/// transform. Its element size and method are the inputs its binder pins.
+void
+ClassifyLayeredSkin(RigExecBakedProgramImpl::GeomRevision *revision)
+{
+    using namespace layeredSkinInputs;
+    revision->opLayeredSkin = false;
+    const std::vector<VtValue> &pinned = revision->opExternalPinnable;
+    if (revision->binding.externalSchema.GetString() !=
+            SchemaTypeName::RigExecLayeredSkinMover ||
+        pinned.size() != kInputCount ||
+        !pinned[kElementSize].IsHolding<int>() ||
+        !pinned[kUseBaseInput].IsHolding<bool>() ||
+        !pinned[kTransformInput].IsHolding<bool>())
+        return;
+    const VtValue &method = pinned[kSkinningMethod];
+    const std::string name =
+        method.IsHolding<TfToken>() ? method.UncheckedGet<TfToken>().GetString()
+        : method.IsHolding<std::string>() ? method.UncheckedGet<std::string>()
+                                          : std::string();
+    const bool dualQuat = name == SchemaValueText::dualQuaternion;
+    if ((!dualQuat && name != SchemaValueText::classicLinear) ||
+        pinned[kUseBaseInput].UncheckedGet<bool>() ||
+        pinned[kTransformInput].UncheckedGet<bool>())
+        return;
+    revision->opLayeredSkin = true;
+    revision->opLayeredSkinElementSize =
+        pinned[kElementSize].UncheckedGet<int>();
+    revision->opLayeredSkinDualQuat = dualQuat;
+}
+
 void
 AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
                  RigExecBakedProgramImpl::GeomChain *chain, size_t points)
@@ -1192,6 +1225,7 @@ AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
         revision.opSurfaceTriangles = VtIntArray();
         revision.opWhole = false;
         revision.opExternal = false;
+        revision.opLayeredSkin = false;
         revision.opExternalPinnable.clear();
         revision.opExternalSampled.clear();
         revision.blendChunked = false;
@@ -1336,6 +1370,7 @@ AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
                     !reads.Reaches(leaves.hops[size_t(k)]))
                     revision.opExternalPinnable[i] = reads.Value(leaves, k);
             }
+            ClassifyLayeredSkin(&revision);
         }
         std::vector<char> written;
         if (split && !revision.opExternal &&

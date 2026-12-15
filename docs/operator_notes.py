@@ -2274,7 +2274,13 @@ keeps smoothing in the original object's coordinate space under nonuniform
 scale. Saved rest points stay in that computation space.
 
 `.rigexec` exports carry these settings from format revision 21. A revision
-20 file has none of them and plays the default smoothing and transport.""",
+20 file has none of them and plays the default smoothing and transport.
+
+With `RIGEXEC_GPU_DEFORM=readback`, a mush that ends a chain of skins and
+blend shapes runs on the GPU device after them, as float smoothing passes
+and one pass that restores the detail (`docs/specs/gpu-device.md`). A mush
+with `frameTransport = corner`, a `computationToTarget` other than the
+identity or a `rigExec:frame` provider stays on the CPU.""",
         "wiring": [("`rigExec:moves`", "Mesh points property to deform.", "yes")],
         "param_groups": [("Common mover envelope", "RigExecMoverAPI")],
         "example": "The animated mesh demonstrates smoothing with rest-detail restoration.",

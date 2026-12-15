@@ -21,21 +21,39 @@ to the runner's worker thread at a publication boundary and wait for the
 result. A point chain is translated into one per-vertex program
 ([gpuDeformProgram.h](../../libs/rigExecMath/gpuDeformProgram.h)) whose
 float CPU mirror judges the device. Points travel as interleaved x, y, z
-floats.
+floats. A delta mush that ends the chain is no entry of that program,
+because it reads its neighbours and iterates: it is translated to the
+passes the device runs on the program's output
+([gpuDeltaMushProgram.h](../../libs/rigExecMath/gpuDeltaMushProgram.h)),
+which have their own float judge.
 
 `RIGEXEC_GPU_DEFORM` (`readback`, or `shader` for a consumer that draws
 the program) is opt-in and changes no chain's build: every chain compiles
 as with the mode off. A chain then runs on the device only when it is an op
-chain cut into two or more vertex groups whose members are all Range skins
-and blend shapes of sparse targets with activations fixed at Build, and no
-step outside the chain reads its points. Its head runs in the graph; its
-range steps wait for the publication boundary, where the device runs the
-program, or the same op steps run on the CPU when no device is registered,
+chain cut into two or more vertex groups whose members are all Range skins,
+layered skins that skin the points entering them, and blend shapes of
+sparse targets with activations fixed at Build, with or without one delta
+mush as its last member, and no step outside the chain reads its points.
+Its head runs in the graph; its range steps wait for the publication
+boundary, where the device runs the program and then the delta mush's
+passes, or the same op steps run on the CPU when no device is registered,
 the device refuses the job or a member does not translate. Every other
 chain runs its op steps on the CPU, bit for bit as with the mode off: a
 one-group chain, a chain holding a Matrix, Wire or any other mover, a skin
-whose layout can move, and a blend with dense or phased targets, live
-activations or a `surfaceFrame` delta space.
+whose layout can move, a layered skin that skins its base points or
+carries the entering ones by a transform, a blend with dense or phased
+targets, live activations or a `surfaceFrame` delta space, and a delta mush
+that is followed by another mover or framed by a provider.
+
+A member that is taken can still fail to translate, and its chain then
+runs on the CPU for that frame: a layered skin whose mask meets a mover
+envelope that is not full strength, since a program entry holds one
+envelope; a delta mush with `frameTransport = corner`, whose per-corner
+angle weights no vertex frame holds, or with a `computationToTarget` other
+than the identity; and any member the CPU op itself would refuse, which the
+op then reports. A chain that ends in a delta mush is read back only:
+`shader` leaves it on the CPU, because a consumer that draws the program
+runs one pass per point and no other.
 
 ## The contract
 
@@ -137,7 +155,25 @@ device (lavapipe), with one compute queue.
   same GLSL body the Storm ExtComputation compiles
   (`gpuDeformBody.glsl`, embedded into `rigExecGpu` as text at
   configure time). Its host code is the program's float CPU judge, so the
-  same runner also runs on the reference device. A solve job
+  same runner also runs on the reference device. The delta mush kernel
+  (`deltaMush.comp`, `RigExecGpuDeltaMushKernel`) runs one pass per
+  dispatch, each writing one point per thread from what the pass before it
+  wrote. The layout lists the passes in order, and the runner dispatches
+  that list, swapping two point buffers, with the points that entered the
+  mush bound to every pass: today `iterations` smoothing passes, the first
+  reading the program's output, then one reconstruct pass. Its
+  tables are uploaded once per layout: the smoothing table as rows of
+  neighbours and weights, with a pinned vertex's row empty; per vertex the
+  step times its smooth weight and the reciprocal of its weight sum; the
+  terms of its posed normal as rows of vertex triples, so the normal is
+  gathered by the vertex and never scattered into its neighbours; the
+  vertex whose edge gives its tangent; the rest detail already projected on
+  the rest frame, with the displacement applied; and the envelope. The
+  reconstruct pass builds the posed frame with the CPU kernel's guards, a
+  normal or a tangent that does not normalise and an edge collapsed onto
+  the normal, and a vertex that fails one, or whose result is not finite,
+  keeps its entering position. Its host code is the passes' float judge,
+  so it runs on the reference device too. A solve job
   (`RigExecGpuSolveJob`) keeps its particle state on the device between
   ticks and runs an ordered sequence of passes, one dispatch each: the
   XPBD constraint solve in `xpbdSolve.glsl`
@@ -159,12 +195,23 @@ their CPU code bit for bit:
 | MatrixDeform | reference device (the op's SSE kernel) | bit-identical |
 | Deform program: Matrix, SkinLinear, Blend, Wire | float judge | bit-identical |
 | Deform program: MatrixRadial, SkinDualQuat | float judge | tolerance (sin, cos, sqrt, divide are not correctly rounded) |
+| Delta mush: smoothing passes, `rest` and `simple` | float judge | bit-identical |
+| Delta mush: smoothing passes, `lengthWeighted` | float judge | tolerance (sqrt, divide) |
+| Delta mush: reconstruct pass | float judge | tolerance (sqrt and divide in the frame); bit-identical where no detail is restored |
 | XPBD solve | `RigExecSolveCloth` | float rounding (divide, sqrt, pow) |
 
 The float judge itself agrees with the CPU op chain to a tolerance, not to
-the bit, because the op kernels compute some steps in double.
+the bit, because the op kernels compute some steps in double. The delta
+mush judge multiplies by the stored reciprocal of a vertex's weight sum
+where the CPU kernel divides, so it agrees with that kernel to a tolerance
+too, and to the bit at every vertex the kernel keeps at its entering
+position.
 `testRigExecGpuVulkan` checks the table above on a real device, and the
-runner's results on the reference device bit for bit; `testRigExecGpuDeform`
+runner's results on the reference device bit for bit; it holds the delta
+mush judge to the CPU kernel over the three smoothings, vertex and
+triangle frames, pinned and free borders, painted smooth weights and
+envelopes, and triangles degenerate at rest and when posed.
+`testRigExecGpuDeform`
 and `testRigExecGpuCloth` hold the registered runner to the CPU op chain
 and the CPU cloth solve. With no Vulkan device each runs its CPU checks.
 

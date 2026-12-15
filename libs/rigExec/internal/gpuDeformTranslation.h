@@ -6,7 +6,8 @@
 // translation adds no reads of its own. What a compiled rig fixes is translated once
 // into a shared layout and reused while every op's static key holds; each
 // frame then copies only matrices, palettes, sample scales and control-point
-// deltas.
+// deltas. A delta mush that ends the chain is translated to the passes that
+// follow the program (rigExecMath/gpuDeltaMushProgram.h), all of it layout.
 #ifndef RIGEXEC_GPU_DEFORM_TRANSLATION_H
 #define RIGEXEC_GPU_DEFORM_TRANSLATION_H
 
@@ -44,9 +45,10 @@ struct RigExecGpuRevisionInput {
     uint64_t weightsRevision = 0;
 };
 
-/// Whether \p op with packet \p p has a GPU program op at all. A chain is
-/// translated only when every revision answers true; anything else stays on
-/// the CPU kernels.
+/// Whether \p op with packet \p p has a GPU program op at all, or is a
+/// delta mush the device's passes run: one in its mesh's own space whose
+/// frames are per vertex. A chain is translated only when every revision
+/// answers true; anything else stays on the CPU kernels.
 bool RigExecGpuDeformSupports(RigExecRevisionOp op,
                               const RigExecMoverParameters &p,
                               const std::vector<RigExecBlendChannel> *channels,
@@ -180,7 +182,8 @@ public:
 
     /// Fills \p frame for \p revisions over \p pointCount points, rebuilding
     /// the layout only when a static key moved. Returns false, leaving
-    /// \p frame untouched, when a revision is unsupported.
+    /// \p frame untouched, when a revision is unsupported, a delta mush is
+    /// not the last one or its rest data is what the CPU kernel refuses.
     bool Translate(const std::vector<RigExecGpuRevisionInput> &revisions,
                    size_t pointCount, RigExecGpuDeformFrame *frame,
                    std::string *why = nullptr);
@@ -200,6 +203,8 @@ private:
     std::shared_ptr<const RigExecGpuDeformLayout> _layout;
     size_t _pointCount = 0;
     size_t _layoutBuilds = 0;
+    /// The layout's delta mush, when the keys name one, was buildable.
+    bool _mushOk = true;
 };
 
 } // namespace rigExec

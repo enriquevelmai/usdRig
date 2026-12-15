@@ -741,6 +741,13 @@ struct RigExecBakedGeomRevision {
     /// opExternal: per declared input, its Build-time value where nothing
     /// can move it (RoleReads::Usable), else empty; its binder pins these.
     std::vector<VtValue> opExternalPinnable;
+    /// opExternal: a layered skin that is one skin entry of the device
+    /// program (Build state): it skins the points entering it and carries
+    /// them by no transform, over the element size and the method its
+    /// binder pinned.
+    bool opLayeredSkin = false;
+    int opLayeredSkinElementSize = 1;
+    bool opLayeredSkinDualQuat = false;
     /// A skin on the CPU (Build state): a Skin range chain member over the
     /// indices, element size and weights pinned at Build
     /// (`partitionIndices`, `partitionElementSize`, `opSkinWeights`), each
@@ -869,8 +876,10 @@ struct RigExecBakedGeomChain {
     /// A GPU op chain (RigExecBakedSelectGpuChains): its head runs in the
     /// graph and its range steps wait for the boundary
     /// (RigExecBakedResolveGpuChains), which translates the members' inputs
-    /// (`gpuOpNodes`, one per revision, into `gpuOpPackets` and a blend's
-    /// `gpuOpChannels`) or, where no device runs the program, runs
+    /// (`gpuOpNodes`, one per revision, and for a layered skin the node
+    /// that makes its candidate in `gpuOpCandidates`, into `gpuOpPackets`
+    /// and a blend's `gpuOpChannels`) or, where no device runs the program,
+    /// runs
     /// `gpuOpSteps` (its range steps and tail, in program order), then its
     /// derived steps. A range step that waited marks its group in
     /// `gpuGroupsDeferred`.
@@ -878,6 +887,7 @@ struct RigExecBakedGeomChain {
     std::vector<char> gpuGroupsDeferred;
     std::vector<int> gpuOpSteps;
     std::vector<uint32_t> gpuOpNodes;
+    std::vector<uint32_t> gpuOpCandidates;
     std::vector<RigExecMoverParameters> gpuOpPackets;
     std::vector<std::vector<RigExecBlendChannel>> gpuOpChannels;
     /// ChainStatus ran this generation; `gpuTranslated`: and translated.
@@ -3569,6 +3579,18 @@ struct RigExecBakedOpMember {
 bool RigExecBakedReadOpMember(const RigExecBakedProgramImpl &B, uint32_t node,
                               bool skin, RigExecBakedOpMember *member,
                               std::vector<GfMatrix4d> *transforms);
+
+/// What input \p port of op node \p node was looked up as when its chain
+/// head last ran, as the port's type holds it and valid until the head runs
+/// again; null where no lookup feeds the port or the lookup found nothing,
+/// which the op reads as unfed.
+const void *RigExecBakedOpLookedUp(const RigExecBakedProgramImpl &B,
+                                   uint32_t node,
+                                   const RigExecPortHandle &port);
+
+/// Whether op node \p node runs \p op.
+bool RigExecBakedOpNodeRuns(const RigExecBakedProgramImpl &B, uint32_t node,
+                            const RigExecOpHandle &op);
 
 bool RigExecBakedDeltaBase(const RigExecBakedProgramImpl &B, size_t k,
                            RrMat4r *matrix, bool *ok);
