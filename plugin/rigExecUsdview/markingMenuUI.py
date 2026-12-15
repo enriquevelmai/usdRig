@@ -551,6 +551,16 @@ class MarkingMenuWindow(QtWidgets.QWidget):
         return (local.x() + (point[0] - round(point[0])),
                 local.y() + (point[1] - round(point[1])))
 
+    def Clear(self):
+        """Hide, holding nothing. A translucent window keeps the last
+        frame it drew while hidden and is on screen with it again the
+        moment it is shown, before the first paint: the next menu would
+        flash where this one was."""
+        self.menu = None
+        if self.isVisible():
+            self.repaint()
+        self.hide()
+
     def paintEvent(self, event):
         if self.menu is None or self.centre is None:
             return
@@ -770,8 +780,7 @@ class ControlMarkingMenu(QtCore.QObject):
         self._pressed = False
         self._timer.stop()
         if self._window is not None:
-            self._window.hide()
-            self._window.menu = None
+            self._window.Clear()
         application = QtWidgets.QApplication.instance()
         if application is not None:
             application.removeEventFilter(self._escape)
