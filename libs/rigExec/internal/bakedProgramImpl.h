@@ -902,7 +902,8 @@ struct RigExecBakedGeomChain {
     /// ChainStatus ran this generation; `gpuTranslated`: and translated.
     bool gpuPending = false;
     bool gpuTranslated = false;
-    /// Why the chain did not translate, for RIGEXEC_GPU_DEFORM_STATS.
+    /// Why the chain is not a GPU op chain, with the mover it is about, or
+    /// why it did not translate, for RIGEXEC_GPU_DEFORM_STATS.
     std::string gpuRefusal;
     RigExecGpuDeformTranslation gpuTranslation;
     RigExecGpuDeformFrame gpuFrame;

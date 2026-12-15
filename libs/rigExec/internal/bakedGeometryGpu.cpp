@@ -353,6 +353,7 @@ TranslateGpuOpChain(const RigExecBakedProgramImpl &B,
     chain->gpuOpChannels.resize(count);
     std::vector<RigExecGpuRevisionInput> inputs(count);
     bool ok = chain->gpuOpNodes.size() == count;
+    chain->gpuRefusal = ok ? "" : "a member has no op node";
     for (size_t r = 0; ok && r < count; ++r) {
         const RigExecBakedProgramImpl::GeomRevision &revision =
             chain->revisions[r];
@@ -387,8 +388,14 @@ TranslateGpuOpChain(const RigExecBakedProgramImpl &B,
             in.weightsRevision =
                 B.opAdapter.values[size_t(revision.weightPacketValue)].revision;
         }
+        if (!ok)
+            chain->gpuRefusal =
+                revision.moverPathText +
+                (revision.opLayeredSkin
+                     ? ": a mask under a mover envelope, or inputs its op "
+                       "fails on"
+                     : ": inputs its op fails on");
     }
-    chain->gpuRefusal = ok ? "" : "a member's packet";
     chain->gpuTranslated = ok && chain->gpuTranslation.Translate(
                                      inputs, chain->lastBase.size(),
                                      &chain->gpuFrame, &chain->gpuRefusal);
@@ -616,32 +623,46 @@ GpuSlotChain(const RigExecBakedProgramImpl &B, RigExecBakedSlotDomain domain,
     }
 }
 
-// Whether the device takes op member \p r of \p chain: a skin, a layered
-// skin the program skins as one entry, a blend whose samples are layouts
-// and activations Build fixed, or a delta mush that ends the chain, is
-// framed by no provider and restores on no corner frames, whose passes
-// follow the program on a device that runs them (\p mushPasses).
-bool
-DeviceOpMember(const RigExecBakedProgramImpl::GeomChain &chain, size_t r,
-               bool mushPasses)
+// Why the device does not take op member \p r of \p chain, or null where
+// it does: a skin, a layered skin the program skins as one entry, a blend
+// whose samples are layouts and activations Build fixed, or a delta mush
+// that ends the chain, is framed by no provider and restores on no corner
+// frames, whose passes follow the program on a device that runs them
+// (\p mushPasses).
+const char *
+DeviceOpMemberRefusal(const RigExecBakedProgramImpl::GeomChain &chain,
+                      size_t r, bool mushPasses)
 {
     const RigExecBakedProgramImpl::GeomRevision &revision = chain.revisions[r];
     if (revision.opLayeredSkin)
-        return true;
-    if (revision.opMush)
-        return mushPasses && r + 1 == chain.revisions.size() &&
-               revision.influenceSlots.empty() && !revision.opMushCornerFrames;
+        return nullptr;
+    if (revision.opMush) {
+        if (!mushPasses)
+            return "the device runs no delta mush passes";
+        if (r + 1 != chain.revisions.size())
+            return "a mover follows the delta mush";
+        if (!revision.influenceSlots.empty())
+            return "a provider frames the delta mush";
+        return revision.opMushCornerFrames ? "corner frame transport"
+                                           : nullptr;
+    }
+    if (revision.binding.externalSchema.GetString() ==
+        SchemaTypeName::RigExecLayeredSkinMover)
+        return "a layered skin carried by a transform, or whose element "
+               "size, method or base input can move";
     if (revision.opWhole)
-        return false;
+        return "its settings can move, so it runs whole";
     if (revision.opSkin)
-        return true;
-    if (!revision.blendChunked || revision.opBlendLiveActivations)
-        return false;
+        return nullptr;
+    if (!revision.blendChunked)
+        return "its op has no program entry";
+    if (revision.opBlendLiveActivations)
+        return "a blend sample's activation can move";
     for (const auto &channel : revision.opBlendSamples)
         for (const auto &sample : channel)
             if (!sample.layout || sample.sparse >= 0 || sample.target >= 0)
-                return false;
-    return true;
+                return "a blend sample that is no fixed sparse layout";
+    return nullptr;
 }
 
 // The chain a geometry step works on, or -1 for every other step.
@@ -721,13 +742,31 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
     }
     for (size_t c = 0; c < B.chains.size(); ++c) {
         RigExecBakedProgramImpl::GeomChain &chain = B.chains[c];
+        chain.gpuRefusal.clear();
+        if (chain.revisions.empty())
+            continue;
+        // The first thing that keeps the chain on the CPU, and the mover
+        // it is about.
+        bool eligible = true;
+        const auto refuse = [&chain, &eligible](
+                                const char *why,
+                                const RigExecBakedProgramImpl::GeomRevision
+                                    *revision = nullptr) {
+            if (eligible)
+                chain.gpuRefusal =
+                    revision ? revision->moverPathText + ": " + why : why;
+            eligible = false;
+        };
         // An op chain cut into vertex groups whose every member the device
         // takes; every other chain runs its op steps on the CPU.
-        bool eligible = !blocked[c] && !chain.revisions.empty() &&
-                        chain.groupBounds.size() >= 3;
+        if (blocked[c])
+            refuse("a step outside the chain reads its points");
+        else if (chain.groupBounds.size() < 3)
+            refuse("the chain is one vertex group");
         for (size_t r = 0; eligible && r < chain.revisions.size(); ++r)
-            eligible = DeviceOpMember(chain, r,
-                                      !chain.revisions[r].opMush || runsMush());
+            if (const char *why = DeviceOpMemberRefusal(
+                    chain, r, !chain.revisions[r].opMush || runsMush()))
+                refuse(why, &chain.revisions[r]);
         // A consumer that draws the program runs one pass per point and no
         // other, so a chain that ends in a delta mush is read back for it
         // too.
@@ -736,14 +775,17 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
         for (const auto &revision : chain.revisions) {
             // A current-phase weight field or a snapshot reads the points
             // entering a revision.
-            if (revision.snapshotAfter || revision.weightCurrentPhase)
-                eligible = false;
+            if (revision.snapshotAfter)
+                refuse("a snapshot reads the points after it", &revision);
+            if (revision.weightCurrentPhase)
+                refuse("its weight field reads the points entering it",
+                       &revision);
             // Sparse samples only: a dense sample's delta is measured
             // against a base the program does not hold.
             for (const auto &channel : revision.blendChannels)
                 for (const auto &sample : channel.samples)
                     if (sample.blendShape.IsEmpty())
-                        eligible = false;
+                        refuse("a dense blend sample", &revision);
         }
         // A shader chain's points never come back: a derived step that
         // reads them all (normals, a surface projector) keeps the chain on
@@ -752,10 +794,16 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
             if (!readback &&
                 (derived.matrixTarget ||
                  derived.revision.op != RigExecRevisionOp::RecomputeExtent))
-                eligible = false;
+                refuse("a derived output reads every point of a drawn "
+                       "program");
         }
-        if (!eligible)
+        if (!eligible) {
+            if (B.gpuDeformStats && !RigExecFrozenSerialActive())
+                std::fprintf(stderr, "GPUSTATS cpu %s: %s\n",
+                             RigExecPathText()(chain.target).c_str(),
+                             chain.gpuRefusal.c_str());
             continue;
+        }
         chain.gpu = true;
         chain.gpuReadback = readback;
         chain.gpuGroupsDeferred.assign(chain.groupBounds.size() - 1, 0);

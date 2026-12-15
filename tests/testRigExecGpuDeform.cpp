@@ -742,7 +742,7 @@ TestUncoveredChainsRunOnCpu()
         SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
         SetEnv("RIGEXEC_BAKED_GROUP_CAP", nullptr);
         const RigExecBakedProgramImpl::GeomChain *chain = BodyChain(readback);
-        CHECK(chain && !chain->gpu);
+        CHECK(chain && !chain->gpu && !chain->gpuRefusal.empty());
         CHECK(!StepKinds(cpu).empty() && StepKinds(cpu) == StepKinds(readback));
         for (int t = 1; t <= 4; ++t) {
             const VtVec3fArray a = BodyOf(cpu.Evaluate(UsdTimeCode(t)));
@@ -1136,12 +1136,16 @@ TestMushChainsOnCpu()
         RigExecGpuRegisterDeformRunner();
         const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
         CHECK(chain && chain->gpu == (variant == 1));
+        // A chain that is not taken names the mover and says why.
+        CHECK(chain && (chain->gpu ||
+                        chain->gpuRefusal.find("/Asset/Rig/Mush: ") == 0));
         CHECK(!StepKinds(cpu).empty() && StepKinds(cpu) == StepKinds(readback));
         for (int t = 1; t <= 4; ++t) {
             const VtVec3fArray a = SheetOf(cpu.Evaluate(UsdTimeCode(t)));
             const VtVec3fArray b = SheetOf(readback.Evaluate(UsdTimeCode(t)));
             CHECK(a.size() == kSheetSide * kSheetSide && a == b);
             CHECK(chain && !chain->gpuTranslated);
+            CHECK(chain && !chain->gpuRefusal.empty());
         }
     }
 }

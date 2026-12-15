@@ -48,6 +48,8 @@ whose layout can move, a layered skin that
 carries the entering points by a transform, a blend with dense or phased
 targets, live activations or a `surfaceFrame` delta space, and a delta mush
 that is followed by another mover or framed by a provider.
+`RIGEXEC_GPU_DEFORM_STATS=1` prints one `GPUSTATS cpu` line at Build for
+each such chain, with the first mover that keeps it there and why.
 
 A layered skin of the base is the same skin entry with one field set: it
 skins the point that entered the chain, and its mask blends the result into
@@ -59,7 +61,8 @@ envelope that is not full strength, since a program entry holds one
 envelope; a delta mush with `frameTransport = corner`, whose per-corner
 angle weights no vertex frame holds, or with a `computationToTarget` other
 than the identity; and any member the CPU op itself would refuse, which the
-op then reports.
+op then reports. The stats print a `GPUSTATS refused` line for it, with the
+mover and the reason.
 
 A chain that ends in a delta mush is never drawn as a program: with
 `shader` its points come back from the device and reach Storm as points,
