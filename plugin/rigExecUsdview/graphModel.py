@@ -1143,7 +1143,17 @@ def WriteSamples(stage, attrPath, spline):
             attr.Set(knot.GetValue(), Usd.TimeCode(knot.GetTime()))
 
 
-def ApplySpline(stage, attrPath, spline, undoStack, label):
+def _TargetAnimates(stage, attrPath):
+    """Whether the edit target itself holds a spline or samples there."""
+    target = stage.GetEditTarget()
+    layer = target.GetLayer()
+    specPath = target.MapToSpecPath(Sdf.Path(attrPath))
+    spec = layer.GetAttributeAtPath(specPath)
+    return spec is not None and (
+        spec.HasSpline() or bool(layer.ListTimeSamplesForPath(specPath)))
+
+
+def ApplySpline(stage, attrPath, spline, undoStack, label, held=None):
     """
     Write `spline` onto `attrPath` as one undo step; True when anything
     changed.
@@ -1162,16 +1172,28 @@ def ApplySpline(stage, attrPath, spline, undoStack, label):
 
     A channel animated by time samples keeps them: its knots are written
     back as samples (WriteSamples), under the same recorder.
+
+    `held` is the value an emptied curve is left at when its keys all
+    come from a WEAKER layer: there is nothing to clear in the edit
+    target, so `held` is authored there as the default, and a layer's
+    default outranks every weaker layer's spline and samples. The
+    channel then resolves unanimated at that value. None, or a curve the
+    edit target animates itself, clears as above.
     """
     path = Sdf.Path(attrPath)
     attr = stage.GetAttributeAtPath(path)
     if not attr:
         return False
     sampled = IsSampledCurve(attr)
+    hold = (held is not None and spline.IsEmpty()
+            and (sampled or attr.HasSpline())
+            and not _TargetAnimates(stage, path))
     recorder = rigExecUndo.EditRecorder(stage, [path])
     recorder.Begin()
     try:
-        if sampled:
+        if hold:
+            attr.Set(held)
+        elif sampled:
             WriteSamples(stage, path, spline)
         elif spline.IsEmpty():
             ClearSpline(stage, path)
