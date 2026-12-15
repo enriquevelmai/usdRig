@@ -56,20 +56,81 @@ angle weights no vertex frame holds, or with a `computationToTarget` other
 than the identity; and any member the CPU op itself would refuse, which the
 op then reports.
 
-A chain that ends in a delta mush is never drawn as a program. Storm runs
-an ExtComputation's kernel in one dispatch per commit, a thread per point,
-with inputs it uploads from the CPU: an input is never another
-computation's output, so no kernel reads what a pass before it wrote, and
-the smoothing passes have no buffer to swap. The passes would have to be
-Storm computations on the mesh's own point range
-(`HdStResourceRegistry::AddComputation`), which only the mesh's Sync
-reaches, and `HdStMesh` and `HdStRenderDelegate` are final; a task could
-add them between Sync and commit, but a scene index plug-in adds no task
-to the host's list. So with `shader` the mush chain's points come back
-from the device and reach Storm as points, with the extent, normals and
-every other derived step computed from them as with `readback`, and what
-the device does not take of it runs on the CPU, bit for bit as with the
-mode off.
+A chain that ends in a delta mush is never drawn as a program: with
+`shader` its points come back from the device and reach Storm as points,
+with the extent, normals and every other derived step computed from them as
+with `readback`, and what the device does not take of it runs on the CPU,
+bit for bit as with the mode off. The readback is not what an edit pays
+for: the device run and its download take about 3 ms of an edit's 30 to 50.
+
+### Why Storm does not run the passes
+
+Each pass reads what the pass before it wrote at a vertex's neighbours.
+OpenUSD 26.08 gives a scene index plug-in no way to say that to Storm; the
+lines below are under `pxr/imaging`.
+
+- **Chained ExtComputations.** A GPU computation's computation input binds
+  the upstream computation's scene-input range, not its output
+  (`hdSt/extCompGpuComputation.cpp:339-352`, `GetInputRange`); an
+  `HdStExtComputation` holds no output range (`hdSt/extComputation.h:46-56`),
+  and its Sync uploads scene inputs only (`hdSt/extComputation.cpp:93`,
+  `114-121`). A computation's outputs are the primvars of one rprim's
+  vertex range (`hdSt/mesh.cpp:1980`), a primvar has one source
+  computation (`hdSt/extCompGpuComputation.cpp:393-399`), and a kernel is
+  bound to its own outputs and its input ranges
+  (`hdSt/extCompGpuComputation.cpp:216-248`), never to another
+  computation's primvar. Every ExtComputation goes into queue zero
+  (`hdSt/extCompGpuComputation.cpp:432-435`), and nothing synchronises two
+  computations of one queue (`hdSt/resourceRegistry.h:83-85`). A
+  computation is dispatched once per commit, when its primvar is dirty
+  (`hdSt/extCompGpuComputation.cpp:421`, `273`).
+- **One computation that loops.** The generated `main` calls `compute`
+  once per invocation (`hdSt/codeGen.cpp:2741-2744`) and a kernel may read
+  any element of its inputs and of its own outputs (`HdGet_<name>(int)`,
+  `hdSt/codeGen.cpp:2683-2723`, `3693`), so a kernel can gather. What it
+  reads of its outputs is what the commit before left there: the range is
+  reserved, never uploaded (`hdSt/extCompGpuPrimvarBufferSource.cpp:48-53`).
+  Invocations of one dispatch are unordered, so a pass cannot follow a
+  pass, except inside one workgroup, which `barrier()` orders: a dispatch
+  count of 64 is one workgroup (`hdSt/codeGen.cpp:3382`), whose 64 threads
+  would each walk a 64th of the points a hundred times. That is 64 of the
+  GPU's threads for the whole mush, on buffers the generated code does not
+  declare `coherent`, so one invocation's writes are not promised to the
+  others. It was not built. A mush whose result is a function of the
+  inputs alone needs every vertex within `iterations` edges of a vertex,
+  which at 100 iterations is the mesh.
+- **Sharing the device's buffer.** HgiGL creates every buffer itself
+  (`hgiGL/buffer.cpp:21`); `HgiBufferDesc` names no external memory
+  (`hgi/buffer.h:55-59`), and `GL_EXT_memory_object` is used only to
+  present a Vulkan image (`hgiInterop/vulkan.cpp:283-315`). The points of
+  a mesh reach Storm as a `VtValue` (`hdSt/mesh.cpp:1465-1473`), and a
+  buffer resource given another handle loses it at the next reallocation
+  (`hdSt/vboMemoryManager.cpp:402`). HgiVulkan creates its own instance and
+  device (`hgiVulkan/hgi.cpp:44-45`) and its buffers carry no export
+  (`hgiVulkan/buffer.cpp:34-39`, `71`); the install is built without it
+  (`PXR_ENABLE_VULKAN_SUPPORT=OFF`). A scene index plug-in is handed no Hgi
+  either (`hd/sceneIndexPlugin.h:122-125`).
+- **Adding the passes as Storm computations.**
+  `HdStResourceRegistry::AddComputation` is public
+  (`hdSt/resourceRegistry.h:315-317`) and takes a mesh's vertex range, the way the smooth normals read the points of the
+  range they write (`hdSt/smoothNormals.cpp:262-264`). Only the mesh's Sync
+  calls it (`hdSt/mesh.cpp:1729-1737`, `1980`); `HdStMesh` and
+  `HdStRenderDelegate` are final (`hdSt/mesh.h:39`,
+  `hdSt/renderDelegate.h:36`) and the delegate makes its meshes by type
+  (`hdSt/renderDelegate.cpp:418-419`). A task's Prepare runs between Sync
+  and commit (`hd/engine.cpp:105`, `133`, `150`) and could add them, but
+  the tasks that run are the ones the application names, and for Storm
+  that list is fixed (`hdx/taskControllerSceneIndex.cpp:1261-1301`); a task
+  prim in the scene is inserted and never synced
+  (`hd/renderIndex.cpp:1629-1673`). A render delegate that wraps Storm's
+  cannot hand out the inner mesh's draw items (`hd/rprim.h:126-128`), and
+  Storm's render passes cast the index's delegate to their own
+  (`hdSt/renderPass.cpp:82-83`).
+
+So the passes stay on the engine's device. Drawing a mush chain as one
+per-vertex program needs a mush that is one pass over its inputs, a direct
+delta mush, which is a different deformer with its own precomputed tables
+and its own error.
 
 ## The contract
 
