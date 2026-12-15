@@ -410,6 +410,112 @@ def TestPendingValue(stage):
            "an abort drops it and Value falls back to the stage")
 
 
+def _ProxyStage():
+    """Main owns avars:rz and avars:ikfk; Arm carries both as proxies (one
+    connection to Main's avar), Relay a proxy of Arm's proxy, and Driven
+    an avar connected to a math output, which is not a proxy."""
+    fileLayer = Sdf.Layer.CreateAnonymous("proxy.usda")
+    fileLayer.ImportFromString('''#usda 1.0
+def RigExecRoot "Rig"
+{
+    def Scope "Controls"
+    {
+        def RigExecControl "Main"
+        {
+            custom double avars:ikfk = 0
+            double avars:rz = 0
+        }
+        def RigExecControl "Arm"
+        {
+            custom double avars:ikfk.connect = </Rig/Controls/Main.avars:ikfk>
+            double avars:rz.connect = </Rig/Controls/Main.avars:rz>
+        }
+        def RigExecControl "Relay"
+        {
+            double avars:rz.connect = </Rig/Controls/Arm.avars:rz>
+        }
+        def RigExecControl "Driven"
+        {
+            double avars:tx.connect = </Rig/Math.outputs:result>
+        }
+    }
+    def Scope "Math"
+    {
+        custom double outputs:result = 2
+    }
+}
+''')
+    stage = Usd.Stage.Open(fileLayer)
+    stage.SetEditTarget(Usd.EditTarget(stage.GetSessionLayer()))
+    return stage
+
+
+def TestProxyAvars():
+    """A proxy row reads, keys, resets and undoes its SOURCE avar, and
+    nothing is ever authored on the connected attribute."""
+    import timelineKeysModel
+    stage = _ProxyStage()
+    session = stage.GetSessionLayer()
+    main = stage.GetPrimAtPath("/Rig/Controls/Main")
+    arm = stage.GetPrimAtPath("/Rig/Controls/Arm")
+    source = main.GetAttribute("avars:rz")
+    proxyPath = arm.GetAttribute("avars:rz").GetPath()
+    by = {c.name: c for c in model.DiscoverChannels(arm, stage)[0]}
+    rz = by["avars:rz"]
+    _Check(rz.proxyOf == source.GetPath() and rz.attr == source,
+           "the proxy channel edits its source, got %s" % rz.proxyOf)
+    _Check(rz.prim == arm and rz.shortName == "rz",
+           "and is still listed on its own control")
+    _Check(by["avars:ikfk"].proxyOf == main.GetAttribute(
+        "avars:ikfk").GetPath() and by["avars:ikfk"].custom,
+        "a custom proxy avar is one too")
+    _Check(by["avars:tx"].proxyOf is None, "an unconnected avar is not")
+    relay = stage.GetPrimAtPath("/Rig/Controls/Relay")
+    chained = {c.name: c for c in model.DiscoverChannels(relay, stage)[0]}
+    _Check(chained["avars:rz"].proxyOf == source.GetPath(),
+           "a proxy of a proxy reaches the authoritative avar")
+    driven = stage.GetPrimAtPath("/Rig/Controls/Driven")
+    other = {c.name: c for c in model.DiscoverChannels(driven, stage)[0]}
+    _Check(other["avars:tx"].proxyOf is None
+           and other["avars:tx"].attr.GetPrim() == driven,
+           "a connection to a math output is not a proxy")
+
+    def _Untouched():
+        _Check(session.GetAttributeAtPath(proxyPath) is None
+               and not stage.GetAttributeAtPath(proxyPath).HasAuthoredValue(),
+               "nothing is authored on the connected attribute")
+
+    frame = Usd.TimeCode(5)
+    stack = rigExecUndo.UndoStack()
+    with model.EditScope(stage, [rz], stack, "Set rz"):
+        model.WriteValue(rz, 30.0, frame, model.WRITE_ANIMATION)
+    _Check(abs(source.Get(frame) - 30.0) < 1e-9 and model.IsAnimated(source),
+           "the key lands on the source")
+    _Check(abs(rz.Value(frame) - 30.0) < 1e-9 and rz.Animated(),
+           "and the proxy row shows it")
+    _Untouched()
+    _Check(timelineKeysModel.KeyedCurves(stage, [], [arm.GetPath()])
+           == [source.GetPath()],
+           "the timeline shows the source's keys for the proxy's control")
+    _Check(source in model.PoseChannels(arm, stage)
+           and stage.GetAttributeAtPath(proxyPath)
+           not in model.PoseChannels(arm, stage),
+           "zeroing the control clears the source")
+    _Check(model.PeerChannels(rz, [arm, main]) == [],
+           "a proxy and its source selected together are one channel")
+
+    with model.EditScope(stage, [rz], stack, "Reset rz"):
+        model.ResetValue(rz, frame, model.WRITE_ANIMATION)
+    _Check(abs(source.Get(frame)) < 1e-9, "reset keys the source's rest")
+    _Untouched()
+    stack.Undo()
+    _Check(abs(source.Get(frame) - 30.0) < 1e-9, "undo restores the source")
+    stack.Undo()
+    _Check(not model.IsAnimated(source) and source.Get(frame) == 0.0,
+           "and a second undo removes its key")
+    _Untouched()
+
+
 def TestMatches():
     _Check(model.Matches("avars:rx", ""), "an empty query keeps everything")
     _Check(model.Matches("avars:rx", "   "), "whitespace keeps everything")
@@ -435,6 +541,7 @@ def main():
     TestFocusIsTheLastSelected(stage)
     TestPeerChannels(stage)
     TestPendingValue(stage)
+    TestProxyAvars()
     TestMatches()
     print("test_avar_editor_model OK")
 

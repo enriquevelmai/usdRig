@@ -128,7 +128,9 @@ def PoseChannels(prim, stage=None):
         name = attr.GetName()
         if RigPrefixOf(name) is None or name in CONFIG_CHANNELS:
             continue
-        if attr.GetPath() in driven:
+        # A proxy avar is posed, and cleared, on its source.
+        attr = gizmoFrames.ProxySource(attr) or attr
+        if attr.GetPath() in driven or attr in out:
             continue
         out.append(attr)
     return out
@@ -304,16 +306,22 @@ class Channel(object):
 
     def __init__(self, prim, attr, stage):
         self.prim = prim
-        self.attr = attr
         self.name = attr.GetName()
+        self.custom = bool(attr.IsCustom())
+        # A proxy avar (gizmoFrames.ProxySource) is listed under its own
+        # name and reads, writes, keys and resets its SOURCE: `attr` is
+        # that attribute from here on, and `proxyOf` its path.
+        source = gizmoFrames.ProxySource(attr)
+        self.proxyOf = source.GetPath() if source else None
+        attr = source or attr
+        self.attr = attr
         # "tx" for "avars:tx"; the panel shows the short name and keeps the
         # full one in the tooltip.
         prefix = RigPrefixOf(self.name) or AVAR_PREFIX
         self.shortName = self.name[len(prefix):]
         self.kind = KindOf(attr)
         self.family = ValueFamily(attr)
-        self.custom = bool(attr.IsCustom())
-        self.fallback = FallbackValue(prim, attr)
+        self.fallback = FallbackValue(attr.GetPrim(), attr)
         self.allowedTokens = []
         if self.family == VALUE_TOKEN:
             tokens = attr.GetMetadata("allowedTokens")
@@ -531,7 +539,11 @@ def DiscoverChannels(prim, stage=None):
                 or attr.GetPath() in driven):
             hidden.append(name)
             continue
-        channels.append(Channel(prim, attr, stage))
+        channel = Channel(prim, attr, stage)
+        if channel.proxyOf in driven:
+            hidden.append(name)
+            continue
+        channels.append(channel)
 
     def key(channel):
         return (KIND_ORDER.index(channel.kind),
@@ -807,6 +819,8 @@ def PeerChannels(channel, prims):
     own = channel.prim.GetPath()
     name = channel.name
     stage = channel.attr.GetStage()
+    # A proxy and its source selected together are one attribute.
+    seen = {channel.attr.GetPath()}
     peers = []
     for prim in prims or []:
         if prim is None or not prim.IsValid() or prim.GetPath() == own:
@@ -817,8 +831,9 @@ def PeerChannels(channel, prims):
         peer = Channel(prim, attr, stage)
         # Same name, different TYPE is not the same channel: writing a
         # float into a token would either throw or author nonsense.
-        if peer.family != channel.family:
+        if peer.family != channel.family or peer.attr.GetPath() in seen:
             continue
+        seen.add(peer.attr.GetPath())
         peers.append(peer)
     return peers
 

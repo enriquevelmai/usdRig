@@ -16,9 +16,9 @@ import gizmoFrames
 from gizmoFrames import (
     AVAR_ORDER, AVAR_R, AVAR_RSPIN, AVAR_S, AVAR_T, AvarsMatrix,
     ComputeRigFrames, FindRigRoot, IsRigXformable, NormalizeAvarScale,
-    PoseProviderChain, ReadsScaleAvars, REST_R, REST_SPACE, REST_T, RestSpace,
-    RotationSign, ScalarAvar, _Context, _DropFromPreview, _MatrixAttr,
-    _PreviewBucket, _Previewed, _previewValues,
+    PoseProviderChain, ProxySource, ReadsScaleAvars, REST_R, REST_SPACE,
+    REST_T, RestSpace, RotationSign, ScalarAvar, _Context, _DropFromPreview,
+    _MatrixAttr, _PreviewBucket, _Previewed, _previewValues,
 )
 from gizmoRotation import (
     _AXES, _AxisRotation, _IDENTITY, _Linear, _NormalizeOrder, _RotationOnly,
@@ -454,7 +454,7 @@ class Target(object):
         return []
 
     def _Write(self, name, value):
-        self.writer.Set(self.prim.GetAttribute(name), float(value))
+        self.writer.Set(_Written(self.prim.GetAttribute(name)), float(value))
 
     def ApplyTranslate(self, worldDelta, *, snapStep=None,
                        snapAbsolute=False):
@@ -603,7 +603,7 @@ class RigPoseTarget(_RigTarget):
         return RotationSign(self.prim)
 
     def AttributePaths(self):
-        return [self.prim.GetPath().AppendProperty(n)
+        return [_Written(self.prim.GetAttribute(n)).GetPath()
                 for n in AVAR_T + AVAR_R + AVAR_S]
 
     def GizmoMatrix(self):
@@ -1229,10 +1229,15 @@ class XformPivotTarget(_XformTarget):
         pass
 
 
+def _Written(attr):
+    """Where a write to `attr` lands: a proxy avar's source, else itself."""
+    return ProxySource(attr) or attr
+
+
 def _ConnectedAvar(prim, names):
     for name in names:
         attr = prim.GetAttribute(name)
-        if attr and attr.HasAuthoredConnections():
+        if attr and attr.HasAuthoredConnections() and not ProxySource(attr):
             return name
     return None
 

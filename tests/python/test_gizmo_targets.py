@@ -15,7 +15,7 @@ import rigexec_test_env
 
 rigexec_test_env.SetupPluginTest()
 
-from pxr import Gf, Plug, Usd, UsdGeom  # noqa: E402
+from pxr import Gf, Plug, Sdf, Usd, UsdGeom  # noqa: E402
 
 import gizmoFrames  # noqa: E402
 import gizmoTargets  # noqa: E402
@@ -123,11 +123,52 @@ def TestWriterAuthorsTimeSample():
     _Check(_Close(attr.Get(frame), 4.0), "knot value")
 
 
+def TestProxyAvars():
+    """A handle on a proxy avar writes the avar it is connected to; any
+    other connection is still refused."""
+    stage, first, second = _PairStage()
+    time = Usd.TimeCode.Default()
+    source = first.GetAttribute("avars:rz")
+    proxy = second.GetAttribute("avars:rz")
+    proxy.AddConnection(source.GetPath())
+    writer = gizmoTargets.Writer(stage, time, gizmoTargets.WRITE_DEFAULT)
+    target, reason = gizmoTargets.MakeTarget(
+        stage, second, gizmoTargets.CHANNELS_POSE, writer)
+    _Check(target is not None, "a proxy avar is editable: %s" % reason)
+    paths = target.AttributePaths()
+    _Check(source.GetPath() in paths and proxy.GetPath() not in paths,
+           "the undo recorder watches the source")
+    target.BeginDrag()
+    target.ApplyRotateChannel(2, 20.0)
+    _Check(source.GetPath() in writer.Pending()
+           and proxy.GetPath() not in writer.Pending(),
+           "the drag collects on the source")
+    _Check(_Close(gizmoFrames.ScalarAvar(second, "avars:rz", time, 0.0),
+                  20.0), "and the proxy reads it while it is pending")
+    writer.CommitToStage()
+    _Check(_Close(source.Get(time), 20.0), "the release authors the source")
+    _Check(not proxy.HasAuthoredValue(),
+           "nothing is authored on the connected attribute")
+
+    stage.DefinePrim("/Asset/Rig/Math", "Scope").CreateAttribute(
+        "outputs:result", Sdf.ValueTypeNames.Double).Set(2.0)
+    joint = stage.DefinePrim("/Asset/Rig/Joint", "RigExecJoint")
+    for path in ("/Asset/Rig/Math.outputs:result",
+                 joint.GetAttribute("avars:tx").GetPath()):
+        attr = first.GetAttribute("avars:tx")
+        attr.SetConnections([path])
+        target, reason = gizmoTargets.MakeTarget(
+            stage, first, gizmoTargets.CHANNELS_POSE, writer)
+        _Check(target is None and "avars:tx is connected" in reason,
+               "a connection to %s is refused, got %r" % (path, reason))
+
+
 def main():
     _RegisterSchema()
     groups = [
         ("group transform delta", TestGroupTransformDelta),
         ("writer authors a time sample", TestWriterAuthorsTimeSample),
+        ("proxy avars", TestProxyAvars),
     ]
     for name, fn in groups:
         fn()
