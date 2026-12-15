@@ -202,12 +202,6 @@ RigExecBakedClassifyInput(const UsdAttribute &attribute, UsdTimeCode time,
         if (chainTargets.count(a.GetPath())) {
             *viaChain = true;
         }
-        // A cast read goes the long way: no handle of T stands on a double.
-        if constexpr (RigExecReadsDouble<T>) {
-            if (a.GetTypeName() == SdfValueTypeNames->Double) {
-                *viaChain = true;
-            }
-        }
         // Both halves of the OR are needed and neither implies the other.
         // ValueMightBeTimeVarying is false for an attribute whose strongest
         // opinion is exactly ONE time sample of a non-composable type
@@ -243,6 +237,32 @@ RigExecBakedClassifyInput(const UsdAttribute &attribute, UsdTimeCode time,
     }
 }
 
+/// Whether a T read of \p attribute ends on a double source, which
+/// RigExecResolvedInputs::GetAttribute casts.
+template <class T>
+inline bool
+RigExecBakedReadIsCast(const UsdAttribute &attribute)
+{
+    if constexpr (RigExecReadsDouble<T>) {
+        std::set<SdfPath> visiting;
+        UsdAttribute a = attribute;
+        while (a && visiting.insert(a.GetPath()).second) {
+            if (a.GetTypeName() == SdfValueTypeNames->Double) {
+                return true;
+            }
+            SdfPathVector connections;
+            if (a.HasAuthoredConnections()) {
+                a.GetConnections(&connections);
+            }
+            if (connections.size() != 1) {
+                break;
+            }
+            a = a.GetPrim().GetStage()->GetAttributeAtPath(connections[0]);
+        }
+    }
+    return false;
+}
+
 /// \p name pre-interned: the parallel resolve lanes pass file-scope tokens,
 /// because TfToken(const char *) takes the token registry's lock.
 template <class T>
@@ -265,7 +285,8 @@ RigExecBakedBindInput(const UsdPrim &prim, const TfToken &name, T fallback,
     UsdAttribute selected;
     RigExecBakedClassifyInput<T>(attribute, time, chainTargets, &viaChain,
                                  &varying, &selected, walk);
-    if (viaChain) {
+    // A cast read goes the long way: no handle of T stands on a double.
+    if (viaChain || RigExecBakedReadIsCast<T>(attribute)) {
         input.varying = true;
         input.resolvedAttr = attribute;
         return input;

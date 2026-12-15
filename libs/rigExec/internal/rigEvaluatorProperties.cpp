@@ -456,7 +456,20 @@ RigExecRigEvaluator::_CompilePropertyChains(
         const SdfValueTypeName consumerType = input.GetTypeName();
         const SdfValueTypeName targetType =
             targetAttr ? targetAttr.GetTypeName() : SdfValueTypeName();
-        if (!_PhasedTypesAgree(consumerType, targetType)) {
+        // A bool over a double is cast by the walk itself, which meets the
+        // chain's published value: its `final` one. No record holds a bool.
+        const bool castsToBool =
+            consumerType == SdfValueTypeNames->Bool &&
+            targetType.GetType() == SdfValueTypeNames->Double.GetType();
+        if (castsToBool) {
+            if (phase.kind != RigExecReadPhaseKind::Final) {
+                return refuse(path.GetString() + ": connects to " +
+                              target.GetString() +
+                              ", which math movers write; a bool input reads "
+                              "their result only, with rigExecReadPhase = "
+                              "\"final\"");
+            }
+        } else if (!_PhasedTypesAgree(consumerType, targetType)) {
             if (declared) {
                 refuse(who() + " reads " + target.GetString() + " (" +
                        targetType.GetAsToken().GetString() + ") into a " +
@@ -532,6 +545,19 @@ RigExecRigEvaluator::_CompilePropertyChains(
                               [&recorded](const SdfPath &hop) {
                                   return recorded.count(hop) != 0;
                               });
+        if (keep[i] && candidates[i].connection.consumerType ==
+                           SdfValueTypeNames->Bool) {
+            const SdfPath &consumer = candidates[i].connection.consumer;
+            bool notCompiled = false;
+            const SdfPath owner =
+                readerOf(_stage->GetAttributeAtPath(consumer), &notCompiled);
+            fail(consumer.GetString() + ": reads " +
+                     candidates[i].connection.target.GetString() +
+                     " through an input with a read phase of its own; connect "
+                     "it to the property directly",
+                 owner.IsEmpty() ? SdfPathVector() : SdfPathVector{owner});
+            return false;
+        }
         if (keep[i]) {
             recorded.insert(candidates[i].connection.consumer);
         }
