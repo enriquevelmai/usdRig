@@ -722,8 +722,8 @@ TestDeltaMush()
 /// whole run's bits. Unparsed tokens, a displacement outside [0, 1] under
 /// rest smoothing, a map without rest points, a default weight outside
 /// [0, 1] and weights past the written ranges are errors, and so are
-/// constraints outside [0, 1] or under a frame transport or a smoothing
-/// they are not defined for.
+/// constraints outside [0, 1] or under a smoothing they are not defined
+/// for; any frame transport holds them.
 void
 TestDeltaMushWeights()
 {
@@ -850,14 +850,23 @@ TestDeltaMushWeights()
                             &triangle, &over, &zero},
                            &actual, &error));
     CHECK(Contains(error, "outside [0, 1]"));
-    CHECK(!constrained.Run({&in, &restArray, &counts, &indices, &restSmoothing,
-                            &corner, &inward, &zero},
-                           &actual, &error));
-    CHECK(Contains(error, "need frameTransport = triangle"));
+    {
+        RigExecDeltaMushSettings settings;
+        settings.frameTransport = RigExecDeltaMushFrameTransport::Corner;
+        settings.inwardConstraint = inward;
+        std::vector<GfVec3f> expected = posed;
+        CHECK(RigExecApplyDeltaMush(&expected, rest.points, rest.counts,
+                                    rest.indices, 3, 0.5, true, 0, 1,
+                                    settings));
+        CHECK(constrained.Run({&in, &restArray, &counts, &indices,
+                               &restSmoothing, &corner, &inward, &zero},
+                              &actual));
+        CHECK(SameBits(expected, actual));
+    }
     CHECK(!constrained.Run({&in, &restArray, &counts, &indices, &lengthWeighted,
                             &triangle, &zero, &outward},
                            &actual, &error));
-    CHECK(Contains(error, "need simple smoothing"));
+    CHECK(Contains(error, "use simple smoothing"));
 
     Node based(DeltaMush(),
                {&DeltaMushPoints(), &DeltaMushRest(), &DeltaMushCounts(),

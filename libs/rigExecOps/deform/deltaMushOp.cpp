@@ -241,25 +241,16 @@ SettingsOf(const rigExec::RigExecOpBatch &batch, size_t k,
                                       p.settings.inwardConstraint);
     s.outwardConstraint = FedOr<float>(io, DeltaMushOutwardConstraint(),
                                        p.settings.outwardConstraint);
-    for (float c : {s.inwardConstraint, s.outwardConstraint}) {
-        if (!std::isfinite(c) || c < 0 || c > 1)
-            return Fail(error, "DeltaMush",
-                        "inputs:inwardConstraint or inputs:outwardConstraint "
-                        "is not finite or outside [0, 1]");
-    }
-    if (!s.Constrains())
-        return true;
-    if (s.frameTransport != rigExec::RigExecDeltaMushFrameTransport::Triangle)
+    if (!rigExec::deltaMushDetail::ConstraintsInRange(s))
+        return Fail(error, "DeltaMush",
+                    "inputs:inwardConstraint or inputs:outwardConstraint "
+                    "is not finite or outside [0, 1]");
+    if (!rigExec::deltaMushDetail::ConstraintsValid(s, out->distanceWeight))
         return Fail(error, "DeltaMush",
                     "inputs:inwardConstraint and inputs:outwardConstraint "
-                    "need frameTransport = triangle");
-    if (s.smoothing == rigExec::RigExecDeltaMushSmoothing::LengthWeighted ||
-        (s.smoothing == rigExec::RigExecDeltaMushSmoothing::Rest &&
-         out->distanceWeight != 0))
-        return Fail(error, "DeltaMush",
-                    "inputs:inwardConstraint and inputs:outwardConstraint "
-                    "need simple smoothing, or rest smoothing with no "
-                    "distanceWeight");
+                    "are not held by lengthWeighted smoothing and are "
+                    "unverified with a distanceWeight: use simple smoothing, "
+                    "or rest smoothing with no distanceWeight");
     return true;
 }
 
@@ -553,9 +544,10 @@ const rigExec::RigExecPropertyInfo kInwardConstraintProperty =
         names::inputsInwardConstraint, &kFree,
         R"(The share, in [0,1], every smoothing step loses of its motion below
 the surface, along the vertex normal of the iteration it reads, in both
-reference and incoming iterations. Nonzero needs frameTransport =
-triangle, whose normal it shares, and simple smoothing or rest smoothing
-with no distanceWeight.)");
+reference and incoming iterations. That normal sums the triangle at each
+face corner, as the triangle frame transport's does, under any
+frameTransport. Nonzero needs simple smoothing or rest smoothing with no
+distanceWeight.)");
 const rigExec::RigExecPropertyInfo kOutwardConstraintProperty =
     authoring::Property(
         names::inputsOutwardConstraint, &kFree,

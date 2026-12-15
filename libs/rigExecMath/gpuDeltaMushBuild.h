@@ -23,8 +23,10 @@ namespace rigExec {
 /// \p restData at \p displacement, blended by \p envelope (one weight per
 /// point, or null at full strength). False, with \p why, for what the passes
 /// do not run: rest data or a displacement the kernel refuses, which fail the
-/// CPU op and are its to report, and the corner frame transport, whose
-/// per-corner angle weights no vertex frame holds.
+/// CPU op and are its to report, the corner frame transport, whose
+/// per-corner angle weights no vertex frame holds, and constrained steps
+/// under the vertex frame transport, whose Newell normal is not the one the
+/// steps are held along: a vertex has one row of terms.
 template <class Point, class Wide>
 bool
 RigExecBuildGpuDeltaMushLayout(
@@ -64,8 +66,10 @@ RigExecBuildGpuDeltaMushLayout(
         return fail("delta mush rest data");
     const bool constrained = settings.Constrains();
     if (constrained &&
-        restData.constraintTriangles.size() != restData.indices.size())
+        restData.ConstraintTriangles().size() != restData.indices.size())
         return fail("delta mush rest data");
+    if (constrained && restores && restData.transport.cornerTriangles.empty())
+        return fail("constrained vertex frame transport");
     t.inwardConstraint = settings.inwardConstraint;
     t.outwardConstraint = settings.outwardConstraint;
     built.passes.assign(size_t(restData.iterations),
@@ -158,7 +162,7 @@ RigExecBuildGpuDeltaMushLayout(
     // terms, the triangles its smoothing steps and its frame both sum.
     const auto eachTerm = [&](const auto &put) {
         const std::vector<std::array<int, 2>> &triangles =
-            constrained ? restData.constraintTriangles
+            constrained ? restData.ConstraintTriangles()
                         : transport.cornerTriangles;
         const bool corners = !triangles.empty();
         size_t offset = 0;

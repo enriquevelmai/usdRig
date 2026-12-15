@@ -3576,7 +3576,7 @@ class RigExecDeltaMushMover "RigExecDeltaMushMover" (
         doc = "Return the smoothed incoming shape without restoring detail."
     )
     float inputs:inwardConstraint = 0 (
-        doc = "The share, in [0,1], every smoothing step loses of its motion below the surface, along the vertex normal of the iteration it reads, in both reference and incoming iterations. Nonzero needs frameTransport = triangle, whose normal it shares, and simple smoothing or rest smoothing with no distanceWeight."
+        doc = "The share, in [0,1], every smoothing step loses of its motion below the surface, along the vertex normal of the iteration it reads, in both reference and incoming iterations. That normal sums the triangle at each face corner, as the triangle frame transport's does, under any frameTransport. Nonzero needs simple smoothing or rest smoothing with no distanceWeight."
     )
     float inputs:outwardConstraint = 0 (
         doc = "The share, in [0,1], every smoothing step loses of its motion above the surface; otherwise as inwardConstraint."

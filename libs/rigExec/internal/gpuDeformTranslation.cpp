@@ -222,6 +222,10 @@ RigExecGpuDeformSupports(RigExecRevisionOp op, const RigExecMoverParameters &p,
             p.mushSettings.frameTransport ==
                 RigExecDeltaMushFrameTransport::Corner)
             return _Fail(why, "corner frame transport");
+        if (!p.mushSettings.onlySmooth && p.mushSettings.Constrains() &&
+            p.mushSettings.frameTransport ==
+                RigExecDeltaMushFrameTransport::Vertex)
+            return _Fail(why, "constrained vertex frame transport");
         return true;
     default:
         return _Fail(why, "op has no GPU program entry");

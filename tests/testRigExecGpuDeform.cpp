@@ -1306,8 +1306,8 @@ main()
         CHECK(translation.LayoutBuilds() == 2);
 
         // What the passes do not run is refused, and its chain stays on the
-        // CPU: corner frames, a computation map, a mush that is not last, a
-        // constraint the kernel refuses.
+        // CPU: corner frames, a computation map, a mush that is not last,
+        // constrained steps under vertex frames.
         const auto refused = [&](const std::vector<Revision> &revisions) {
             std::vector<RigExecGpuRevisionInput> inputs;
             for (const Revision &r : revisions) {

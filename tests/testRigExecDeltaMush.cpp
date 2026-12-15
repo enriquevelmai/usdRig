@@ -743,8 +743,10 @@ CheckTriangleTransport()
 // height, and each constraint holds only the steps on its side of the
 // surface. The
 // masked kernel gives the full one's bytes, with and without its memo, and
-// a vertex group reads every point. Constraints outside [0, 1], or nonzero
-// under a transport or a smoothing they are not defined for, are refused.
+// a vertex group reads every point. The steps are held the same under every
+// frame transport and with none, so a mush that only smooths gives the same
+// points whatever its transport. Constraints outside [0, 1], or nonzero
+// under a smoothing they are not defined for, are refused.
 static void
 CheckConstraints()
 {
@@ -773,14 +775,15 @@ CheckConstraints()
     CHECK((RigExecBuildDeltaMushRestData<GfVec3f, GfVec3d>(
         reference.rest, reference.counts, reference.indices, 3, 0.45, false, 0,
         settings, &data)));
-    CHECK(data.constraintTriangles.size() == reference.indices.size());
+    CHECK(data.constraintTriangles.empty());
+    CHECK(data.ConstraintTriangles().size() == reference.indices.size());
     const std::vector<GfVec3f> &posed = reference.input;
     std::vector<GfVec3d> normals(posed.size(), GfVec3d(0));
     for (size_t c = 0; c < reference.indices.size(); ++c) {
         const GfVec3d origin(posed[reference.indices[c]]);
         normals[reference.indices[c]] +=
-            GfCross(GfVec3d(posed[data.constraintTriangles[c][0]]) - origin,
-                    GfVec3d(posed[data.constraintTriangles[c][1]]) - origin);
+            GfCross(GfVec3d(posed[data.ConstraintTriangles()[c][0]]) - origin,
+                    GfVec3d(posed[data.ConstraintTriangles()[c][1]]) - origin);
     }
     const auto step = [&](float inward, float outward) {
         RigExecDeltaMushSettings s = settings;
@@ -844,14 +847,44 @@ CheckConstraints()
     CHECK(builds(refused, 1));
     refused.smoothing = RigExecDeltaMushSmoothing::LengthWeighted;
     CHECK(!builds(refused));
+    const auto triangles = data.ConstraintTriangles();
+    auto smoothed = reference.input;
+    settings.onlySmooth = true;
+    CHECK((RigExecApplyDeltaMushKernel<GfVec3f, GfVec3d>(
+        &smoothed, reference.rest, reference.counts, reference.indices, 3,
+        0.45, false, 0, 1, settings)));
     for (auto transport : {RigExecDeltaMushFrameTransport::Vertex,
                            RigExecDeltaMushFrameTransport::Corner}) {
-        refused = settings;
-        refused.frameTransport = transport;
-        CHECK(!builds(refused));
-        refused.inwardConstraint = refused.outwardConstraint = 0;
-        CHECK(builds(refused));
+        auto other = settings;
+        other.frameTransport = transport;
+        CHECK((RigExecBuildDeltaMushRestData<GfVec3f, GfVec3d>(
+            reference.rest, reference.counts, reference.indices, 3, 0.45,
+            false, 0, other, &data)));
+        CHECK(data.constraintTriangles == triangles);
+        auto points = reference.input;
+        CHECK(RigExecApplyDeltaMushWithRestData(&points, data, 1.0));
+        CHECK(SameBytes(points, smoothed));
+        other.onlySmooth = false;
+        auto free = other;
+        free.inwardConstraint = free.outwardConstraint = 0;
+        auto held = reference.input, loose = held, part = held;
+        CHECK((RigExecBuildDeltaMushRestData<GfVec3f, GfVec3d>(
+            reference.rest, reference.counts, reference.indices, 3, 0.45,
+            false, 0, other, &data)));
+        CHECK(data.transport.cornerTriangles.empty());
+        CHECK(RigExecApplyDeltaMushWithRestData(&held, data, 1.0));
+        CHECK(RigExecApplyDeltaMush(&loose, reference.rest, reference.counts,
+                                    reference.indices, 3, 0.45, false, 0, 1,
+                                    free));
+        CHECK(!Near(held, loose, 0.01));
+        CHECK(RigExecApplyDeltaMushWithRestDataMasked(&part, data, 1.0,
+                                                      active));
+        for (size_t i = 0; i < held.size(); ++i) {
+            const GfVec3f &expected = active[i] ? held[i] : reference.input[i];
+            CHECK(std::memcmp(&part[i], &expected, sizeof(GfVec3f)) == 0);
+        }
     }
+    settings.onlySmooth = false;
     for (float value : {-0.25f, 1.5f, std::nanf("")}) {
         refused = settings;
         refused.outwardConstraint = value;

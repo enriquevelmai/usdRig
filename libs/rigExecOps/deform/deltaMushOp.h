@@ -51,8 +51,8 @@ const rigExec::RigExecOpHandle &DeltaMush();
 // FrameTransport (Int, the settings' enum values) and SmoothWeights
 // (FloatArray), Iterations (Int), Edges (IntArray) and InwardConstraint and
 // OutwardConstraint (Float) override the payload's settings when fed.
-// Constraints outside [0, 1], or nonzero under a frame transport or a
-// smoothing they are not defined for, are an error. Frame (Mat4d)
+// Constraints outside [0, 1], or nonzero under a smoothing they are not
+// defined for, are an error. Frame (Mat4d)
 // composes after ComputationToTarget. Base (Vec3fArray) is the rest when
 // Rest is empty, which a map other than the identity or a Frame refuses
 // unless the mover only smooths.
