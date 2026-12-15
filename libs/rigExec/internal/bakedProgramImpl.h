@@ -882,8 +882,10 @@ struct RigExecBakedGeomChain {
     /// runs
     /// `gpuOpSteps` (its range steps and tail, in program order), then its
     /// derived steps. A range step that waited marks its group in
-    /// `gpuGroupsDeferred`.
+    /// `gpuGroupsDeferred`. `gpuReadback`: the device's points come back
+    /// and are published, in shader mode too.
     bool gpu = false;
+    bool gpuReadback = false;
     std::vector<char> gpuGroupsDeferred;
     std::vector<int> gpuOpSteps;
     std::vector<uint32_t> gpuOpNodes;

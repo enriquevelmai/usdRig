@@ -446,7 +446,8 @@ RunGpuOpChainSteps(RigExecBakedProgramImpl &B,
 // The shader-mode boundary: each translated chain publishes its program in
 // place of its points, and its derived extents are measured from the
 // extent sample. A chain that did not translate runs its op steps and
-// publishes points as always.
+// publishes points as always. A chain that is read back stays pending for
+// the device.
 bool
 ResolveShaderChains(RigExecBakedProgramImpl &B, UsdTimeCode time,
                     std::vector<std::string> *diagnostics)
@@ -454,7 +455,7 @@ ResolveShaderChains(RigExecBakedProgramImpl &B, UsdTimeCode time,
     bool ok = true;
     std::vector<RigExecBakedProgramImpl::GeomChain *> measure;
     for (RigExecBakedProgramImpl::GeomChain &chain : B.chains) {
-        if (!chain.gpu || !chain.gpuPending)
+        if (!chain.gpu || chain.gpuReadback || !chain.gpuPending)
             continue;
         chain.gpuPending = false;
         if (!chain.haveBase)
@@ -637,17 +638,15 @@ GpuSlotChain(const RigExecBakedProgramImpl &B, RigExecBakedSlotDomain domain,
 // Whether the device takes op member \p r of \p chain: a skin, a layered
 // skin the program skins as one entry, a blend whose samples are layouts
 // and activations Build fixed, or a delta mush that ends the chain and is
-// framed by no provider, whose passes follow the program. A consumer that
-// draws the program (\p shader) runs no pass, so it takes no delta mush.
+// framed by no provider, whose passes follow the program.
 bool
-DeviceOpMember(const RigExecBakedProgramImpl::GeomChain &chain, size_t r,
-               bool shader)
+DeviceOpMember(const RigExecBakedProgramImpl::GeomChain &chain, size_t r)
 {
     const RigExecBakedProgramImpl::GeomRevision &revision = chain.revisions[r];
     if (revision.opLayeredSkin)
         return true;
     if (revision.opMush)
-        return !shader && r + 1 == chain.revisions.size() &&
+        return r + 1 == chain.revisions.size() &&
                revision.influenceSlots.empty();
     if (revision.opWhole)
         return false;
@@ -703,6 +702,7 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
     }
     for (auto &chain : B.chains) {
         chain.gpu = false;
+        chain.gpuReadback = false;
         chain.gpuGroupsDeferred.clear();
         chain.gpuDerivedSteps.clear();
     }
@@ -730,7 +730,12 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
         bool eligible = !blocked[c] && !chain.revisions.empty() &&
                         chain.groupBounds.size() >= 3;
         for (size_t r = 0; eligible && r < chain.revisions.size(); ++r)
-            eligible = DeviceOpMember(chain, r, shader);
+            eligible = DeviceOpMember(chain, r);
+        // A consumer that draws the program runs one pass per point and no
+        // other, so a chain that ends in a delta mush is read back for it
+        // too.
+        const bool readback = !shader || (!chain.revisions.empty() &&
+                                          chain.revisions.back().opMush);
         for (const auto &revision : chain.revisions) {
             // A current-phase weight field or a snapshot reads the points
             // entering a revision.
@@ -747,7 +752,7 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
         // reads them all (normals, a surface projector) keeps the chain on
         // the CPU. An extent is measured from a sample.
         for (const auto &derived : chain.derived) {
-            if (shader &&
+            if (!readback &&
                 (derived.matrixTarget ||
                  derived.revision.op != RigExecRevisionOp::RecomputeExtent))
                 eligible = false;
@@ -755,6 +760,7 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
         if (!eligible)
             continue;
         chain.gpu = true;
+        chain.gpuReadback = readback;
         chain.gpuGroupsDeferred.assign(chain.groupBounds.size() - 1, 0);
     }
     // The derived steps are indexed at the first boundary: compiling the
@@ -1091,14 +1097,11 @@ RigExecBakedResolveGpuChains(RigExecBakedProgramImpl *program, UsdTimeCode time,
     } else {
         translateRange(0, translate.size());
     }
-    if (B.gpuDeformMode == RigExecGpuDeformMode::Shader) {
-        const bool ok = ResolveShaderChains(B, time, diagnostics);
-        RekeyGpuChains(B, translate);
-        return ok;
-    }
-    if (B.gpuDeformMode != RigExecGpuDeformMode::Readback) {
+    const bool shader = B.gpuDeformMode == RigExecGpuDeformMode::Shader;
+    if (!shader && B.gpuDeformMode != RigExecGpuDeformMode::Readback) {
         return true;
     }
+    bool ok = !shader || ResolveShaderChains(B, time, diagnostics);
     std::vector<size_t> device, cpu, moved;
     std::vector<RigExecGpuDeformJob> jobs;
     for (size_t c = 0; c < B.chains.size(); ++c) {
@@ -1130,6 +1133,11 @@ RigExecBakedResolveGpuChains(RigExecBakedProgramImpl *program, UsdTimeCode time,
         job.out = reinterpret_cast<float *>(chain.gpuScratch.data());
         jobs.push_back(job);
         device.push_back(c);
+    }
+    // Nothing to read back among a drawn program's chains.
+    if (shader && device.empty() && cpu.empty()) {
+        RekeyGpuChains(B, translate);
+        return ok;
     }
     const RigExecGpuDeformRunner runner = RigExecGetGpuDeformRunner();
     const auto t0 = std::chrono::steady_clock::now();
@@ -1165,7 +1173,6 @@ RigExecBakedResolveGpuChains(RigExecBakedProgramImpl *program, UsdTimeCode time,
             cpu.push_back(device[j]);
         }
     }
-    bool ok = true;
     for (const size_t c : cpu) {
         ok = RunGpuOpChainSteps(B, B.chains[c], time, diagnostics) && ok;
         moved.push_back(c);

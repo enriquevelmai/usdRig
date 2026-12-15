@@ -660,7 +660,8 @@ TestSkinOpChainOnDevice(bool device, void (*registerRunner)(), const char *name)
         }
         CHECK(ranges >= 2);
         const RigExecBakedProgramImpl::GeomChain *chain = BodyChain(*evaluator);
-        CHECK(chain && chain->gpu);
+        CHECK(chain && chain->gpu &&
+              chain->gpuReadback == (evaluator == &readback));
     }
 
     RigExecSetGpuDeformRunner(nullptr);
@@ -918,8 +919,8 @@ SheetChain(const RigExecRigEvaluator &evaluator)
 // constrained: with readback its program and the mush's passes run on the
 // device at the boundary, or, with no device, as op bodies there, bit for
 // bit the CPU's.
-// A consumer that draws the program runs no pass: its chain stays on the
-// CPU.
+// A consumer that draws the program runs no pass: its chain is read back
+// too, and publishes the same points.
 void
 TestMushOpChainOnDevice(bool device)
 {
@@ -942,8 +943,10 @@ TestMushOpChainOnDevice(bool device)
         const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
         CHECK(chain && chain->gpu && chain->revisions.size() == 3 &&
               chain->revisions.back().op == RigExecRevisionOp::DeltaMush);
-        CHECK(SheetChain(shader) && !SheetChain(shader)->gpu);
+        const RigExecBakedProgramImpl::GeomChain *drawn = SheetChain(shader);
+        CHECK(drawn && drawn->gpu && drawn->gpuReadback);
         CHECK(StepKinds(cpu) == StepKinds(readback));
+        CHECK(StepKinds(cpu) == StepKinds(shader));
         if (!chain || !chain->gpu)
             continue;
 
@@ -951,7 +954,8 @@ TestMushOpChainOnDevice(bool device)
         for (int t = 1; t <= 4; ++t) {
             const VtVec3fArray a = SheetOf(cpu.Evaluate(UsdTimeCode(t)));
             const VtVec3fArray b = SheetOf(readback.Evaluate(UsdTimeCode(t)));
-            CHECK(a.size() == kSheetSide * kSheetSide && a == b);
+            const VtVec3fArray c = SheetOf(shader.Evaluate(UsdTimeCode(t)));
+            CHECK(a.size() == kSheetSide * kSheetSide && a == b && a == c);
             CHECK(chain->gpuTranslated && chain->gpuLastSerial == 0);
         }
 
@@ -965,7 +969,7 @@ TestMushOpChainOnDevice(bool device)
             const VtVec3fArray c = SheetOf(shader.Evaluate(UsdTimeCode(t)));
             CHECK(between.valid);
             CHECK(a.size() == kSheetSide * kSheetSide && b.size() == a.size());
-            CHECK(a == c);
+            CHECK(b == c && drawn && !drawn->gpuPublication);
             for (size_t i = 0; i < a.size() && i < b.size(); ++i)
                 for (int axis = 0; axis < 3; ++axis)
                     worst = std::max(worst, std::fabs(a[i][axis] - b[i][axis]));

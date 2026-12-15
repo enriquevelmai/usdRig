@@ -62,7 +62,8 @@ enum class RigExecGpuDeformMode {
     /// publication; everything downstream sees ordinary points.
     Readback,
     /// The program is published for a renderer to run (a Storm
-    /// ExtComputation); the points stay on the GPU.
+    /// ExtComputation); the points stay on the GPU. A chain with passes
+    /// after its program (a delta mush) is read back.
     Shader,
 };
 

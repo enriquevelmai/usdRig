@@ -37,7 +37,10 @@ mush as its last member, and no step outside the chain reads its points.
 Its head runs in the graph; its range steps wait for the publication
 boundary, where the device runs the program and then the delta mush's
 passes, or the same op steps run on the CPU when no device is registered,
-the device refuses the job or a member does not translate. Every other
+the device refuses the job or a member does not translate. With `shader`
+a chain is published as its program in place of its points, except a chain
+that ends in a delta mush, which the device runs and reads back as with
+`readback`: the two kinds of chain stand side by side in one rig. Every other
 chain runs its op steps on the CPU, bit for bit as with the mode off: a
 one-group chain, a chain holding a Matrix, Wire or any other mover, a skin
 whose layout can move, a layered skin that skins its base points or
@@ -51,9 +54,22 @@ envelope that is not full strength, since a program entry holds one
 envelope; a delta mush with `frameTransport = corner`, whose per-corner
 angle weights no vertex frame holds, or with a `computationToTarget` other
 than the identity; and any member the CPU op itself would refuse, which the
-op then reports. A chain that ends in a delta mush is read back only:
-`shader` leaves it on the CPU, because a consumer that draws the program
-runs one pass per point and no other.
+op then reports.
+
+A chain that ends in a delta mush is never drawn as a program. Storm runs
+an ExtComputation's kernel in one dispatch per commit, a thread per point,
+with inputs it uploads from the CPU: an input is never another
+computation's output, so no kernel reads what a pass before it wrote, and
+the smoothing passes have no buffer to swap. The passes would have to be
+Storm computations on the mesh's own point range
+(`HdStResourceRegistry::AddComputation`), which only the mesh's Sync
+reaches, and `HdStMesh` and `HdStRenderDelegate` are final; a task could
+add them between Sync and commit, but a scene index plug-in adds no task
+to the host's list. So with `shader` the mush chain's points come back
+from the device and reach Storm as points, with the extent, normals and
+every other derived step computed from them as with `readback`, and what
+the device does not take of it runs on the CPU, bit for bit as with the
+mode off.
 
 ## The contract
 
@@ -201,8 +217,10 @@ their CPU code bit for bit:
 | Delta mush: reconstruct pass | float judge | tolerance (sqrt and divide in the frame); bit-identical where no detail is restored |
 | XPBD solve | `RigExecSolveCloth` | float rounding (divide, sqrt, pow) |
 
-The float judge itself agrees with the CPU op chain to a tolerance, not to
-the bit, because the op kernels compute some steps in double. The delta
+A delta mush chain read back under `shader` is the `readback` job: the
+same rows, the same bits. The float judge itself agrees with the CPU op
+chain to a tolerance, not to the bit, because the op kernels compute some
+steps in double. The delta
 mush judge multiplies by the stored reciprocal of a vertex's weight sum
 where the CPU kernel divides, so it agrees with that kernel to a tolerance
 too, and to the bit at every vertex the kernel keeps at its entering

@@ -69,8 +69,9 @@ the default smoothing and transport.
 
 With `RIGEXEC_GPU_DEFORM=readback`, a mush that ends a chain of skins and
 blend shapes runs on the GPU device after them, as float smoothing passes
-and one pass that restores the detail (`docs/specs/gpu-device.md`). A mush
-with `frameTransport = corner`, a `computationToTarget` other than the
+and one pass that restores the detail (`docs/specs/gpu-device.md`). With
+`shader` the same chain runs there too and its points are read back, since
+Storm draws one pass per point. A mush with `frameTransport = corner`, a `computationToTarget` other than the
 identity or a `rigExec:frame` provider stays on the CPU.
 
 ## Wiring
