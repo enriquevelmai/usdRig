@@ -210,9 +210,8 @@ RigExecBridgeFrameCache::CarryEntry(const RigExecCacheCall &call,
     }
     RigExecSharedFrame frame;
     std::shared_ptr<const void> retained;
-    size_t bytes = 0;
-    if (!_frameCache->Lookup(oldKey, &frame, &retained, &bytes) ||
-        !frame->IsValid() || !retained) {
+    if (!_frameCache->Lookup(oldKey, &frame, &retained) || !frame->IsValid() ||
+        !retained) {
         return false;
     }
     // The rewrite sequence: publish under the new key, evict the old,
@@ -226,8 +225,11 @@ RigExecBridgeFrameCache::CarryEntry(const RigExecCacheCall &call,
         carried.aliasTimes.clear();
         carried.aliasTimes.push_back(RigExecTicksOf(time));
     }
-    if (!_frameCache->Publish(newKey, RigExecTicksOf(time), frame, bytes,
-                              retained, &carried)) {
+    if (!_frameCache->Publish(
+            newKey, RigExecTicksOf(time), frame,
+            static_cast<const RigExecRetainedFrameState *>(retained.get())
+                ->RetainedCost(),
+            retained, &carried)) {
         return false;
     }
     _frameCache->Evict(oldKey);
@@ -334,7 +336,7 @@ RigExecBridgeFrameCache::_TrySparseServe(const RigExecCacheCall &call,
         provenance.unfoldedControlDigest = unfolded;
     }
     if (_frameCache->Publish(key, RigExecTicksOf(time), base,
-                             retained->RetainedBytes(), handle,
+                             retained->RetainedCost(), handle,
                              haveProvenance ? &provenance : nullptr)) {
         _warmIndex->NoteCompleted(_rigPath, stamped, key,
                                   _warmIndex->CurrentGeneration(_rigPath));
@@ -602,13 +604,12 @@ RigExecBridgeFrameCache::MemoizeLive(const RigExecCacheCall &call,
                         *call.evaluator.GetBakedProgram()));
             auto retained = std::make_shared<RigExecRetainedFrameState>(
                 std::move(retainedState));
-            const size_t retainedBytes = retained->RetainedBytes();
             RigExecEntryProvenance provenance =
                 RigExecFullEvalProvenance(view, RigExecTicksOf(time));
             provenance.unfoldedControlDigest = memoUnfolded;
-            stored = _frameCache->Publish(key, RigExecTicksOf(time),
-                                          std::move(frame), retainedBytes,
-                                          retained, &provenance);
+            stored = _frameCache->Publish(
+                key, RigExecTicksOf(time), std::move(frame),
+                retained->RetainedCost(), retained, &provenance);
         } else {
             stored = _frameCache->Publish(key, RigExecTicksOf(time),
                                           std::move(frame));

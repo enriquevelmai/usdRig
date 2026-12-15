@@ -60,7 +60,7 @@ bool RigExecPublishBackgroundCompletion(
     RigExecFrameGeneration generation,
     const RigExecBackgroundScheduler *scheduler, const SdfPath &rig,
     RigExecWarmFenceToken fenceToken, std::shared_ptr<const void> retained,
-    size_t retainedBytes, const RigExecEntryProvenance *provenance,
+    RigExecRetainedCost retainedCost, const RigExecEntryProvenance *provenance,
     RigExecWarmFrameIndex *warmIndex = nullptr);
 
 /// Test-only probe for the deterministic fence-race test: when set, the

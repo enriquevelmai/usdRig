@@ -54,6 +54,37 @@ RigExecRetainedFrameState::RetainedBytes() const
     return RigExecRetainedSourcesBytes(*this);
 }
 
+RigExecRetainedCost
+RigExecRetainedFrameState::RetainedCost() const
+{
+    RigExecRetainedCost cost(RetainedBytes());
+    if (const RigExecFrozenStaticSamples *table = inputs.staticSamples.get()) {
+        const size_t bytes =
+            sizeof(*table) +
+            table->samples.size() * sizeof(RigExecSampledInput) +
+            table->level1.size() * sizeof(uint64_t) + table->digestible.size();
+        cost.tables.push_back({{table, bytes}, &table->arrays});
+    }
+    if (const RigExecHeadLeafConstants *table =
+            inputs.headLeafConstants.get()) {
+        const size_t bytes =
+            sizeof(*table) +
+            table->keys.size() * (sizeof(SdfPath) + sizeof(VtValue) +
+                                  sizeof(uint64_t) + 2 * sizeof(char));
+        cost.tables.push_back({{table, bytes}, &table->arrays});
+    }
+    if (const RigExecFrameDigestOrder *order = inputs.digestOrder.get()) {
+        cost.tables.push_back(
+            {{order, RigExecFrameDigestOrderBytes(*order)}, nullptr});
+    }
+    if (const std::vector<int32_t> *entries = inputs.staticEntries.get()) {
+        cost.tables.push_back(
+            {{entries, sizeof(*entries) + entries->size() * sizeof(int32_t)},
+             nullptr});
+    }
+    return cost;
+}
+
 namespace {
 
 size_t
@@ -99,6 +130,21 @@ _ArrayBytes(const VtValue &value)
     return sizeof(VtValue);
 }
 
+template <class Array>
+bool
+_NoteArray(const VtValue &value, std::vector<RigExecSharedBytes> *arrays)
+{
+    if (!value.IsHolding<Array>()) {
+        return false;
+    }
+    const Array &array = value.UncheckedGet<Array>();
+    if (!array.empty()) {
+        arrays->push_back(
+            {array.cdata(), array.size() * sizeof(typename Array::value_type)});
+    }
+    return true;
+}
+
 // Whether \p sample is the entry of \p inputs' static table it is marked as.
 bool
 _CopiesStaticEntry(const RigExecFrameInputs &inputs,
@@ -131,13 +177,31 @@ _ForEachRetainedSample(const RigExecRetainedFrameState &state, Visit &&visit)
 
 } // namespace
 
+void
+RigExecNoteSharedArray(const VtValue &value,
+                       std::vector<RigExecSharedBytes> *arrays)
+{
+    if (!value.IsArrayValued()) {
+        return;
+    }
+    (void)(_NoteArray<VtVec3fArray>(value, arrays) ||
+           _NoteArray<VtFloatArray>(value, arrays) ||
+           _NoteArray<VtIntArray>(value, arrays) ||
+           _NoteArray<VtVec3dArray>(value, arrays) ||
+           _NoteArray<VtVec2fArray>(value, arrays) ||
+           _NoteArray<VtVec4fArray>(value, arrays) ||
+           _NoteArray<VtDoubleArray>(value, arrays) ||
+           _NoteArray<VtBoolArray>(value, arrays) ||
+           _NoteArray<VtStringArray>(value, arrays));
+}
+
 size_t
 RigExecRetainedSourcesBytes(const RigExecRetainedFrameState &state)
 {
-    // The constant head leaves, the static samples (staticSamples) and the
-    // digest order are tables every frame sampled under one program state
-    // shares, so no frame counts them; a retained frame keeps its state's
-    // tables alive. Nor does it count the list of the entries it shares.
+    // The constant head leaves, the static samples (staticSamples), the
+    // digest order and the list of the static entries are tables every frame
+    // sampled under one program state shares, so no frame counts them: the
+    // cache charges each once (RetainedCost).
     size_t total = sizeof(RigExecRetainedFrameState);
     for (const RigExecSampledInput &sampled : state.inputs.values) {
         // The frame's own part of a sample is its entry: a path's text is

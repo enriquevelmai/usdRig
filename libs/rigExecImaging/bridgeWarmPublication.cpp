@@ -35,7 +35,7 @@ RigExecPublishBackgroundCompletion(
     RigExecFrameGeneration generation,
     const RigExecBackgroundScheduler *scheduler, const SdfPath &rig,
     RigExecWarmFenceToken fenceToken, std::shared_ptr<const void> retained,
-    size_t retainedBytes, const RigExecEntryProvenance *provenance,
+    RigExecRetainedCost retainedCost, const RigExecEntryProvenance *provenance,
     RigExecWarmFrameIndex *warmIndex)
 {
     if (!cache || !frame || !frame->IsValid()) {
@@ -44,7 +44,7 @@ RigExecPublishBackgroundCompletion(
     const auto publish = [&] {
         const bool stored =
             cache->Publish(key, RigExecTicksOf(time), std::move(frame),
-                           retainedBytes, retained, provenance);
+                           std::move(retainedCost), retained, provenance);
         if (stored && warmIndex && time.IsNumeric()) {
             warmIndex->NoteCompleted(rig, time.GetValue(), key, generation);
         }

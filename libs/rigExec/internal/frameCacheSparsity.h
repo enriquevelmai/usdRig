@@ -82,11 +82,19 @@ struct RigExecRetainedFrameState {
     /// The source snapshot's accounted bytes: the retained
     /// half of the entry's cap accounting, beside the pose's.
     size_t RetainedBytes() const;
+    /// RetainedBytes() and the tables the frame shares with the others
+    /// sampled under its program state: what the cache charges for it.
+    RigExecRetainedCost RetainedCost() const;
 };
+
+/// Appends the buffer of the array \p value holds, if it holds one, to
+/// \p arrays (RigExecSharedTable::arrays).
+void RigExecNoteSharedArray(const VtValue &value,
+                            std::vector<RigExecSharedBytes> *arrays);
 
 /// Accounted bytes of the source snapshot: each sample's entry plus its
 /// value payload (array payloads and scalar sizes), and nothing for what
-/// the frames of one program state share. An estimate the cap holds
+/// the frames of one program state share (RetainedCost lists it). An estimate the cap holds
 /// monotonically, not a heap measure.
 size_t RigExecRetainedSourcesBytes(const RigExecRetainedFrameState &state);
 

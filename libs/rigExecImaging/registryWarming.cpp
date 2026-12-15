@@ -240,9 +240,16 @@ RigExecImagingRegistry::_WarmWindow(const RigSession &session,
     // A range longer than the cache holds is warmed only as far as fits:
     // a frame warmed past that would evict one nearer the playhead.
     const RigExecFrameCacheStats held = session.bridge->GetFrameCacheStats();
-    if (held.entryCount > 0 && held.bytes >= held.entryCount) {
-        const size_t fit = session.bridge->GetFrameCache()->GetByteCap() /
-                           (held.bytes / held.entryCount);
+    const size_t own = held.bytes - std::min(held.bytes, held.sharedBytes);
+    if (held.entryCount > 0 && own >= held.entryCount) {
+        // The frames held and those the free room takes at what a frame adds;
+        // where tables only older frames share fill the cap, which eviction
+        // frees with them, the frames it holds at their average.
+        const size_t cap = session.bridge->GetFrameCache()->GetByteCap();
+        const size_t room = cap - std::min(cap, held.bytes);
+        const size_t fit =
+            std::max(held.entryCount + room / (own / held.entryCount),
+                     cap / (held.bytes / held.entryCount));
         scored.resize(std::min(scored.size(), fit));
     }
     std::vector<double> times;

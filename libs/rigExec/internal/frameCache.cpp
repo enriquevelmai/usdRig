@@ -796,6 +796,14 @@ RigExecRecordFrameDigestOrder(const std::vector<RigExecSampledInput> &values,
     return order;
 }
 
+size_t
+RigExecFrameDigestOrderBytes(const RigExecFrameDigestOrder &order)
+{
+    return sizeof(order) + order.paths.size() * sizeof(SdfPath) +
+           order.order.size() * sizeof(uint32_t) +
+           order.prefix.size() * sizeof(uint64_t);
+}
+
 bool
 RigExecFrameDigestOrderMatches(const RigExecFrameDigestOrder *order,
                                const std::vector<RigExecSampledInput> &values)
@@ -1196,6 +1204,53 @@ RigExecFrameCache::_ReportEvictions(
     }
 }
 
+void
+RigExecFrameCache::_ChargeTables(const _Entry &entry)
+{
+    std::lock_guard<std::mutex> lock(_sharedMutex);
+    const auto hold = [this](const RigExecSharedBytes &shared) {
+        _SharedHold &held = _sharedHolds[shared.data];
+        if (held.holders++ > 0) {
+            return false;
+        }
+        held.bytes = shared.bytes;
+        _sharedBytes.fetch_add(shared.bytes, std::memory_order_relaxed);
+        _bytes.fetch_add(shared.bytes, std::memory_order_relaxed);
+        return true;
+    };
+    for (const RigExecSharedTable &table : entry.tables) {
+        if (hold(table.own) && table.arrays) {
+            for (const RigExecSharedBytes &array : *table.arrays) {
+                hold(array);
+            }
+        }
+    }
+}
+
+void
+RigExecFrameCache::_ReleaseTables(const _Entry &entry) const
+{
+    std::lock_guard<std::mutex> lock(_sharedMutex);
+    const auto release = [this](const RigExecSharedBytes &shared) {
+        const auto held = _sharedHolds.find(shared.data);
+        if (--held->second.holders > 0) {
+            return false;
+        }
+        const size_t bytes = held->second.bytes;
+        _sharedHolds.erase(held);
+        _sharedBytes.fetch_sub(bytes, std::memory_order_relaxed);
+        _bytes.fetch_sub(bytes, std::memory_order_relaxed);
+        return true;
+    };
+    for (const RigExecSharedTable &table : entry.tables) {
+        if (release(table.own) && table.arrays) {
+            for (const RigExecSharedBytes &array : *table.arrays) {
+                release(array);
+            }
+        }
+    }
+}
+
 bool
 RigExecFrameCache::Lookup(const RigExecFrameCacheKey &key,
                           RigExecSharedFrame *frame,
@@ -1234,6 +1289,9 @@ RigExecFrameCache::Lookup(const RigExecFrameCacheKey &key,
         }
     }
     if (corrupt) {
+        if (entry) {
+            _ReleaseTables(*entry);
+        }
         RigExecFrameCacheEviction dropped;
         dropped.key = key;
         dropped.time = entry ? entry->time : kRigExecDefaultTicks;
@@ -1296,12 +1354,13 @@ RigExecFrameCache::Publish(const RigExecFrameCacheKey &key, RigExecTicks time,
                            RigExecSharedFrame frame,
                            const RigExecEntryProvenance *provenance)
 {
-    return Publish(key, time, std::move(frame), 0, nullptr, provenance);
+    return Publish(key, time, std::move(frame), RigExecRetainedCost(), nullptr,
+                   provenance);
 }
 
 bool
 RigExecFrameCache::Publish(const RigExecFrameCacheKey &key, RigExecTicks time,
-                           RigExecSharedFrame frame, size_t retainedBytes,
+                           RigExecSharedFrame frame, RigExecRetainedCost cost,
                            std::shared_ptr<const void> retained,
                            const RigExecEntryProvenance *provenance)
 {
@@ -1310,11 +1369,20 @@ RigExecFrameCache::Publish(const RigExecFrameCacheKey &key, RigExecTicks time,
     }
     if (RigExecSharedFrame detached = frame->Detached())
         frame = std::move(detached);
-    if (retainedBytes > 0 && !retained) {
+    if ((cost.bytes > 0 || !cost.tables.empty()) && !retained) {
         return false;
     }
-    const size_t bytes = RigExecFrameBytes(*frame) + retainedBytes;
-    if (bytes == 0 || bytes > _byteCap.load(std::memory_order_relaxed)) {
+    const size_t bytes = RigExecFrameBytes(*frame) + cost.bytes;
+    size_t withTables = bytes;
+    for (const RigExecSharedTable &table : cost.tables) {
+        withTables += table.own.bytes;
+        if (table.arrays) {
+            for (const RigExecSharedBytes &array : *table.arrays) {
+                withTables += array.bytes;
+            }
+        }
+    }
+    if (bytes == 0 || withTables > _byteCap.load(std::memory_order_relaxed)) {
         return false;
     }
     std::shared_ptr<_Entry> entry = std::make_shared<_Entry>();
@@ -1322,6 +1390,7 @@ RigExecFrameCache::Publish(const RigExecFrameCacheKey &key, RigExecTicks time,
     entry->frame = std::move(frame);
     entry->bytes = bytes;
     entry->retained = std::move(retained);
+    entry->tables = std::move(cost.tables);
     if (provenance) {
         entry->provenance = *provenance;
     }
@@ -1336,6 +1405,7 @@ RigExecFrameCache::Publish(const RigExecFrameCacheKey &key, RigExecTicks time,
     // the shard lock closes: a biped pose is hundreds of KB, and the
     // lock rule keeps that teardown off the critical section.
     std::shared_ptr<_Entry> retired;
+    _ChargeTables(*entry);
     {
         _Shard &shard = _GetShard(key);
         std::lock_guard<std::mutex> lock(shard.mutex);
@@ -1352,6 +1422,9 @@ RigExecFrameCache::Publish(const RigExecFrameCacheKey &key, RigExecTicks time,
             _bytes.fetch_add(bytes, std::memory_order_relaxed);
         }
         _published.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (retired) {
+        _ReleaseTables(*retired);
     }
     _EvictUntilUnderCap();
     return true;
@@ -1375,6 +1448,7 @@ RigExecFrameCache::Evict(const RigExecFrameCacheKey &key)
         shard.map.erase(it);
     }
     // The payload dies here, outside the lock.
+    _ReleaseTables(*retired);
     RigExecFrameCacheEviction dropped;
     dropped.key = key;
     dropped.time = retired->time;
@@ -1410,6 +1484,9 @@ RigExecFrameCache::EvictCompiledRig(uint64_t compiledRigSignature)
         }
     }
     // Payloads die here, outside every lock.
+    for (const std::shared_ptr<_Entry> &entry : retired) {
+        _ReleaseTables(*entry);
+    }
     _ReportEvictions(std::move(evicted));
     return dropped;
 }
@@ -1437,6 +1514,9 @@ RigExecFrameCache::Clear()
             retired.push_back(std::move(kv.second));
         }
         shard.map.clear();
+    }
+    for (const std::shared_ptr<_Entry> &entry : retired) {
+        _ReleaseTables(*entry);
     }
     _hits.store(0, std::memory_order_relaxed);
     _misses.store(0, std::memory_order_relaxed);
@@ -1468,6 +1548,7 @@ RigExecFrameCache::Stats() const
     stats.evictions = _evictions.load(std::memory_order_relaxed);
     stats.entryCount = _entryCount.load(std::memory_order_relaxed);
     stats.bytes = _bytes.load(std::memory_order_relaxed);
+    stats.sharedBytes = _sharedBytes.load(std::memory_order_relaxed);
     return stats;
 }
 
@@ -1527,6 +1608,7 @@ RigExecFrameCache::_EvictUntilUnderCap()
             shard.map.erase(it);
         }
         // The victim's payload dies here, outside the lock.
+        _ReleaseTables(*retired);
     }
     _ReportEvictions(std::move(evicted));
 }

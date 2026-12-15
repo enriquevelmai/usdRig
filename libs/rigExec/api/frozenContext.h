@@ -31,6 +31,7 @@
 
 #include "rigExec/internal/bakedTrace.h"
 #include "rigExec/api/cancellation.h"
+#include "rigExec/api/frameCache.h"
 #include "rigExec/api/rigEvaluator.h"
 #include "rigExec/internal/scalarReferenceAdapter.h"
 
@@ -126,9 +127,9 @@ struct RigExecFrozenStaticSamples {
     std::vector<RigExecSampledInput> samples;
     std::vector<uint64_t> level1;
     std::vector<char> digestible;
+    /// The array buffers `samples` hold, for the frame cache's accounting.
+    std::vector<RigExecSharedBytes> arrays;
 };
-
-struct RigExecFrameDigestOrder;
 
 /// One admitted upstream value at a frame's time: authored-level, so it
 /// stands where the stage value of \p path stood (RigExecRigEvaluator::
@@ -163,7 +164,7 @@ RigExecUpstreamValuesOf(const std::vector<RigExecValueOverride> &inputs);
 /// of the time stand, and past a change of those that re-reads every entry
 /// bitwise the same. A leaf that varies is sampled per frame into `values`
 /// instead, and holds an empty value and `varying` here. Retained frames
-/// share it, so the frame cache counts none of it per frame.
+/// share it, so the frame cache counts it once and not per frame.
 struct RigExecHeadLeafConstants {
     /// Per keyed head leaf: its frozen key, whether it varies, and (when it
     /// does not) its value, empty where the attribute holds none.
@@ -181,6 +182,8 @@ struct RigExecHeadLeafConstants {
     /// without hashing them again.
     std::vector<uint64_t> entryDigests;
     std::vector<char> entryHashable;
+    /// The array buffers `values` hold, for the frame cache's accounting.
+    std::vector<RigExecSharedBytes> arrays;
 };
 
 /// One frame's sampled input vector, built on the UI thread at enqueue time.

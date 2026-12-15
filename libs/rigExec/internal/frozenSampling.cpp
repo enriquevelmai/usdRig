@@ -2,6 +2,7 @@
 
 #include "rigExecSchema/schemaNames.h"
 #include "rigExec/internal/bakedProgramImpl.h"
+#include "rigExec/internal/frameCacheSparsity.h"
 #include "rigExec/internal/frozenContextInternal.h"
 #include "rigExec/internal/oracleDispatch.h"
 #include "rigExec/api/frameCache.h"
@@ -505,6 +506,10 @@ _HeadLeafConstants(const RigExecRigEvaluator &evaluator,
         }
         table->digest = _MixWord(digest, uint64_t(table->keys.size()));
         table->digestible = digestible;
+        table->arrays.clear();
+        for (const VtValue &value : table->values) {
+            RigExecNoteSharedArray(value, &table->arrays);
+        }
     };
     // Every entry read again, for RIGEXEC_VERIFY_FROZEN_STATIC to hold an
     // incremental answer against.
@@ -1492,6 +1497,9 @@ _FrozenSamplerMemo(const RigExecRigEvaluator &evaluator,
                 }
             }
         }
+    }
+    for (const RigExecSampledInput &sample : table->samples) {
+        RigExecNoteSharedArray(sample.value, &table->arrays);
     }
     memo.samples = std::move(table);
     return memo;

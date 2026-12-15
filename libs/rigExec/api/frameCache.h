@@ -93,6 +93,32 @@ struct RigExecFrameCacheKeyHash {
     }
 };
 
+/// One allocation that retained frames share: the cache charges it once
+/// while any stored entry names it.
+struct RigExecSharedBytes {
+    const void *data = nullptr;
+    size_t bytes = 0;
+};
+
+/// A table that retained frames share. `own` is the table itself; `arrays`,
+/// null for a table without any, are the value buffers it holds, which the
+/// table built after an edit may share in turn, so each is charged once too.
+struct RigExecSharedTable {
+    RigExecSharedBytes own;
+    const std::vector<RigExecSharedBytes> *arrays = nullptr;
+};
+
+/// What a retained handle adds to its frame's bytes: its own, and the tables
+/// it shares, which the handle must keep alive.
+struct RigExecRetainedCost {
+    RigExecRetainedCost(size_t ownBytes = 0) : bytes(ownBytes)
+    {
+    }
+
+    size_t bytes = 0;
+    std::vector<RigExecSharedTable> tables;
+};
+
 /// Lifetime counters. Every counter only moves forward except across Clear.
 struct RigExecFrameCacheStats {
     size_t hits = 0;
@@ -105,6 +131,9 @@ struct RigExecFrameCacheStats {
     /// overshoot by that burst transiently; an entry larger than the cap by
     /// itself is dropped rather than stored.
     size_t bytes = 0;
+    /// The part of `bytes` that is tables the entries share
+    /// (RigExecRetainedCost::tables), each counted once.
+    size_t sharedBytes = 0;
 };
 
 /// The fold hash of an upstream array \p value
@@ -179,6 +208,9 @@ struct RigExecFrameDigestOrder;
 std::shared_ptr<const RigExecFrameDigestOrder> RigExecRecordFrameDigestOrder(
     const std::vector<RigExecSampledInput> &values,
     const RigExecFrameDigestOrder *previous = nullptr);
+
+/// The bytes \p order holds.
+size_t RigExecFrameDigestOrderBytes(const RigExecFrameDigestOrder &order);
 
 /// Whether \p order was recorded from \p values' path sequence; false for a
 /// null order.
@@ -358,7 +390,7 @@ public:
     /// generation (its time is the frame it was evaluated at) and refreshes the
     /// entry's LRU position. With \p retainedOut, also the retained handle
     /// Publish stored (null for a pose-only entry); with \p bytesOut, the
-    /// entry's accounted payload bytes, which a re-key publishes again.
+    /// entry's accounted payload bytes, without the tables it shares.
     bool Lookup(const RigExecFrameCacheKey &key, RigExecSharedFrame *frame,
                 std::shared_ptr<const void> *retainedOut = nullptr,
                 size_t *bytesOut = nullptr) const;
@@ -366,24 +398,25 @@ public:
     /// Stores \p frame -- evaluated at \p time -- under \p key, evicting
     /// least-recently-used entries down to the byte cap as needed. Returns
     /// false when the entry was not stored and the caller falls back to live
-    /// evaluation: the frame is null or invalid, or its bytes exceed the
-    /// whole cap. Publishing under a held key replaces the frame and
-    /// refreshes its LRU position; counts one publish either way.
+    /// evaluation: the frame is null or invalid, or its bytes, with the tables
+    /// it shares, exceed the whole cap. Publishing under a held key replaces
+    /// the frame and refreshes its LRU position; counts one publish either way.
     /// \p provenance, when given, is recorded as the entry's dependency
     /// record; a null records an empty one.
     bool Publish(const RigExecFrameCacheKey &key, RigExecTicks time,
                  RigExecSharedFrame frame,
                  const RigExecEntryProvenance *provenance = nullptr);
     /// The sparse-reuse Publish: stores \p frame plus the retained
-    /// source snapshot, accounted at \p retainedBytes beside the
-    /// frame's own bytes. \p retained is opaque here (a
+    /// source snapshot, accounted at \p cost beside the frame's own
+    /// bytes: a table it shares is charged when the first entry naming it is
+    /// stored and released with the last. \p retained is opaque here (a
     /// RigExecRetainedFrameState to frameCacheSparsity.h); a null handle
-    /// with nonzero bytes is declined, like an invalid frame. Otherwise the
+    /// with a cost is declined, like an invalid frame. Otherwise the
     /// contract is Publish's: replace-on-held-key, LRU refresh, eviction
     /// down to the cap, drop-when-oversized.
     /// \p provenance is recorded as in Publish.
     bool Publish(const RigExecFrameCacheKey &key, RigExecTicks time,
-                 RigExecSharedFrame frame, size_t retainedBytes,
+                 RigExecSharedFrame frame, RigExecRetainedCost cost,
                  std::shared_ptr<const void> retained,
                  const RigExecEntryProvenance *provenance = nullptr);
 
@@ -434,8 +467,10 @@ private:
         size_t bytes = 0;
         // The sparse-reuse retained handle (a RigExecRetainedFrameState),
         // null for a pose-only entry. Accounted inside `bytes`, which is
-        // the frame's bytes plus the retained bytes.
+        // the frame's bytes plus the retained bytes; the tables it shares are
+        // charged apart (_ChargeTables).
         std::shared_ptr<const void> retained;
+        std::vector<RigExecSharedTable> tables;
         // The entry's dependency record, empty when Publish
         // recorded none. Copied out under the shard lock by
         // LookupProvenance; appended to (aliases only) by
@@ -472,6 +507,12 @@ private:
     // rescans rather than evicting a live entry.
     void _EvictUntilUnderCap();
 
+    // Charges the tables of an entry about to be stored, or releases those
+    // of one no longer stored, whose handle must still be held. Called
+    // outside every shard lock.
+    void _ChargeTables(const _Entry &entry);
+    void _ReleaseTables(const _Entry &entry) const;
+
     // Reports dropped entries outside every shard lock. \p evicted is
     // moved-from; an empty vector reports nothing. Const so Lookup's
     // corrupt drop (itself const) reports through the same path.
@@ -486,6 +527,15 @@ private:
     mutable std::atomic<size_t> _evictions{0};
     mutable std::atomic<size_t> _entryCount{0};
     mutable std::atomic<size_t> _bytes{0};
+    // Per allocation the stored entries share: how many of them, or of the
+    // charged tables, hold it, and the bytes it was charged at.
+    struct _SharedHold {
+        size_t holders = 0;
+        size_t bytes = 0;
+    };
+    mutable std::mutex _sharedMutex;
+    mutable std::unordered_map<const void *, _SharedHold> _sharedHolds;
+    mutable std::atomic<size_t> _sharedBytes{0};
     mutable std::mutex _callbackMutex;
     RigExecFrameCacheEvictionCallback _evictionCallback;
 };

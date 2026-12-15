@@ -1028,7 +1028,9 @@ TestWarmingStopsAtTheByteCap()
     // Room for five frames like the playhead's, of the range's twelve.
     const RigExecFrameCacheStats one = registry->GetFrameCacheStats(rig);
     CHECK(one.entryCount == 1);
-    bridge->GetFrameCache()->SetByteCap(5 * one.bytes + one.bytes / 2);
+    CHECK(one.sharedBytes > 0 && one.sharedBytes < one.bytes);
+    const size_t own = one.bytes - one.sharedBytes;
+    bridge->GetFrameCache()->SetByteCap(one.sharedBytes + 5 * own + own / 2);
     CHECK(registry->SetWarmRange(rig, frames));
     const auto cached = [&] {
         std::vector<double> held;
@@ -1052,6 +1054,57 @@ TestWarmingStopsAtTheByteCap()
     CHECK(registry->GetFrameCacheStats(rig).evictions == 0);
     registry->ClearFrameCache(rig);
     registry->Deactivate();
+}
+
+// EDITS. Each edit of a constant builds the frames sampled after it a table
+// of their own, which the cache charges while one of them is stored: a long
+// run of edits holds to the cap.
+void
+TestRepeatedEditsStayUnderTheByteCap()
+{
+    std::printf("progress: TestRepeatedEditsStayUnderTheByteCap\n");
+    std::fflush(stdout);
+    SetEnv("RIGEXEC_FRAME_CACHE", "warm-off");
+    SetEnv("RIGEXEC_FRAME_CACHE_VERIFY", "0");
+    const UsdStageRefPtr stage = MakeRestRig();
+    const SdfPath rig("/Asset/Rig");
+    const RigExecImagingRegistry::Ptr registry =
+        RigExecImagingRegistry::ForStage(stage, /* create = */ true);
+    std::vector<std::string> errors;
+    const bool active =
+        registry && registry->Activate(stage, rig, UsdTimeCode(1.0), &errors);
+    CHECK(active);
+    RigExecImagingBridge *bridge = active ? registry->GetBridge(rig) : nullptr;
+    CHECK(bridge != nullptr);
+    if (!bridge) {
+        SetEnv("RIGEXEC_FRAME_CACHE", "on");
+        return;
+    }
+    const UsdAttribute constant =
+        stage->GetPrimAtPath(SdfPath("/Asset/Rig/Joints/Root/Child"))
+            .GetAttribute(TfToken("rest:tx"));
+    const auto edit = [&](int i) {
+        CHECK(constant.Set(2.0 + 0.01 * i));
+        CHECK(registry->SetTime(UsdTimeCode(1.0 + double(i % 3))));
+        return registry->GetFrameCacheStats(rig);
+    };
+    const RigExecFrameCacheStats first = registry->GetFrameCacheStats(rig);
+    const RigExecFrameCacheStats second = edit(0);
+    CHECK(second.entryCount > first.entryCount);
+    CHECK(second.sharedBytes > first.sharedBytes);
+    const size_t cap = 3 * first.bytes;
+    bridge->GetFrameCache()->SetByteCap(cap);
+    RigExecFrameCacheStats last = second;
+    for (int i = 1; i <= 60; ++i) {
+        last = edit(i);
+        CHECK(last.entryCount > 0 && last.bytes <= cap);
+    }
+    CHECK(last.evictions > 0);
+    registry->ClearFrameCache(rig);
+    last = registry->GetFrameCacheStats(rig);
+    CHECK(last.entryCount == 0 && last.bytes == 0 && last.sharedBytes == 0);
+    registry->Deactivate();
+    SetEnv("RIGEXEC_FRAME_CACHE", "on");
 }
 
 // COMPILED RIG. A stage notice that hits the baked capture index drops the compiled rig's
@@ -3669,7 +3722,8 @@ TestStackFullRangeCursorWarmsEveryFrame(const std::string &examplesDir)
         const RigExecFrameCacheStats seeded = registry->GetFrameCacheStats(rig);
         CHECK(seeded.entryCount == 1);
         if (seeded.entryCount == 1) {
-            byteCap = seeded.bytes * (frames.size() / 2);
+            byteCap = seeded.sharedBytes +
+                      (seeded.bytes - seeded.sharedBytes) * (frames.size() / 2);
         }
     }
     if (!registry->SetWarmRange(rig, frames)) {
@@ -7325,6 +7379,7 @@ main(int argc, char **argv)
     TestAnAnimatedRestRigServesWarmedHits();
     TestTheByteCapComesFromTheEnvironment();
     TestWarmingStopsAtTheByteCap();
+    TestRepeatedEditsStayUnderTheByteCap();
     TestCaptureIndexHitDropsCompiledRigEagerly();
     TestOverlayChangeClearsCache();
     TestPlaybackBypassesCache(scratch);

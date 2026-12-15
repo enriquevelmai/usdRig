@@ -953,6 +953,97 @@ TestRetainedPublishAndCompiledRigEviction()
     CHECK(cache.Stats().entryCount == 1);
 }
 
+// A table the frames share is charged once, with the array buffers it holds,
+// while any stored frame names it. The table built after an edit shares the
+// buffers the edit left alone, so it adds its own entries alone; and however
+// many edits follow, the tables the cache keeps alive stay under its cap.
+void
+TestSharedTablesChargeOnceWhileHeld()
+{
+    const VtVec3fArray mesh(1000, GfVec3f(1.0f));
+    const size_t meshBytes = 1000 * sizeof(GfVec3f);
+    const auto tableOf = [&mesh](double constant) {
+        auto table = std::make_shared<RigExecFrozenStaticSamples>();
+        for (const auto &[path, value] :
+             {std::pair<const char *, VtValue>{"/Rig/Geo.points",
+                                               VtValue(mesh)},
+              {"/Rig/A.rest:tx", VtValue(constant)}}) {
+            RigExecSampledInput entry;
+            entry.path = SdfPath(path);
+            entry.value = value;
+            entry.hasValue = true;
+            entry.staticSample = int32_t(table->samples.size());
+            table->level1.push_back(RigExecSampleDigest(entry));
+            table->digestible.push_back(1);
+            RigExecNoteSharedArray(entry.value, &table->arrays);
+            table->samples.push_back(entry);
+        }
+        return table;
+    };
+    const RigExecSharedFrame pose =
+        rigExecTest::ShareHandPose(MakePose(1.0, 4));
+    const auto publish =
+        [&pose](
+            RigExecFrameCache *cache, uint64_t digest,
+            const std::shared_ptr<const RigExecFrozenStaticSamples> &table) {
+            RigExecFrameInputs inputs;
+            inputs.staticSamples = table;
+            auto retained = std::make_shared<RigExecRetainedFrameState>(
+                RigExecCaptureRetainedState(std::move(inputs), {}, 7, 3, 0));
+            return cache->Publish({7, digest}, RigExecTicksOfTimeCodes(1), pose,
+                                  retained->RetainedCost(), retained);
+        };
+    const size_t frameBytes =
+        RigExecFrameBytes(*pose) + sizeof(RigExecRetainedFrameState);
+
+    RigExecFrameCache cache;
+    auto first = tableOf(1.0);
+    CHECK(first->arrays.size() == 1 && first->arrays[0].bytes == meshBytes);
+    CHECK(publish(&cache, 1, first));
+    const size_t tableBytes = cache.Stats().sharedBytes - meshBytes;
+    CHECK(cache.Stats().sharedBytes > meshBytes);
+    CHECK(cache.Stats().bytes == frameBytes + tableBytes + meshBytes);
+    CHECK(publish(&cache, 2, first));
+    CHECK(publish(&cache, 2, first));
+    CHECK(cache.Stats().bytes == 2 * frameBytes + tableBytes + meshBytes);
+
+    const auto second = tableOf(2.0);
+    CHECK(publish(&cache, 3, second));
+    CHECK(cache.Stats().bytes == 3 * frameBytes + 2 * tableBytes + meshBytes);
+    CHECK(cache.Evict({7, 1}));
+    CHECK(cache.Stats().sharedBytes == 2 * tableBytes + meshBytes);
+    // The last frame of a table: replaced under its key, then evicted.
+    CHECK(publish(&cache, 2, second));
+    CHECK(cache.Stats().bytes == 2 * frameBytes + tableBytes + meshBytes);
+    CHECK(cache.EvictCompiledRig(7) == 2);
+    CHECK(cache.Stats().bytes == 0 && cache.Stats().sharedBytes == 0);
+    CHECK(publish(&cache, 1, first));
+    cache.Clear();
+    CHECK(cache.Stats().bytes == 0 && cache.Stats().sharedBytes == 0);
+
+    // A frame that fits only without its tables is declined.
+    cache.SetByteCap(frameBytes + tableBytes + meshBytes - 1);
+    CHECK(!publish(&cache, 1, first));
+    CHECK(cache.Stats().bytes == 0);
+
+    // One frame per edit, with room for four edits beside the mesh.
+    const size_t cap = 4 * (frameBytes + tableBytes) + meshBytes;
+    cache.SetByteCap(cap);
+    std::vector<std::weak_ptr<const RigExecFrozenStaticSamples>> tables;
+    for (uint64_t edit = 0; edit < 200; ++edit) {
+        const auto table = tableOf(double(edit));
+        tables.push_back(table);
+        CHECK(publish(&cache, 100 + edit, table));
+        CHECK(cache.Stats().bytes <= cap);
+    }
+    size_t alive = 0;
+    for (const auto &table : tables) {
+        alive += table.expired() ? 0 : 1;
+    }
+    CHECK(alive == 4 && cache.Stats().entryCount == 4);
+    CHECK(cache.Stats().sharedBytes == 4 * tableBytes + meshBytes);
+}
+
 // The candidate sidecar maps (compiled rig, time) to the key a re-warm reuses.
 void
 TestCandidateIndex()
@@ -1530,6 +1621,7 @@ main()
     TestRetainedBytesUnchangedByTheOrder();
     TestRetainedBytesShareTheStaticTable();
     TestRetainedFrameSharesItsConstants();
+    TestSharedTablesChargeOnceWhileHeld();
     // The shared cone table.
     TestTheAffectedIndexSharesTheCones();
     if (failures == 0) {
