@@ -127,7 +127,9 @@ Reserved write-set relationship: exact prim/property targets.
 *Type:* `bool`. *Default:* `true`.
 
 Shape-preserving enable. Disabled movers pass their preceding
-revision through unchanged (value-only edit).
+revision through unchanged (value-only edit). May be connected to a
+bool, or to a double such as a control's avar, which enables the
+mover while it is not zero.
 
 #### `inputs:defaultWeight`
 

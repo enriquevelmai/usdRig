@@ -140,6 +140,7 @@ Storm viewport with the rig guides on.
 | | Node | Does |
 |---|---|---|
 | ![Surface Projector](../icons/concept.png) | [Surface Projector](nodes/surface_projector.md) | Publishes a frame riding a deforming surface to its shader, as a matrix primvar. |
+| ![Driven Visibility](../icons/concept.png) | [Driven Visibility](nodes/driven_visibility.md) | API schema that lets a rig show and hide a Gprim: a property mover writes `rigExec:visible` and zero hides the prim. |
 
 ## Interface
 
