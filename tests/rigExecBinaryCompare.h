@@ -502,7 +502,8 @@ _BinaryCompareResolvedBinding(const UsdAttribute &head, const _BinaryRead &wire,
     };
     auto normal = attributes(head);
     std::vector<UsdAttribute> doubles;
-    if (wire.tag == rigExec::fb::InputTag::Float) {
+    if (wire.tag == rigExec::fb::InputTag::Float ||
+        wire.tag == rigExec::fb::InputTag::Bool) {
         const auto wide = std::find_if(
             normal.begin(), normal.end(), [](const UsdAttribute &a) {
                 return a.GetTypeName() == SdfValueTypeNames->Double;

@@ -1229,6 +1229,15 @@ foreach(_schedule serial parallel)
         ENVIRONMENT "RIGEXEC_BAKED_SCHEDULE=${_schedule};RIGEXEC_ENABLE_PARALLEL_EVAL=1")
 endforeach()
 
+# Movers and meshes a rig switches itself: a connected inputs:enabled and a
+# driven rigExec:visible, live, frozen, in the runtime and on the device.
+add_executable(testRigExecDrivenSwitch tests/testRigExecDrivenSwitch.cpp)
+target_link_libraries(testRigExecDrivenSwitch PRIVATE rigExec rigExecScene
+    rigExecBake rigExecRuntime rigExecSampler rigExecImaging rigExecGpu)
+target_compile_definitions(testRigExecDrivenSwitch PRIVATE
+    ${_rigexec_schema_resource_define})
+rigexec_add_test(NAME testRigExecDrivenSwitch COMMAND testRigExecDrivenSwitch)
+
 # Affine frame providers and the layered skin revision: numerical results,
 # then a control edit that must re-run both through their declared inputs;
 # the runtime's expressions against Gf's, and .rigexec playback.
@@ -2272,6 +2281,11 @@ rigexec_add_verify_binary_test(NAME docs_joint_group
     STAGE "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/joint_group.usda"
     FRAMES 1001,1011,1012,1024 CLASS inputs
     DRAGS "/JointGroupAsset/Rig/Groups/Fingers.rigExec:activeMember,/JointGroupAsset/Rig/Controls/Arm.avars:tx")
+# Three meshes on one enum: a drag of it switches which is shown and deformed.
+rigexec_add_verify_binary_test(NAME docs_driven_visibility
+    STAGE "${CMAKE_CURRENT_SOURCE_DIR}/docs/examples/driven_visibility.usda"
+    FRAMES 1001,1008,1009,1017,1024 CLASS inputs
+    DRAGS "/LodAsset/Rig/Controls/Body.avars:lod,/LodAsset/Rig/Controls/Body.avars:rz")
 
 add_executable(testRigExecWeightFields tests/testRigExecWeightFields.cpp)
 target_link_libraries(testRigExecWeightFields PRIVATE rigExecMathKernels gf)
