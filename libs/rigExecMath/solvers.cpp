@@ -108,35 +108,6 @@ RigExecSolveTwoBoneIk(const RrPointFrame &rootFrame,
         rootFrame, effectorFrame, poleFrame, restPoints, params);
 }
 
-std::array<RrPointFrame, 4>
-RigExecSolveSpringIk(const RrPointFrame &rootFrame,
-                     const RrPointFrame &effectorFrame,
-                     const RrPointFrame &poleFrame,
-                     const std::array<std::array<RrVec3r, 4>, 4> &restPoints,
-                     const RrMat4r &space, RigExecReal bias,
-                     RigExecReal maxReach)
-{
-    return RigExecSolveSpringIkKernel(rootFrame, effectorFrame, poleFrame,
-                                      restPoints, space, bias, maxReach);
-}
-
-std::vector<RrPointFrame>
-RigExecSolveSpringIk(const RrPointFrame &rootFrame,
-                     const RrPointFrame &effectorFrame,
-                     const RrPointFrame *poleFrame,
-                     const std::vector<std::array<RrVec3r, 4>> &restPoints,
-                     const RrMat4r &space,
-                     const std::vector<float> &bendWeights,
-                     RigExecReal maxReach)
-{
-    std::vector<RrPointFrame> frames(restPoints.size());
-    RigExecSolveSpringIkKernel(rootFrame, effectorFrame, poleFrame,
-                               restPoints.data(), restPoints.size(), space,
-                               bendWeights.data(), bendWeights.size(), maxReach,
-                               frames.data());
-    return frames;
-}
-
 std::vector<RrPointFrame>
 RigExecSolveSpringIk(const RrPointFrame &rootFrame,
                      const RrPointFrame &effectorFrame,

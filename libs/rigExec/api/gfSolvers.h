@@ -335,48 +335,6 @@ RigExecSolveTwoBoneIk(const RigExecPointFrame &rootFrame,
             RigExecToGf(solved[2])};
 }
 
-inline std::array<RigExecPointFrame, 4>
-RigExecSolveSpringIk(const RigExecPointFrame &rootFrame,
-                     const RigExecPointFrame &effectorFrame,
-                     const RigExecPointFrame &poleFrame,
-                     const std::array<std::array<GfVec3d, 4>, 4> &restPoints,
-                     const GfMatrix4d &space, double bias, double maxReach)
-{
-    const std::array<RrPointFrame, 4> solved = RigExecSolveSpringIk(
-        RigExecToRr(rootFrame), RigExecToRr(effectorFrame),
-        RigExecToRr(poleFrame),
-        {RigExecLandmarksToRr(restPoints[0]),
-         RigExecLandmarksToRr(restPoints[1]),
-         RigExecLandmarksToRr(restPoints[2]),
-         RigExecLandmarksToRr(restPoints[3])},
-        RigExecToRr(space), RigExecToReal(bias), RigExecToReal(maxReach));
-    return {RigExecToGf(solved[0]), RigExecToGf(solved[1]),
-            RigExecToGf(solved[2]), RigExecToGf(solved[3])};
-}
-
-inline std::vector<RigExecPointFrame>
-RigExecSolveSpringIk(const RigExecPointFrame &rootFrame,
-                     const RigExecPointFrame &effectorFrame,
-                     const RigExecPointFrame *poleFrame,
-                     const std::vector<std::array<GfVec3d, 4>> &restPoints,
-                     const GfMatrix4d &space,
-                     const std::vector<float> &bendWeights, double maxReach)
-{
-    std::vector<std::array<RrVec3r, 4>> rests;
-    for (const std::array<GfVec3d, 4> &rest : restPoints)
-        rests.push_back(RigExecLandmarksToRr(rest));
-    RrPointFrame pole;
-    if (poleFrame)
-        pole = RigExecToRr(*poleFrame);
-    std::vector<RigExecPointFrame> frames;
-    for (const RrPointFrame &solved : RigExecSolveSpringIk(
-             RigExecToRr(rootFrame), RigExecToRr(effectorFrame),
-             poleFrame ? &pole : nullptr, rests, RigExecToRr(space),
-             bendWeights, RigExecToReal(maxReach)))
-        frames.push_back(RigExecToGf(solved));
-    return frames;
-}
-
 inline std::vector<RigExecPointFrame>
 RigExecSolveSpringIk(const RigExecPointFrame &rootFrame,
                      const RigExecPointFrame &effectorFrame,

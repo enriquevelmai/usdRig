@@ -800,27 +800,6 @@ RigExecSolveSpringIkKernel(const F &rootFrame, const F &effectorFrame,
     out[boneCount].points[0] = chainSolverDetail::Narrow<Double>(origin);
 }
 
-/// The spring IK of a three-bone chain whose two inner joints share the
-/// bend by \p bias in [0, 1]: weights 1 + bias and 2 - bias.
-template <class Double, class F, class M>
-std::array<F, 4>
-RigExecSolveSpringIkKernel(const F &rootFrame, const F &effectorFrame,
-                           const F &poleFrame,
-                           const std::array<std::array<Double, 4>, 4> &rest,
-                           const M &space, RigExecReal bias,
-                           RigExecReal maxReach)
-{
-    const RigExecScratch b = RigExecScratch(bias);
-    const RigExecScratch share =
-        std::isfinite(b) ? std::min(std::max(b, 0.0), 1.0) : 0.5;
-    const RigExecScratch weights[2] = {1.0 + share, 2.0 - share};
-    std::array<F, 4> solved;
-    RigExecSolveSpringIkKernel(rootFrame, effectorFrame, &poleFrame,
-                               rest.data(), rest.size(), space, weights,
-                               size_t(2), maxReach, solved.data());
-    return solved;
-}
-
 /// The spring IK as its node shares the bend: by \p weights when they are
 /// one per inner joint, else by \p bias on a three-bone chain and evenly
 /// on a longer one.

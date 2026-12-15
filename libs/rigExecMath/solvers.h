@@ -56,23 +56,10 @@ RigExecSolveTwoBoneIk(const RrPointFrame &rootFrame,
                       const std::array<std::array<RrVec3r, 4>, 3> &restPoints,
                       const RrTwoBoneIkParams &params);
 
-std::array<RrPointFrame, 4> RigExecSolveSpringIk(
-    const RrPointFrame &rootFrame, const RrPointFrame &effectorFrame,
-    const RrPointFrame &poleFrame,
-    const std::array<std::array<RrVec3r, 4>, 4> &restPoints,
-    const RrMat4r &space, RigExecReal bias, RigExecReal maxReach);
-
-/// The spring IK of any chain of three bones or more: one of \p bendWeights
-/// per inner joint, and \p poleFrame null for a chain with no pole.
-std::vector<RrPointFrame> RigExecSolveSpringIk(
-    const RrPointFrame &rootFrame, const RrPointFrame &effectorFrame,
-    const RrPointFrame *poleFrame,
-    const std::vector<std::array<RrVec3r, 4>> &restPoints, const RrMat4r &space,
-    const std::vector<float> &bendWeights, RigExecReal maxReach);
-
-/// The spring IK as RigExecSpringIk solves it: \p bendWeights when they are
-/// one per inner joint, else \p bias on a three-bone chain and equal shares
-/// on a longer one, the plane turned by \p twistDegrees.
+/// The spring IK as RigExecSpringIk solves it, over a chain of three bones or
+/// more: \p bendWeights when they are one per inner joint, else \p bias on a
+/// three-bone chain and equal shares on a longer one, the plane turned by
+/// \p twistDegrees. \p poleFrame is null for a chain with no pole.
 std::vector<RrPointFrame> RigExecSolveSpringIk(
     const RrPointFrame &rootFrame, const RrPointFrame &effectorFrame,
     const RrPointFrame *poleFrame,

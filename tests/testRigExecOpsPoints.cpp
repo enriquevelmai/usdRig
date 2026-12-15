@@ -4204,7 +4204,7 @@ TestChainSolvers()
     }
 
     // Spring IK: folded and past its reach, in a space.
-    std::array<std::array<GfVec3d, 4>, 4> gfSpringRests;
+    std::vector<std::array<GfVec3d, 4>> gfSpringRests(4);
     RigExecArray<rigExecRig::PointLandmarks> springRests(4);
     const GfVec3d springJoints[4] = {GfVec3d(0, 0, 0), GfVec3d(1.5, -2.6, 0.1),
                                      GfVec3d(0.2, -5.2, 0),
@@ -4219,8 +4219,9 @@ TestChainSolvers()
     for (const double reach : {3.5, 12.0}) {
         const RigExecPointFrame effector = MakeFrame(
             GfVec3d(0.4, -reach, 0.8), GfVec3d(1, 0, 0), 30.0, GfVec3d(1.0));
-        const auto expected = RigExecSolveSpringIk(
-            root, effector, pole, gfSpringRests, gfSpace, bias, maxReach);
+        const auto expected =
+            RigExecSolveSpringIk(root, effector, &pole, gfSpringRests, gfSpace,
+                                 {}, bias, maxReach, 0.0);
         Node node(SpringIk(),
                   {&SpringIkRoot(), &SpringIkEffector(), &SpringIkPole(),
                    &SpringIkRests(), &SpringIkSpace(), &SpringIkBias(),
@@ -4250,8 +4251,7 @@ TestChainSolvers()
     // Five joints: the bend by weights of the right count, the plane turned
     // by the twist, and no pole.
     {
-        std::vector<std::array<GfVec3d, 4>> gfRests(gfSpringRests.begin(),
-                                                    gfSpringRests.end());
+        std::vector<std::array<GfVec3d, 4>> gfRests = gfSpringRests;
         gfRests.push_back(MakeFrame(GfVec3d(0.3, -10.5, 0.1), GfVec3d(0, 0, 1),
                                     10.0, GfVec3d(1.0))
                               .points);
@@ -4296,8 +4296,9 @@ TestChainSolvers()
     {
         const RigExecPointFrame effector = MakeFrame(
             GfVec3d(0.4, -3.5, 0.8), GfVec3d(1, 0, 0), 30.0, GfVec3d(1.0));
-        const auto expected = RigExecSolveSpringIk(
-            root, effector, pole, gfSpringRests, GfMatrix4d(1.0), 0.5, 1.0);
+        const auto expected =
+            RigExecSolveSpringIk(root, effector, &pole, gfSpringRests,
+                                 GfMatrix4d(1.0), {}, 0.5, 1.0, 0.0);
         Node node(SpringIk(),
                   {&SpringIkRoot(), &SpringIkEffector(), &SpringIkPole(),
                    &SpringIkRests()},
