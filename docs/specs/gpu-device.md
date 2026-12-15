@@ -49,9 +49,8 @@ A member that is taken can still fail to translate, and its chain then
 runs on the CPU for that frame: a layered skin whose mask meets a mover
 envelope that is not full strength, since a program entry holds one
 envelope; a delta mush with `frameTransport = corner`, whose per-corner
-angle weights no vertex frame holds, with an inward or outward constraint,
-which the smoothing passes do not apply, or with a `computationToTarget`
-other than the identity; and any member the CPU op itself would refuse, which the
+angle weights no vertex frame holds, or with a `computationToTarget` other
+than the identity; and any member the CPU op itself would refuse, which the
 op then reports. A chain that ends in a delta mush is read back only:
 `shader` leaves it on the CPU, because a consumer that draws the program
 runs one pass per point and no other.
@@ -198,6 +197,7 @@ their CPU code bit for bit:
 | Deform program: MatrixRadial, SkinDualQuat | float judge | tolerance (sin, cos, sqrt, divide are not correctly rounded) |
 | Delta mush: smoothing passes, `rest` and `simple` | float judge | bit-identical |
 | Delta mush: smoothing passes, `lengthWeighted` | float judge | tolerance (sqrt, divide) |
+| Delta mush: smoothing passes under an inward or outward constraint | float judge | tolerance (sqrt and divide in the vertex normal) |
 | Delta mush: reconstruct pass | float judge | tolerance (sqrt and divide in the frame); bit-identical where no detail is restored |
 | XPBD solve | `RigExecSolveCloth` | float rounding (divide, sqrt, pow) |
 
@@ -211,7 +211,8 @@ position.
 runner's results on the reference device bit for bit; it holds the delta
 mush judge to the CPU kernel over the three smoothings, vertex and
 triangle frames, pinned and free borders, painted smooth weights and
-envelopes, and triangles degenerate at rest and when posed.
+envelopes, constrained steps, and triangles degenerate at rest and when
+posed.
 `testRigExecGpuDeform`
 and `testRigExecGpuCloth` hold the registered runner to the CPU op chain
 and the CPU cloth solve. With no Vulkan device each runs its CPU checks.

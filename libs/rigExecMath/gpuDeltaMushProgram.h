@@ -19,8 +19,9 @@
 // Header-only and USD-free, float arithmetic throughout, like the program it
 // follows. The smoothing of the rest and simple modes is adds, subtracts and
 // multiplies alone, so a device that rounds those correctly agrees with the
-// judge bit for bit; the length-weighted smoothing and the reconstruct pass
-// take a square root and a divide, so they agree to a tolerance. The CPU
+// judge bit for bit; the length-weighted smoothing, a constrained smoothing,
+// which normalizes the vertex's normal, and the reconstruct pass take a
+// square root and a divide, so they agree to a tolerance. The CPU
 // kernel (deltaMushKernel.h) divides where this multiplies by a reciprocal
 // stored in the layout, so the judge agrees with it to a tolerance too.
 #ifndef RIGEXEC_MATH_GPU_DELTA_MUSH_PROGRAM_H
@@ -78,7 +79,11 @@ enum RigExecGpuDeltaMushVertex : int32_t {
 /// that for length weights); `reciprocals` one over the row's weight sum;
 /// `details` the rest detail as (tangent, bitangent, normal) coordinates in
 /// the rest frame, the displacement applied; `envelope` one weight per
-/// point, or -1 at full strength.
+/// point, or -1 at full strength. `inwardConstraint` and `outwardConstraint`
+/// are the share a smoothing step loses of its component along the vertex's
+/// normal, the same sum over its row of terms on the points the pass reads,
+/// below and above the surface: both zero for free steps, and otherwise
+/// every vertex that smooths has its terms.
 struct RigExecGpuDeltaMushUniforms {
     int32_t pointCount = 0;
     int32_t pass = kRigExecGpuDeltaMushSmooth;
@@ -96,6 +101,8 @@ struct RigExecGpuDeltaMushUniforms {
     int32_t envelope = -1;
     /// kRigExecCollapsedEdgeRatioSq, which the kernel's tangent guard reads.
     float collapsedEdgeRatioSq = 0.0f;
+    float inwardConstraint = 0.0f;
+    float outwardConstraint = 0.0f;
 };
 
 /// What a compiled rig fixes for one chain's delta mush.
@@ -198,12 +205,30 @@ Normalize(Vec3 *v)
     return true;
 }
 
+/// Vertex \p i's normal on \p points, not normalized: the sum over its row
+/// of terms.
+inline Vec3
+TermNormal(const RigExecGpuDeltaMushView &view, const float *points, size_t i)
+{
+    const RigExecGpuDeltaMushUniforms &t = view.tables;
+    const int32_t *I = view.ints;
+    Vec3 normal{0, 0, 0};
+    for (int32_t e = I[t.termRows + i]; e < I[t.termRows + i + 1]; ++e) {
+        const int32_t *term = I + t.terms + 3 * e;
+        const Vec3 origin = At(points, term[0]);
+        normal = Add(normal, Cross(Sub(At(points, term[1]), origin),
+                                   Sub(At(points, term[2]), origin)));
+    }
+    return normal;
+}
+
 } // namespace gpuDeltaMushDetail
 
 /// One smoothing pass over points [begin, end): deltaMushDetail::
 /// SmoothWithNeighbors' relaxation of one iteration, \p next written from
 /// \p current (pointCount xyz triples each, never the same array). A pinned
-/// or neighbourless vertex is copied.
+/// or neighbourless vertex is copied. A constrained step is held along the
+/// vertex's normal on \p current, as the kernel holds it.
 inline void
 RigExecRunGpuDeltaMushSmooth(const RigExecGpuDeltaMushView &view,
                              const float *current, float *next, size_t begin,
@@ -240,8 +265,18 @@ RigExecRunGpuDeltaMushSmooth(const RigExecGpuDeltaMushView &view,
         for (int32_t e = first; e < last; ++e)
             sum = Add(sum,
                       Mul(At(current, I[t.neighbors + e]), F[t.weights + e]));
-        Put(next, i,
-            Add(p, Mul(Sub(Mul(sum, F[t.reciprocals + i]), p), factor)));
+        Vec3 move = Mul(Sub(Mul(sum, F[t.reciprocals + i]), p), factor);
+        if (t.inwardConstraint != 0.0f || t.outwardConstraint != 0.0f) {
+            Vec3 normal = TermNormal(view, current, i);
+            if (Normalize(&normal)) {
+                const float height = Dot(move, normal);
+                move = Sub(move,
+                           Mul(normal, (height < 0.0f ? t.inwardConstraint
+                                                      : t.outwardConstraint) *
+                                           height));
+            }
+        }
+        Put(next, i, Add(p, move));
     }
 }
 
@@ -268,14 +303,7 @@ RigExecRunGpuDeltaMushReconstruct(const RigExecGpuDeltaMushView &view,
         if (vertex == kRigExecGpuDeltaMushSmoothed) {
             full = smooth;
         } else if (vertex == kRigExecGpuDeltaMushFrame) {
-            Vec3 normal{0, 0, 0};
-            for (int32_t e = I[t.termRows + i]; e < I[t.termRows + i + 1];
-                 ++e) {
-                const int32_t *term = I + t.terms + 3 * e;
-                const Vec3 origin = At(smoothed, term[0]);
-                normal = Add(normal, Cross(Sub(At(smoothed, term[1]), origin),
-                                           Sub(At(smoothed, term[2]), origin)));
-            }
+            Vec3 normal = TermNormal(view, smoothed, i);
             const Vec3 edge =
                 Sub(At(smoothed, I[t.frameNeighbors + i]), smooth);
             bool framed = Normalize(&normal);

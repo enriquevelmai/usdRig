@@ -510,6 +510,8 @@ struct MushCase {
     // Vulkan agrees with the judge to the bit: no pass takes a square root
     // or a divide.
     bool exact;
+    float inwardConstraint = 0.0f;
+    float outwardConstraint = 0.0f;
 };
 
 std::vector<float>
@@ -558,6 +560,8 @@ TestMush(RigExecGpuDeviceRunner &runner, const char *name, bool vulkan,
     settings.smoothing = c.smoothing;
     settings.frameTransport = c.transport;
     settings.onlySmooth = c.onlySmooth;
+    settings.inwardConstraint = c.inwardConstraint;
+    settings.outwardConstraint = c.outwardConstraint;
     if (c.paintedSmooth)
         settings.smoothWeights = PaintedWeights(n);
     const std::vector<float> envelope =
@@ -658,6 +662,14 @@ TestMushes(RigExecGpuDeviceRunner &runner, const char *name, bool vulkan)
          true, 0.0f, 0.0f, false, true, false, true},
         {"no iterations", Smoothing::Rest, Transport::Triangle, 0, 0.5f, true,
          0.0f, 1.0f, false, true, false, true},
+        {"rest, constrained, painted", Smoothing::Rest, Transport::Triangle, 12,
+         0.45f, true, 0.0f, 1.0f, true, true, false, false, 0.5f, 0.25f},
+        {"simple, held inward, free borders", Smoothing::Simple,
+         Transport::Triangle, 9, 0.8f, false, 0.0f, 0.6f, false, false, false,
+         false, 1.0f, 0.0f},
+        {"rest, only smooth, held outward", Smoothing::Rest,
+         Transport::Triangle, 20, 0.5f, true, 0.0f, 1.0f, false, true, true,
+         false, 0.0f, 1.0f},
     };
     uint64_t serial = 500;
     for (const MushCase &c : cases) {

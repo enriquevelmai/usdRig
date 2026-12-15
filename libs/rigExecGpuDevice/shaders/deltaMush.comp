@@ -21,6 +21,8 @@ layout(push_constant) uniform RxDeltaMushUniforms {
     int oDetails;
     int oEnvelope;
     float collapsedEdgeRatioSq;
+    float inwardConstraint;
+    float outwardConstraint;
     uint rxInvocations;
 };
 
@@ -58,6 +60,21 @@ bool normalize3(inout vec3 v)
     return true;
 }
 
+// Vertex i's normal on the source points, not normalized.
+vec3 termNormal(int i)
+{
+    precise vec3 normal = vec3(0.0);
+    int end = mushI[oTermRows + i + 1];
+    for (int e = mushI[oTermRows + i]; e < end; ++e) {
+        int term = oTerms + 3 * e;
+        vec3 origin = sourceAt(mushI[term]);
+        precise vec3 ea = sourceAt(mushI[term + 1]) - origin;
+        precise vec3 eb = sourceAt(mushI[term + 2]) - origin;
+        normal += cross3(ea, eb);
+    }
+    return normal;
+}
+
 void smoothPass(int i)
 {
     int first = mushI[oRows + i];
@@ -86,7 +103,17 @@ void smoothPass(int i)
     for (int e = first; e < last; ++e)
         sum += sourceAt(mushI[oNeighbors + e]) * mushF[oWeights + e];
     precise vec3 mean = sum * mushF[oReciprocals + i];
-    precise vec3 moved = p + (mean - p) * factor;
+    precise vec3 move = (mean - p) * factor;
+    if (inwardConstraint != 0.0 || outwardConstraint != 0.0) {
+        vec3 normal = termNormal(i);
+        if (normalize3(normal)) {
+            precise float height = dot3(move, normal);
+            precise float held = (height < 0.0 ? inwardConstraint : outwardConstraint) * height;
+            precise vec3 freed = move - normal * held;
+            move = freed;
+        }
+    }
+    precise vec3 moved = p + move;
     put(i, moved);
 }
 
@@ -99,15 +126,7 @@ void reconstructPass(int i)
     if (vertex == kSmoothed) {
         full = smoothed;
     } else if (vertex == kFrame) {
-        precise vec3 normal = vec3(0.0);
-        int end = mushI[oTermRows + i + 1];
-        for (int e = mushI[oTermRows + i]; e < end; ++e) {
-            int term = oTerms + 3 * e;
-            vec3 origin = sourceAt(mushI[term]);
-            precise vec3 ea = sourceAt(mushI[term + 1]) - origin;
-            precise vec3 eb = sourceAt(mushI[term + 2]) - origin;
-            normal += cross3(ea, eb);
-        }
+        precise vec3 normal = termNormal(i);
         precise vec3 edge = sourceAt(mushI[oFrameNeighbors + i]) - smoothed;
         bool framed = normalize3(normal);
         precise vec3 tangent = edge - normal * dot3(edge, normal);

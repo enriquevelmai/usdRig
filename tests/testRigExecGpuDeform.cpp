@@ -914,17 +914,20 @@ SheetChain(const RigExecRigEvaluator &evaluator)
     return nullptr;
 }
 
-// A chain of a skin and a layered skin that ends in a delta mush: with
-// readback its program and the mush's passes run on the device at the
-// boundary, or, with no device, as op bodies there, bit for bit the CPU's.
+// A chain of a skin and a layered skin that ends in a delta mush, free or
+// constrained: with readback its program and the mush's passes run on the
+// device at the boundary, or, with no device, as op bodies there, bit for
+// bit the CPU's.
 // A consumer that draws the program runs no pass: its chain stays on the
 // CPU.
 void
 TestMushOpChainOnDevice(bool device)
 {
-    for (const bool masked : {false, true}) {
+    for (int variant = 0; variant < 3; ++variant) {
+        const bool masked = variant == 1, held = variant == 2;
         MushRig rig;
         rig.masked = masked;
+        rig.inwardConstraint = held ? 0.5f : 0.0f;
         UsdStageRefPtr stage = MakeMushRig(rig);
         RigExecRigEvaluator cpu(stage, kSkinRig);
         CHECK(cpu.Compile());
@@ -971,28 +974,26 @@ TestMushOpChainOnDevice(bool device)
             else
                 CHECK(a == b);
         }
-        std::printf("op skin, %slayered skin, delta mush chain: device vs "
+        std::printf("op skin, %slayered skin, %sdelta mush chain: device vs "
                     "CPU ops %.3g\n",
-                    masked ? "masked " : "", worst);
+                    masked ? "masked " : "", held ? "constrained " : "", worst);
         CHECK(worst <= kTolerance);
         CHECK(chain->gpuTranslation.LayoutBuilds() == 1);
     }
 }
 
 // What the device does not run of a delta mush chain stays on the CPU, bit
-// for bit, with the runner registered: corner frames, a constraint and a
-// mask under a mover envelope do not translate, and a delta mush with a
-// mover after it is not taken at all.
+// for bit, with the runner registered: corner frames and a mask under a
+// mover envelope do not translate, and a delta mush with a mover after it is
+// not taken at all.
 void
 TestMushChainsOnCpu()
 {
     RigExecGpuRegisterDeformRunner();
-    for (int variant = 0; variant < 4; ++variant) {
+    for (int variant = 0; variant < 3; ++variant) {
         MushRig rig;
         if (variant == 0)
             rig.frameTransport = "corner";
-        if (variant == 3)
-            rig.inwardConstraint = 0.5f;
         if (variant == 1) {
             rig.masked = true;
             rig.layerWeight = 0.5f;
@@ -1273,6 +1274,17 @@ main()
             painted.packet.mushIterations = 0;
             Report("delta mush no iterations", compare({skin, painted}));
         }
+        {
+            Revision held =
+                mush(Smoothing::Rest, Transport::Triangle, DenseWeights());
+            held.packet.mushSettings.inwardConstraint = 0.5f;
+            held.packet.mushSettings.outwardConstraint = 0.25f;
+            Report("delta mush constrained", compare({skin, held}));
+            held.packet.mushSettings.onlySmooth = true;
+            held.packet.mushSettings.outwardConstraint = 1.0f;
+            Report("delta mush constrained, only smooth",
+                   compare({skin, held}));
+        }
         // The mush is layout: a frame that moves the skin builds none.
         std::vector<Revision> chain = {
             skin, mush(Smoothing::Rest, Transport::Triangle, DenseWeights())};
@@ -1290,8 +1302,8 @@ main()
         CHECK(translation.LayoutBuilds() == 2);
 
         // What the passes do not run is refused, and its chain stays on the
-        // CPU: corner frames, a constraint, a computation map, a mush that
-        // is not last.
+        // CPU: corner frames, a computation map, a mush that is not last, a
+        // constraint the kernel refuses.
         const auto refused = [&](const std::vector<Revision> &revisions) {
             std::vector<RigExecGpuRevisionInput> inputs;
             for (const Revision &r : revisions) {
@@ -1308,7 +1320,7 @@ main()
         CHECK(refused(
             {skin, mush(Smoothing::Rest, Transport::Corner, FullStrength())}));
         Revision held =
-            mush(Smoothing::Rest, Transport::Triangle, FullStrength());
+            mush(Smoothing::Rest, Transport::Vertex, FullStrength());
         held.packet.mushSettings.outwardConstraint = 0.5f;
         CHECK(refused({skin, held}));
         Revision mapped =

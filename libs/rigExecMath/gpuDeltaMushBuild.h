@@ -1,7 +1,7 @@
 // Builds a delta mush's device layout (gpuDeltaMushProgram.h) from the rest
 // half the CPU kernel builds (deltaMushKernel.h): the tables hold that rest
-// data's own smoothing table, pins and transport frames, so the passes smooth
-// and transport exactly what the kernel does. Apart from the program header
+// data's own smoothing table, pins, constraints and transport frames, so the
+// passes smooth and transport exactly what the kernel does. Apart from the program header
 // because it reads the kernel's types, which the device kernels do not.
 #ifndef RIGEXEC_MATH_GPU_DELTA_MUSH_BUILD_H
 #define RIGEXEC_MATH_GPU_DELTA_MUSH_BUILD_H
@@ -10,6 +10,7 @@
 #include "rigExecMath/epsilons.h"
 #include "rigExecMath/gpuDeltaMushProgram.h"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -61,6 +62,12 @@ RigExecBuildGpuDeltaMushLayout(
         (restores && (restData.smoothRest.size() != n ||
                       !restData.transport.Covers(n, restData.indices.size()))))
         return fail("delta mush rest data");
+    const bool constrained = settings.Constrains();
+    if (constrained &&
+        restData.constraintTriangles.size() != restData.indices.size())
+        return fail("delta mush rest data");
+    t.inwardConstraint = settings.inwardConstraint;
+    t.outwardConstraint = settings.outwardConstraint;
     built.passes.assign(size_t(restData.iterations),
                         kRigExecGpuDeltaMushSmooth);
     built.passes.push_back(kRigExecGpuDeltaMushReconstruct);
@@ -147,20 +154,24 @@ RigExecBuildGpuDeltaMushLayout(
     }
     // A framed vertex's terms, in the order the kernel adds them: its
     // corners' triangles in face order, or with Newell normals the fan of
-    // every face it is a corner of.
+    // every face it is a corner of. Constrained, every vertex has its
+    // terms, the triangles its smoothing steps and its frame both sum.
     const auto eachTerm = [&](const auto &put) {
-        const bool corners = !transport.cornerTriangles.empty();
+        const std::vector<std::array<int, 2>> &triangles =
+            constrained ? restData.constraintTriangles
+                        : transport.cornerTriangles;
+        const bool corners = !triangles.empty();
         size_t offset = 0;
         for (const int count : restData.counts) {
             const int *face = restData.indices.data() + offset;
-            for (int corner = 0; restores && corner < count; ++corner) {
+            for (int corner = 0; (restores || constrained) && corner < count;
+                 ++corner) {
                 const int vertex = face[corner];
-                if (ints[size_t(t.vertices) + size_t(vertex)] !=
-                    kRigExecGpuDeltaMushFrame)
+                if (!constrained && ints[size_t(t.vertices) + size_t(vertex)] !=
+                                        kRigExecGpuDeltaMushFrame)
                     continue;
                 if (corners) {
-                    const auto &triangle =
-                        transport.cornerTriangles[offset + size_t(corner)];
+                    const auto &triangle = triangles[offset + size_t(corner)];
                     put(vertex, vertex, triangle[0], triangle[1]);
                     continue;
                 }

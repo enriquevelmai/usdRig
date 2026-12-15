@@ -222,9 +222,6 @@ RigExecGpuDeformSupports(RigExecRevisionOp op, const RigExecMoverParameters &p,
             p.mushSettings.frameTransport ==
                 RigExecDeltaMushFrameTransport::Corner)
             return _Fail(why, "corner frame transport");
-        // The smoothing pass has no normal to hold its step along.
-        if (p.mushSettings.Constrains())
-            return _Fail(why, "delta mush constraints");
         return true;
     default:
         return _Fail(why, "op has no GPU program entry");
