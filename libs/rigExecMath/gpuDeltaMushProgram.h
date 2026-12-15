@@ -82,8 +82,9 @@ enum RigExecGpuDeltaMushVertex : int32_t {
 /// point, or -1 at full strength. `inwardConstraint` and `outwardConstraint`
 /// are the share a smoothing step loses of its component along the vertex's
 /// normal, the same sum over its row of terms on the points the pass reads,
-/// below and above the surface: both zero for free steps, and otherwise
-/// every vertex that smooths has its terms.
+/// when it moves against that normal and along it (the builder trades them
+/// on a leftHanded mesh): both zero for free steps, and otherwise every
+/// vertex that smooths has its terms.
 struct RigExecGpuDeltaMushUniforms {
     int32_t pointCount = 0;
     int32_t pass = kRigExecGpuDeltaMushSmooth;

@@ -741,7 +741,8 @@ CheckTriangleTransport()
 // smoothing step under full constraints leaves every vertex in the tangent
 // plane of the points it read, half constraints keep half the free step's
 // height, and each constraint holds only the steps on its side of the
-// surface. The
+// surface. A leftHanded twin, the same mesh mirrored, gives the mirrored
+// points; taken for rightHanded, its inward share would hold what rises. The
 // masked kernel gives the full one's bytes, with and without its memo, and
 // a vertex group reads every point. The steps are held the same under every
 // frame transport and with none, so a mush that only smooths gives the same
@@ -816,6 +817,28 @@ CheckConstraints()
     }
     CHECK(below && above);
 
+    const auto mirrored = [](std::vector<GfVec3f> points) {
+        for (GfVec3f &p : points)
+            p[0] = -p[0];
+        return points;
+    };
+    const auto mushed = [&](std::vector<GfVec3f> points,
+                            const std::vector<GfVec3f> &rest, bool leftHanded) {
+        RigExecDeltaMushSettings s = settings;
+        s.leftHanded = leftHanded;
+        CHECK((RigExecApplyDeltaMushKernel<GfVec3f, GfVec3d>(
+            &points, rest, reference.counts, reference.indices, 10, 0.45, true,
+            0, 1, s)));
+        return points;
+    };
+    const auto right = mushed(reference.input, reference.rest, false);
+    CHECK(SameBytes(mirrored(mushed(mirrored(reference.input),
+                                    mirrored(reference.rest), true)),
+                    right));
+    CHECK(!Near(mirrored(mushed(mirrored(reference.input),
+                                mirrored(reference.rest), false)),
+                right, 0.01));
+
     auto full = reference.input, masked = full, again = full;
     std::vector<char> active(full.size(), 0);
     active[40] = active[3] = 1;
@@ -851,15 +874,15 @@ CheckConstraints()
     auto smoothed = reference.input;
     settings.onlySmooth = true;
     CHECK((RigExecApplyDeltaMushKernel<GfVec3f, GfVec3d>(
-        &smoothed, reference.rest, reference.counts, reference.indices, 3,
-        0.45, false, 0, 1, settings)));
+        &smoothed, reference.rest, reference.counts, reference.indices, 3, 0.45,
+        false, 0, 1, settings)));
     for (auto transport : {RigExecDeltaMushFrameTransport::Vertex,
                            RigExecDeltaMushFrameTransport::Corner}) {
         auto other = settings;
         other.frameTransport = transport;
         CHECK((RigExecBuildDeltaMushRestData<GfVec3f, GfVec3d>(
-            reference.rest, reference.counts, reference.indices, 3, 0.45,
-            false, 0, other, &data)));
+            reference.rest, reference.counts, reference.indices, 3, 0.45, false,
+            0, other, &data)));
         CHECK(data.constraintTriangles == triangles);
         auto points = reference.input;
         CHECK(RigExecApplyDeltaMushWithRestData(&points, data, 1.0));
@@ -869,16 +892,16 @@ CheckConstraints()
         free.inwardConstraint = free.outwardConstraint = 0;
         auto held = reference.input, loose = held, part = held;
         CHECK((RigExecBuildDeltaMushRestData<GfVec3f, GfVec3d>(
-            reference.rest, reference.counts, reference.indices, 3, 0.45,
-            false, 0, other, &data)));
+            reference.rest, reference.counts, reference.indices, 3, 0.45, false,
+            0, other, &data)));
         CHECK(data.transport.cornerTriangles.empty());
         CHECK(RigExecApplyDeltaMushWithRestData(&held, data, 1.0));
         CHECK(RigExecApplyDeltaMush(&loose, reference.rest, reference.counts,
                                     reference.indices, 3, 0.45, false, 0, 1,
                                     free));
         CHECK(!Near(held, loose, 0.01));
-        CHECK(RigExecApplyDeltaMushWithRestDataMasked(&part, data, 1.0,
-                                                      active));
+        CHECK(
+            RigExecApplyDeltaMushWithRestDataMasked(&part, data, 1.0, active));
         for (size_t i = 0; i < held.size(); ++i) {
             const GfVec3f &expected = active[i] ? held[i] : reference.input[i];
             CHECK(std::memcmp(&part[i], &expected, sizeof(GfVec3f)) == 0);

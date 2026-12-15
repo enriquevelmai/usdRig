@@ -758,6 +758,8 @@ struct MushRig {
     bool mushFirst = false;
     // The delta mush's inputs:inwardConstraint.
     float inwardConstraint = 0.0f;
+    // The sheet's orientation is leftHanded.
+    bool leftHanded = false;
 };
 
 // A bumpy sheet skinned by one control, skinned again by a layered skin of
@@ -813,6 +815,8 @@ MakeMushRig(const MushRig &rig)
     mesh.GetAttribute(TfToken("points")).Set(points);
     mesh.GetAttribute(TfToken("faceVertexCounts")).Set(faceCounts);
     mesh.GetAttribute(TfToken("faceVertexIndices")).Set(faceIndices);
+    if (rig.leftHanded)
+        mesh.GetAttribute(TfToken("orientation")).Set(TfToken("leftHanded"));
     const auto skinned = [&](const UsdPrim &prim, const UsdPrim &first,
                              const UsdPrim &second, const VtFloatArray &weights,
                              float envelope) {
@@ -916,7 +920,8 @@ SheetChain(const RigExecRigEvaluator &evaluator)
 }
 
 // A chain of a skin and a layered skin that ends in a delta mush, free or
-// constrained: with readback its program and the mush's passes run on the
+// constrained, the last on a leftHanded sheet too, where the constraint
+// holds the other side: with readback its program and the mush's passes run on the
 // device at the boundary, or, with no device, as op bodies there, bit for
 // bit the CPU's.
 // A consumer that draws the program runs no pass: its chain is read back
@@ -924,11 +929,13 @@ SheetChain(const RigExecRigEvaluator &evaluator)
 void
 TestMushOpChainOnDevice(bool device)
 {
-    for (int variant = 0; variant < 3; ++variant) {
-        const bool masked = variant == 1, held = variant == 2;
+    VtVec3fArray rightHanded;
+    for (int variant = 0; variant < 4; ++variant) {
+        const bool masked = variant == 1, held = variant >= 2;
         MushRig rig;
         rig.masked = masked;
         rig.inwardConstraint = held ? 0.5f : 0.0f;
+        rig.leftHanded = variant == 3;
         UsdStageRefPtr stage = MakeMushRig(rig);
         RigExecRigEvaluator cpu(stage, kSkinRig);
         CHECK(cpu.Compile());
@@ -983,6 +990,11 @@ TestMushOpChainOnDevice(bool device)
                     masked ? "masked " : "", held ? "constrained " : "", worst);
         CHECK(worst <= kTolerance);
         CHECK(chain->gpuTranslation.LayoutBuilds() == 1);
+        const VtVec3fArray last = SheetOf(cpu.Evaluate(UsdTimeCode(4)));
+        if (variant == 2)
+            rightHanded = last;
+        if (variant == 3)
+            CHECK(last.size() == rightHanded.size() && last != rightHanded);
     }
 }
 
@@ -1284,6 +1296,10 @@ main()
             held.packet.mushSettings.inwardConstraint = 0.5f;
             held.packet.mushSettings.outwardConstraint = 0.25f;
             Report("delta mush constrained", compare({skin, held}));
+            held.packet.mushSettings.leftHanded = true;
+            Report("delta mush constrained, left handed",
+                   compare({skin, held}));
+            held.packet.mushSettings.leftHanded = false;
             held.packet.mushSettings.onlySmooth = true;
             held.packet.mushSettings.outwardConstraint = 1.0f;
             Report("delta mush constrained, only smooth",

@@ -493,6 +493,7 @@ Put(std::string *out, const RigExecDeltaMushSettings &v)
     Put(out, v.onlySmooth);
     Put(out, v.inwardConstraint);
     Put(out, v.outwardConstraint);
+    Put(out, v.leftHanded);
 }
 void
 Put(std::string *out, const RigExecSurfaceSnapSettings &v)

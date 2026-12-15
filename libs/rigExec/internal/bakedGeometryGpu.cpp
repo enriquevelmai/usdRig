@@ -313,6 +313,7 @@ OpMushPacket(const RigExecBakedProgramImpl &B,
                                       payload.settings.inwardConstraint);
     settings.outwardConstraint = value(op::DeltaMushOutwardConstraint(),
                                        payload.settings.outwardConstraint);
+    settings.leftHanded = revision.binding.normalsLeftHanded;
     const auto *smoothWeights =
         LookedUp<RigExecArray<float>>(B, node, op::DeltaMushSmoothWeights());
     settings.smoothWeights.assign(

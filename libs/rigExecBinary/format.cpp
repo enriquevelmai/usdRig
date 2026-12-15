@@ -7996,7 +7996,9 @@ private:
         if (!_Binding(*r.binding, row + ".binding")) {
             return false;
         }
-        if ((r.binding->normalsPerCorner || r.binding->normalsLeftHanded) &&
+        if ((r.binding->normalsPerCorner ||
+             (r.binding->normalsLeftHanded &&
+              r.op != uint8_t(fb::RevisionOp::DeltaMush))) &&
             r.op != uint8_t(fb::RevisionOp::RecomputeNormals)) {
             return _Bad(row + ".binding: a normals layout outside a "
                               "RecomputeNormals revision");

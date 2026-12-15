@@ -981,6 +981,8 @@ AddPointChainOps(const RigExecBakedProgramImpl &B,
                 payload.settings.edges.assign(revision.opMushEdges.cbegin(),
                                               revision.opMushEdges.cend());
                 payload.whole = revision.opWhole;
+                payload.settings.leftHanded =
+                    revision.binding.normalsLeftHanded;
                 const RigExecNodeId mush =
                     builder->AddOp(rigExecOps::DeltaMush(), &payload);
                 points(mush, rigExecOps::DeltaMushPoints(), true);

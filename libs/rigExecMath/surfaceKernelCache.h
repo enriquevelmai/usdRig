@@ -70,6 +70,7 @@ template <class Point, class Wide> class RigExecSurfaceKernelCache {
                a.onlySmooth == b.onlySmooth && a.edges == b.edges &&
                a.inwardConstraint == b.inwardConstraint &&
                a.outwardConstraint == b.outwardConstraint &&
+               a.leftHanded == b.leftHanded &&
                a.smoothWeights.size() == b.smoothWeights.size() &&
                (a.smoothWeights.empty() ||
                 !std::memcmp(a.smoothWeights.data(), b.smoothWeights.data(),

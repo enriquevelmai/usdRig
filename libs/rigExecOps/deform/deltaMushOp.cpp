@@ -78,6 +78,7 @@ enum DeltaMushField : uint32_t {
     kWhole,
     kInwardConstraint,
     kOutwardConstraint,
+    kLeftHanded,
 };
 
 /// Instance \p k's settings, its lists read in place.
@@ -112,6 +113,7 @@ PayloadAt(const rigExec::RigExecOpBatch &batch, size_t k)
     p.settings.onlySmooth = FlagAt(batch, kOnlySmooth, k);
     p.settings.inwardConstraint = ValueAt<float>(batch, kInwardConstraint, k);
     p.settings.outwardConstraint = ValueAt<float>(batch, kOutwardConstraint, k);
+    p.settings.leftHanded = FlagAt(batch, kLeftHanded, k);
     return p;
 }
 
@@ -241,6 +243,7 @@ SettingsOf(const rigExec::RigExecOpBatch &batch, size_t k,
                                       p.settings.inwardConstraint);
     s.outwardConstraint = FedOr<float>(io, DeltaMushOutwardConstraint(),
                                        p.settings.outwardConstraint);
+    s.leftHanded = p.settings.leftHanded;
     if (!rigExec::deltaMushDetail::ConstraintsInRange(s))
         return Fail(error, "DeltaMush",
                     "inputs:inwardConstraint or inputs:outwardConstraint "
@@ -463,6 +466,7 @@ Values(const void *payload, rigExec::RigExecFieldValues &out)
     SetFlag(out, kWhole, p.whole);
     out.Set(kInwardConstraint, p.settings.inwardConstraint);
     out.Set(kOutwardConstraint, p.settings.outwardConstraint);
+    SetFlag(out, kLeftHanded, p.settings.leftHanded);
 }
 
 rigExec::RigExecRangePlan
@@ -593,6 +597,7 @@ const rigExec::RigExecFieldDesc kFields[] = {
              kInwardConstraintProperty),
     Authored(Value("outwardConstraint", rigExecStd::FloatType()),
              kOutwardConstraintProperty),
+    Flag("leftHanded"),
 };
 
 } // namespace
@@ -666,7 +671,7 @@ const rigExec::RigExecOpDesc kDesc = [] {
     d.capabilities = rigExec::kRigExecOpBakeable | rigExec::kRigExecOpRanged;
     d.payloadFields = kFields;
     d.payloadFieldCount = std::size(kFields);
-    d.payloadVersion = 2;
+    d.payloadVersion = 3;
     d.payloadValues = &Values;
     return d;
 }();

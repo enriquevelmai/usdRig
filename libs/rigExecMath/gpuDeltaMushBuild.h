@@ -70,8 +70,12 @@ RigExecBuildGpuDeltaMushLayout(
         return fail("delta mush rest data");
     if (constrained && restores && restData.transport.cornerTriangles.empty())
         return fail("constrained vertex frame transport");
-    t.inwardConstraint = settings.inwardConstraint;
-    t.outwardConstraint = settings.outwardConstraint;
+    // The passes hold a step by the side of the terms' normal it moves to,
+    // which on a leftHanded mesh is the other side of the surface.
+    t.inwardConstraint = settings.leftHanded ? settings.outwardConstraint
+                                             : settings.inwardConstraint;
+    t.outwardConstraint = settings.leftHanded ? settings.inwardConstraint
+                                              : settings.outwardConstraint;
     built.passes.assign(size_t(restData.iterations),
                         kRigExecGpuDeltaMushSmooth);
     built.passes.push_back(kRigExecGpuDeltaMushReconstruct);

@@ -65,6 +65,9 @@ struct RigExecDeltaMushSettings {
     /// along the vertex normal: inward below the surface, outward above it.
     float inwardConstraint = 0.0f;
     float outwardConstraint = 0.0f;
+    /// The mesh's orientation is leftHanded: its faces wind clockwise seen
+    /// from outside, so the normal the steps are held along points inward.
+    bool leftHanded = false;
 
     bool operator==(const RigExecDeltaMushSettings &o) const
     {
@@ -72,7 +75,8 @@ struct RigExecDeltaMushSettings {
                smoothWeights == o.smoothWeights && edges == o.edges &&
                onlySmooth == o.onlySmooth &&
                inwardConstraint == o.inwardConstraint &&
-               outwardConstraint == o.outwardConstraint;
+               outwardConstraint == o.outwardConstraint &&
+               leftHanded == o.leftHanded;
     }
     bool operator!=(const RigExecDeltaMushSettings &o) const
     {
@@ -108,6 +112,7 @@ struct RigExecDeltaMushSettingsView {
     bool onlySmooth = false;
     float inwardConstraint = 0.0f;
     float outwardConstraint = 0.0f;
+    bool leftHanded = false;
 
     bool Constrains() const
     {

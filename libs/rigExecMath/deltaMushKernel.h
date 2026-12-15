@@ -702,8 +702,9 @@ namespace deltaMushDetail {
 // of the cross products \p triangles names, as the triangle frame transport
 // sums it. The step loses inwardConstraint of its component along that
 // normal when it points below the surface and outwardConstraint when above;
-// a vertex with no normal moves freely. Unconstrained settings read neither
-// list.
+// a vertex with no normal moves freely. On a leftHanded mesh that normal
+// points below the surface, so the two shares trade places. Unconstrained
+// settings read neither list.
 template <class Point, class Wide, class Settings>
 std::vector<Point>
 SmoothWithNeighbors(
@@ -720,6 +721,11 @@ SmoothWithNeighbors(
     auto next = current;
     const bool weighted = !settings.smoothWeights.empty();
     const bool constrained = settings.Constrains();
+    const RigExecReal against = settings.leftHanded
+                                    ? settings.outwardConstraint
+                                    : settings.inwardConstraint,
+                      along = settings.leftHanded ? settings.inwardConstraint
+                                                  : settings.outwardConstraint;
     std::vector<Wide> normals;
     for (int iteration = 0; iteration < iterations; ++iteration) {
         if (constrained) {
@@ -768,10 +774,7 @@ SmoothWithNeighbors(
                 Wide normal = normals[i];
                 if (Normalize(&normal)) {
                     const RigExecReal height = Dot(move, normal);
-                    move -=
-                        RigExecReal(height < 0 ? settings.inwardConstraint
-                                               : settings.outwardConstraint) *
-                        height * normal;
+                    move -= (height < 0 ? against : along) * height * normal;
                 }
                 next[i] = current[i] + move;
             }

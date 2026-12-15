@@ -43,6 +43,11 @@ Bind(const RigExecMoverBindContext &ctx)
         ctx.ownerPath.AppendProperty(_deltaMushTokens->faceVertexCounts);
     ctx.binding->topologyIndices =
         ctx.ownerPath.AppendProperty(_deltaMushTokens->faceVertexIndices);
+    TfToken orientation;
+    UsdGeomMesh(ctx.moverPrim.GetStage()->GetPrimAtPath(ctx.ownerPath))
+        .GetOrientationAttr()
+        .Get(&orientation);
+    ctx.binding->normalsLeftHanded = orientation == UsdGeomTokens->leftHanded;
     ctx.binding->influences =
         RigExecRelationshipTargets(ctx.moverPrim, _relTokens->frame);
     ctx.binding->transformPhase =
@@ -137,6 +142,9 @@ Oracle(const RigExecMoverOracleContext &ctx)
                               &settings.inwardConstraint);
     ctx.resolved.GetAttribute(ctx.prim.GetAttribute(_mush->outward), ctx.time,
                               &settings.outwardConstraint);
+    TfToken orientation;
+    owner.GetAttribute(UsdGeomTokens->orientation).Get(&orientation, ctx.time);
+    settings.leftHanded = orientation == UsdGeomTokens->leftHanded;
     VtFloatArray weights;
     VtIntArray edges;
     ctx.resolved.GetAttribute(ctx.prim.GetAttribute(_mush->smoothWeights),

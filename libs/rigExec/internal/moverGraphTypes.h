@@ -210,7 +210,8 @@ struct RigExecRevisionBinding {
     SdfPath driverFrames; ///< aggregate frame provider
     SdfPath widths;       ///< authored widths (extent maintenance)
     /// Normals maintenance: the target holds one value per face corner
-    /// (faceVarying) and the mesh is leftHanded. Resolved at compile.
+    /// (faceVarying) and the mesh is leftHanded. A delta mush binds the
+    /// second too, for the side its constraints hold. Resolved at compile.
     bool normalsPerCorner = false;
     bool normalsLeftHanded = false;
     /// The vertex-normal walk built at compile from the mesh topology.
