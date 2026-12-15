@@ -1929,8 +1929,8 @@ bool RigExecConstraintUsesRotationOrder(const TfToken &schemaType);
 
 /// Whether a property chain on \p target, whose attribute holds \p valueType,
 /// publishes as a constant float primvar, a float or double `primvars:<name>`
-/// property, or as its prim's visibility, `rigExec:visible`. Compile and the .rigexec export (File.scalar_primvar_chains)
-/// apply it.
+/// property, or as its prim's visibility, `rigExec:visible`. Compile and the
+/// .rigexec export (File.scalar_primvar_chains) apply it.
 bool RigExecIsScalarPrimvarTarget(const SdfPath &target,
                                   const SdfValueTypeName &valueType);
 
