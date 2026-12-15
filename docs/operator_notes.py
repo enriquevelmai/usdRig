@@ -593,43 +593,51 @@ bend; the pole above the elbow keeps the bend plane facing the camera.""",
     "spring_ik": {
         "title": "Spring IK",
         "schema": "RigExecSpringIk",
-        "summary": "Folds a three-segment leg at an effector, its two inner joints sharing the bend.",
-        "description": """Planar inverse kinematics for a chain of three bones, such as a
+        "summary": "Folds a leg of three segments or more at an effector, its inner joints sharing the bend.",
+        "description": """Planar inverse kinematics for a chain of three bones or more, such as a
 quadruped's hind leg. The root stays planted on its control, the end joint
 reaches for the effector control, and the pole control picks the plane the
 leg folds in. Unlike a [Two-Bone IK](two_bone_ik.md) the chain has a joint
-to spare, so the solver decides how the two inner joints share the bend:
-both move together from their rest angles, and `inputs:bias` says which of
-the two moves more. The leg keeps the zig-zag it has at rest, and every
-joint keeps its rest orientation, turned in the plane. The bones keep their
-lengths: this solver has no stretch, no softness near full reach and no
-twist about the leg, which a Two-Bone IK has.""",
-        "how_it_works": """Each evaluation measures the three bones and the two inner joints'
+to spare, so the solver decides how the inner joints share the bend: all
+move together from their rest angles, and on three bones `inputs:bias` says
+which of the two moves more. A longer chain shares the bend evenly, or by
+one weight per inner joint in `inputs:bendWeights`. The leg keeps the
+zig-zag it has at rest, and every joint keeps its rest orientation, turned
+in the plane, which `inputs:twist` turns about the leg as a Two-Bone IK's
+does. The bones keep their lengths: this solver has no stretch and no
+softness near full reach, which a Two-Bone IK has.""",
+        "how_it_works": """Each evaluation measures the bones and the inner joints'
 rest bends from the frames the joints carry on entry to this solver — their
 `rest:space` rests unless a step below it in the pose stack already wrote
 them. The bend at a joint is the angle between the two bones it joins. With
-the effector farther from the root than the rest end, both bends move
+the effector farther from the root than the rest end, the bends move
 towards 0 (straight); with it nearer, towards 180 degrees (folded):
 
-`bend = rest + f * w * (limit - rest)`, with `w = (1 + bias, 2 - bias)`
+`bend = rest + f * w * (limit - rest)`
 
-for the first and second inner joint, each bend held between 0 and 180
-degrees. The solver takes the first `f` between 0 and 1 that puts the end
+each bend held between 0 and 180 degrees. On three bones
+`w = (1 + bias, 2 - bias)` for the first and second inner joint. On any
+chain `inputs:bendWeights` gives `w` when it holds one weight per inner
+joint, and a longer chain without them takes `w = 1` at every joint. Only
+the weights' ratios count, and a joint whose weight is zero keeps its rest
+bend. The weights are read once when the rig compiles. The solver takes the first `f` between 0 and 1 that puts the end
 joint at the effector's distance, after holding that distance within
 `inputs:maxReach` times the summed bone lengths; an effector nearer than the
 folding leg ever comes takes the `f` that comes nearest. The lengths are
 measured in `rigExec:space`, as a Two-Bone IK's are, so a leg under a scaled
 master scales with it. The rest chain's plane is then carried onto the plane
 through the root, the effector and the pole, the side of the rest chain that
-faced its first inner joint turned to the pole. The result is published as
+faced its first inner joint turned to the pole, and that plane turned by
+`inputs:twist` degrees about the line from the root to the effector. The
+result is published as
 `computePointFrameArray`, one frame per `rigExec:joints` entry; the end
 frame takes the effector's orientation.""",
         "wiring": [
             ("`rigExec:effectorControl`", "Control supplying the end-goal position.", "yes"),
             ("`rigExec:poleControl`", "Control defining the bend plane.", "yes"),
             ("`rigExec:rootControl`", "Control planting the chain root.", "yes"),
-            ("`rigExec:joints`", "Four joints in chain order: root, the two inner "
-             "joints, end — the chain this solver measures and writes. A joint's "
+            ("`rigExec:joints`", "Four joints or more in chain order: root, the "
+             "inner joints, end — the chain this solver measures and writes. A joint's "
              "list position is its element, so `rigExec:jointElements` is not "
              "read. It is an ordered write, not an exclusive claim: another "
              "step may write the same joints, and the last writer in the stack "
@@ -644,6 +652,10 @@ in the plane of the cards.""",
             "`inputs:bias` 0.5 moves both inner joints alike; 0 moves the "
             "second twice as far as the first, and 1 the first twice as far as "
             "the second. It is an ordinary input: key it or connect it.",
+            "A chain of four bones or more shares the bend evenly. Give "
+            "`inputs:bendWeights` one weight per inner joint to say otherwise; "
+            "with two weights it also replaces the bias of a three-bone "
+            "chain. It is read once, so it cannot be keyed.",
             "Keep `inputs:maxReach` a little under 1 so the leg never locks "
             "out straight; at 1 the end follows the effector to the full "
             "length of the chain.",

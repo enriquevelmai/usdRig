@@ -377,6 +377,31 @@ RigExecSolveSpringIk(const RigExecPointFrame &rootFrame,
     return frames;
 }
 
+inline std::vector<RigExecPointFrame>
+RigExecSolveSpringIk(const RigExecPointFrame &rootFrame,
+                     const RigExecPointFrame &effectorFrame,
+                     const RigExecPointFrame *poleFrame,
+                     const std::vector<std::array<GfVec3d, 4>> &restPoints,
+                     const GfMatrix4d &space,
+                     const std::vector<double> &bendWeights, double bias,
+                     double maxReach, double twistDegrees)
+{
+    std::vector<std::array<RrVec3r, 4>> rests;
+    for (const std::array<GfVec3d, 4> &rest : restPoints)
+        rests.push_back(RigExecLandmarksToRr(rest));
+    RrPointFrame pole;
+    if (poleFrame)
+        pole = RigExecToRr(*poleFrame);
+    std::vector<RigExecPointFrame> frames;
+    for (const RrPointFrame &solved : RigExecSolveSpringIk(
+             RigExecToRr(rootFrame), RigExecToRr(effectorFrame),
+             poleFrame ? &pole : nullptr, rests, RigExecToRr(space),
+             bendWeights, RigExecToReal(bias), RigExecToReal(maxReach),
+             RigExecToReal(twistDegrees)))
+        frames.push_back(RigExecToGf(solved));
+    return frames;
+}
+
 inline RigExecPointFrame
 RigExecBlendFrames(
     const RigExecPointFrame &a, const RigExecPointFrame &b,

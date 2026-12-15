@@ -78,6 +78,10 @@ struct RigExecSolverRecord {
     bool blendRotationRejected = false;
     RigExecSolverRest twistStartRest{}, twistEndRest{};
     std::vector<double> twistWeights;
+    /// SpringIk: inputs:bendWeights as authored, read once. One per inner
+    /// joint shares the bend; any other count leaves it to inputs:bias on
+    /// a three-bone chain and to equal shares on a longer one.
+    std::vector<double> springBendWeights;
     std::vector<GfVec3f> ribbonRestPoints;
     RigExecSplineIkRest splineRest;
     RigExecSplineIkParams splineParams;
@@ -128,7 +132,7 @@ RigExecSolverOwnFrameCount(const RigExecSolverRecord &s)
     case RigExecSolverKind::Skeleton2d:
         return s.bone2dOrder.size();
     case RigExecSolverKind::SpringIk:
-        return 4;
+        return s.jointRests.size();
     case RigExecSolverKind::BlendPointFrames:
         return 0;
     }
@@ -147,7 +151,8 @@ struct RigExecSolverInputs {
     float stretch = 1, softness = 0, pin = 0, softDistance = 0, limbTwist = 0;
     double upperScale = 1, lowerScale = 1;
     /// SpringIk: inputs:bias and inputs:maxReach. Its root, effector and
-    /// pole are `root`, `end` and `pole`, and its space `ikSpace`.
+    /// pole are `root`, `end` and `pole`, its space `ikSpace` and its twist
+    /// `limbTwist`.
     float springBias = 0.5f, springMaxReach = 1;
     GfMatrix4d ikSpace = GfMatrix4d(1.0);
     bool hasSpace = false;

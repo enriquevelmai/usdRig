@@ -347,6 +347,7 @@ SolveInputs(const B &b, const B::Solver &s, RigExecPointFrameArray *blends)
         input.ikSpace = rd(s.ikSpace);
         input.springBias = rd(s.springBias);
         input.springMaxReach = rd(s.springMaxReach);
+        input.limbTwist = rd(s.limbTwist);
         break;
     }
     for (const auto &selector : s.jointGroupSelectors)

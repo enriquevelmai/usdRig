@@ -401,7 +401,7 @@ RigExecSolverOpSupported(const RigExecSolverRecord &s)
     case RigExecSolverKind::Skeleton2d:
         return true;
     case RigExecSolverKind::SpringIk:
-        return s.jointRests.size() == 4;
+        return s.jointRests.size() >= 4;
     }
     return false;
 }
@@ -626,7 +626,9 @@ RigExecAddSolverOp(const RigExecSolverRecord &s,
         r.rests = b.BindInput(id, SpringIkRests());
         r.space = b.BindInput(id, SpringIkSpace());
         r.bias = b.BindInput(id, SpringIkBias());
+        r.bendWeights = b.BindInput(id, SpringIkBendWeights());
         r.maxReach = b.BindInput(id, SpringIkMaxReach());
+        r.twist = b.BindInput(id, SpringIkTwist());
         r.out = b.BindOutput(id, SpringIkOut());
         break;
     }
@@ -867,13 +869,16 @@ RigExecWriteSolverOpInputs(const RigExecSolverRecord &s,
                 space = RigExecToGf(delta) * space;
         }
         Landmarks(s.jointRests, &v.landmarks);
+        Assign(s.springBendWeights, &v.reals);
         return Set(e, node.root, ToStd(input.root), error) &&
                Set(e, node.effector, ToStd(input.end), error) &&
                Set(e, node.pole, ToStd(input.pole), error) &&
                Set(e, node.rests, v.landmarks, error) &&
                Set(e, node.space, ToStd(space), error) &&
                Set(e, node.bias, input.springBias, error) &&
-               Set(e, node.maxReach, input.springMaxReach, error);
+               Set(e, node.bendWeights, v.reals, error) &&
+               Set(e, node.maxReach, input.springMaxReach, error) &&
+               Set(e, node.twist, input.limbTwist, error);
     }
     }
     return Fail(error, "solver kind has no op");

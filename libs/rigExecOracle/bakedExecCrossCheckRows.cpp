@@ -482,6 +482,7 @@ SolveInputs(const B &b, int index)
         Leaf(in, b, path, SchemaAttrText::rigExecSpaceMatrix, s.ikSpace);
         Leaf(in, b, path, SchemaAttrText::inputsBias, s.springBias);
         Leaf(in, b, path, SchemaAttrText::inputsMaxReach, s.springMaxReach);
+        Leaf(in, b, path, SchemaAttrText::inputsTwist, s.limbTwist);
     } else if (s.type == SchemaTypeName::RigExecBlendPointFrames) {
         if (s.inA >= 0)
             Put(in, b.solvers[size_t(s.inA)].path,

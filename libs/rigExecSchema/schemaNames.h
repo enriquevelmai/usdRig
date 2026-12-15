@@ -297,6 +297,7 @@ inline constexpr const char *const inputsAxisMask = "inputs:axisMask";
 inline constexpr const char *const inputsBendCompliance =
     "inputs:bendCompliance";
 inline constexpr const char *const inputsBendStiffness = "inputs:bendStiffness";
+inline constexpr const char *const inputsBendWeights = "inputs:bendWeights";
 inline constexpr const char *const inputsBias = "inputs:bias";
 inline constexpr const char *const inputsBulge = "inputs:bulge";
 inline constexpr const char *const inputsBulgeMax = "inputs:bulgeMax";

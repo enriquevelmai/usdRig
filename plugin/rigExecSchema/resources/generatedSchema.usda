@@ -829,8 +829,9 @@ class RigExecTwoBoneIk "RigExecTwoBoneIk" (
 
 class RigExecSpringIk "RigExecSpringIk" (
     customData = {
-        string userDocBrief = """Planar three-bone IK with a pole whose two inner joints share
-    the bend, each opening or closing from its rest angle."""
+        string userDocBrief = """Planar IK with a pole over a chain of three bones or more,
+    whose inner joints share the bend, each opening or closing from its rest
+    angle."""
     }
 )
 {
@@ -850,15 +851,30 @@ class RigExecSpringIk "RigExecSpringIk" (
         which is how a solver's diagnostics are turned off."""
         }
     )
+    float[] inputs:bendWeights = [] (
+        customData = {
+            string userDocBrief = """One weight per inner joint, in chain order: how fast each
+        goes from its rest angle towards straight or folded, as the two
+        weights inputs:bias stands for."""
+        }
+    )
     float inputs:bias = 0.5 (
         customData = {
-            string userDocBrief = "How the two inner joints share the bend, in [0, 1]."
+            string userDocBrief = """How the two inner joints of a three-bone chain share the
+        bend, in [0, 1], when inputs:bendWeights does not say."""
         }
     )
     float inputs:maxReach = 1 (
         customData = {
             string userDocBrief = """The farthest the chain's end goes from its root, as a
         fraction of the summed rest bone lengths, in [0, 1]."""
+        }
+    )
+    float inputs:twist = 0 (
+        customData = {
+            string userDocBrief = """Degrees the chain's plane turns about the root-to-goal
+        line, from the plane the pole gives it: RigExecTwoBoneIk's
+        inputs:twist."""
         }
     )
     rel proxyPrim (
@@ -879,8 +895,8 @@ class RigExecSpringIk "RigExecSpringIk" (
     rel rigExec:effectorControl
     rel rigExec:joints (
         customData = {
-            string userDocBrief = """The four joints [root, inner, inner, end] this solve
-        measures and poses, in chain order."""
+            string userDocBrief = """The joints [root, inner..., end] this solve measures and
+        poses, four or more, in chain order."""
         }
     )
     rel rigExec:poleControl

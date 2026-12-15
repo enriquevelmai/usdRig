@@ -381,9 +381,9 @@ RigExecRigEvaluator::_CompileBindSolverJoints(_CompileAttempt &attempt)
                                 {solver.GetPath()});
                         }
                     } else if (type == SchemaTypeName::RigExecSpringIk) {
-                        // The chain is the list: root, the two inner joints
-                        // and the end, measured in that order.
-                        knownCount = 4;
+                        // The chain is the list: root, the inner joints and
+                        // the end, measured in that order.
+                        knownCount = static_cast<int>(jointTargets.size());
                         if (!jointElements.empty()) {
                             return attempt.Fail(
                                 who() + ": rigExec:jointElements is not "

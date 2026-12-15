@@ -373,7 +373,12 @@ RigExecBakedAddSolverOp(const RigExecBakedProgramImpl &B,
         read(node, SpringIkRests(), Read::JointRests);
         read(node, SpringIkSpace(), Read::IkSpace);
         read(node, SpringIkBias(), Read::SpringBias);
+        const std::vector<RigExecReal> weights(s.springBendWeights.begin(),
+                                               s.springBendWeights.end());
+        constant(node, SpringIkBendWeights(), weights.data(),
+                 weights.size() * sizeof(RigExecReal));
         read(node, SpringIkMaxReach(), Read::SpringMaxReach);
+        read(node, SpringIkTwist(), Read::Twist);
         publish(node, SpringIkOut());
         return true;
     }

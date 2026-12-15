@@ -97,16 +97,21 @@ const rigExec::RigExecPortHandle &TwoBoneIkSoftDistance();
 const rigExec::RigExecPortHandle &TwoBoneIkTwist();
 const rigExec::RigExecPortHandle &TwoBoneIkOut();
 
-// SpringIk: Root, Effector and Pole (PointFrame), Rests (PointLandmarksList,
-// the root, the two inner and the end joint rests), Space (Mat4r, identity),
-// Bias (Float, 0.5) and MaxReach (Float, 1). Out (PointFrameArray, four
-// frames and the rests).
+// SpringIk: Root and Effector (PointFrame), optional Pole (PointFrame),
+// Rests (PointLandmarksList, the root, the inner and the end joint rests:
+// four or more), Space (Mat4r, identity), Bias (Float, 0.5), BendWeights
+// (RealArray: one per inner joint, else Bias shares a three-bone chain's
+// bend and a longer chain shares it evenly), MaxReach (Float, 1) and Twist
+// (Float, degrees, 0). Out (PointFrameArray, a frame per rest and the
+// rests).
 const rigExec::RigExecPortHandle &SpringIkRoot();
 const rigExec::RigExecPortHandle &SpringIkEffector();
 const rigExec::RigExecPortHandle &SpringIkPole();
 const rigExec::RigExecPortHandle &SpringIkRests();
 const rigExec::RigExecPortHandle &SpringIkSpace();
 const rigExec::RigExecPortHandle &SpringIkBias();
+const rigExec::RigExecPortHandle &SpringIkBendWeights();
+const rigExec::RigExecPortHandle &SpringIkTwist();
 const rigExec::RigExecPortHandle &SpringIkMaxReach();
 const rigExec::RigExecPortHandle &SpringIkOut();
 

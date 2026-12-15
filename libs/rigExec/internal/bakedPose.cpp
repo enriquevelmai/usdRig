@@ -129,6 +129,7 @@ TF_DEFINE_PRIVATE_TOKENS(
     ((inputsMinLengthRatio, SchemaAttrText::inputsMinLengthRatio))
     ((inputsTwistTurns, SchemaAttrText::inputsTwistTurns))
     ((inputsBias, SchemaAttrText::inputsBias))
+    ((inputsBendWeights, SchemaAttrText::inputsBendWeights))
     ((inputsMaxReach, SchemaAttrText::inputsMaxReach))
     ((inputsEnabled, SchemaAttrText::inputsEnabled))
     ((inputsDefaultWeight, SchemaAttrText::inputsDefaultWeight))
@@ -518,9 +519,9 @@ RigExecBakedBuildWalk(RigExecBakedBuildContext *ctx,
             // The bone lengths and the rest angles are MEASURED from the
             // rests of the joints this solver binds, in list order, so it
             // has to bind the whole chain.
-            if (restRefs.size() != 4)
-                degenerate("spring IK joints do not bind the four joints of "
-                           "its chain");
+            if (restRefs.size() < 4)
+                degenerate("spring IK joints do not bind the four joints or "
+                           "more of its chain");
             s.ikSpace =
                 bind(prim, _tokens->rigExecSpaceMatrix, GfMatrix4d(1.0));
             const auto sp = targets(prim, _tokens->rigExecSpace);
@@ -530,6 +531,14 @@ RigExecBakedBuildWalk(RigExecBakedBuildContext *ctx,
             }
             s.springBias = bind(prim, _tokens->inputsBias, 0.5f);
             s.springMaxReach = bind(prim, _tokens->inputsMaxReach, 1.0f);
+            s.limbTwist = bind(prim, _tokens->inputsTwist, 0.0f);
+            // Who shares the bend is structure, read once and folded, as a
+            // twist distribution's weights.
+            VtFloatArray bendWeights;
+            fold(prim, _tokens->inputsBendWeights);
+            readFact(solverPath.AppendProperty(_tokens->inputsBendWeights),
+                     UsdTimeCode::Default(), &bendWeights);
+            s.springBendWeights.assign(bendWeights.begin(), bendWeights.end());
         } else if (s.type == SchemaTypeName::RigExecBlendPointFrames) {
             // Aggregate inputs bind after every solver descriptor exists.
             // Missing inputs retain the kernel's null-input behavior.

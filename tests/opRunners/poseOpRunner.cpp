@@ -274,13 +274,13 @@ RigExecReferenceSolve(const RigExecSolverRecord &s,
         return true;
     }
     if (s.kind == RigExecSolverKind::SpringIk) {
-        if (s.jointRests.size() != 4) {
+        if (s.jointRests.size() < 4) {
             if (error)
-                *error = "spring IK needs four joint rests";
+                *error = "spring IK needs four joint rests or more";
             return false;
         }
-        std::array<std::array<GfVec3d, 4>, 4> rests;
-        for (size_t k = 0; k < 4; ++k)
+        std::vector<std::array<GfVec3d, 4>> rests(s.jointRests.size());
+        for (size_t k = 0; k < rests.size(); ++k)
             rests[k] = RigExecLandmarksToGf(s.jointRests[k]);
         auto space = input.ikSpace;
         if (input.hasSpace) {
@@ -289,9 +289,10 @@ RigExecReferenceSolve(const RigExecSolverRecord &s,
                                       RigExecToRr(input.space).points, &delta))
                 space = RigExecToGf(delta) * space;
         }
-        const auto frames =
-            RigExecSolveSpringIk(input.root, input.end, input.pole, rests,
-                                 space, input.springBias, input.springMaxReach);
+        const auto frames = RigExecSolveSpringIk(
+            input.root, input.end, &input.pole, rests, space,
+            s.springBendWeights, input.springBias, input.springMaxReach,
+            input.limbTwist);
         output->frames.assign(frames.begin(), frames.end());
         output->rests.assign(rests.begin(), rests.end());
         return true;

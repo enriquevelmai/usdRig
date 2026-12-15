@@ -49,6 +49,8 @@ RIGEXEC_DEFINE_PORT_HANDLE(SpringIkPole)
 RIGEXEC_DEFINE_PORT_HANDLE(SpringIkRests)
 RIGEXEC_DEFINE_PORT_HANDLE(SpringIkSpace)
 RIGEXEC_DEFINE_PORT_HANDLE(SpringIkBias)
+RIGEXEC_DEFINE_PORT_HANDLE(SpringIkBendWeights)
+RIGEXEC_DEFINE_PORT_HANDLE(SpringIkTwist)
 RIGEXEC_DEFINE_PORT_HANDLE(SpringIkMaxReach)
 RIGEXEC_DEFINE_PORT_HANDLE(SpringIkOut)
 
@@ -264,8 +266,8 @@ RunTwoBoneIk(const RigExecOpBatch &batch, size_t *failed, std::string *error)
 bool
 CheckSpringIk(const rigExec::RigExecOpCheck &check, std::string *error)
 {
-    if (!SameCount(CheckElements(check, SpringIkRests()), 4))
-        return Fail(error, "SpringIk", "needs four joint rests");
+    if (CheckElements(check, SpringIkRests()) < 4)
+        return Fail(error, "SpringIk", "needs four joint rests or more");
     return true;
 }
 
@@ -274,17 +276,23 @@ SpringIkOne(const RigExecOpBatch &batch, size_t k, std::string *error)
 {
     const RigExecOpIo io = rigExec::RigExecBatchInstance(batch, k);
     const Landmarks &restList = *In<Landmarks>(io, SpringIkRests());
-    if (restList.Size() != 4)
-        return Fail(error, "SpringIk", "needs four joint rests");
-    const std::array<PointLandmarks, 4> rests = {restList[0], restList[1],
-                                                 restList[2], restList[3]};
-    const auto frames = rigExec::RigExecSolveSpringIkKernel(
+    if (restList.Size() < 4)
+        return Fail(error, "SpringIk", "needs four joint rests or more");
+    const auto *weights =
+        In<RigExecArray<rigExec::RigExecReal>>(io, SpringIkBendWeights());
+    std::vector<PointFrame> frames(restList.Size());
+    rigExec::RigExecSolveSpringIkKernel(
         *In<PointFrame>(io, SpringIkRoot()),
         *In<PointFrame>(io, SpringIkEffector()),
-        *In<PointFrame>(io, SpringIkPole()), rests,
+        In<PointFrame>(io, SpringIkPole()), restList.Data(), restList.Size(),
         InOr(io, SpringIkSpace(), Mat4r(1.0)),
+        weights ? weights->Data() : nullptr, weights ? weights->Size() : 0,
         rigExec::RigExecReal(InOr(io, SpringIkBias(), 0.5f)),
-        rigExec::RigExecReal(InOr(io, SpringIkMaxReach(), 1.0f)));
+        rigExec::RigExecReal(InOr(io, SpringIkMaxReach(), 1.0f)),
+        rigExec::RigExecReal(InOr(io, SpringIkTwist(), 0.0f)) *
+            rigExec::RigExecScratchAcos(-rigExec::RigExecReal(1.0)) /
+            rigExec::RigExecReal(180.0),
+        frames.data());
     PointFrameArray &out = Out<PointFrameArray>(io, SpringIkOut());
     out.frames.Assign(frames.data(), frames.size());
     out.rests = restList;
@@ -513,19 +521,22 @@ const rigExec::RigExecPortDesc kSpringPorts[] = {
     {&SpringIkRoot(), &rigExecRig::PointFrameType(), kRigExecPortInput, "root"},
     {&SpringIkEffector(), &rigExecRig::PointFrameType(), kRigExecPortInput,
      "effector"},
-    {&SpringIkPole(), &rigExecRig::PointFrameType(), kRigExecPortInput, "pole"},
+    {&SpringIkPole(), &rigExecRig::PointFrameType(), kOptional, "pole"},
     {&SpringIkRests(), &rigExecRig::PointLandmarksList(), kRigExecPortInput,
      "rests"},
     Authored({&SpringIkSpace(), &rigExecStd::Mat4rType(), kOptional, "space"},
              kIkSpace),
     Authored({&SpringIkBias(), &rigExecStd::FloatType(), kOptional, "bias"},
              kSpringBias),
+    {&SpringIkBendWeights(), &rigExecStd::RealArray(), kOptional,
+     "bendWeights"},
+    Authored({&SpringIkTwist(), &rigExecStd::FloatType(), kOptional, "twist"},
+             kIkTwist),
     Authored(
         {&SpringIkMaxReach(), &rigExecStd::FloatType(), kOptional, "maxReach"},
         kSpringMaxReach),
     {&SpringIkOut(), &rigExecRig::PointFrameArrayType(), kRigExecPortOutput,
-     "out", rigExec::RigExecOutputBound::Fixed, nullptr, nullptr,
-     rigExec::kRigExecInvalidIndex, 4},
+     "out", rigExec::RigExecOutputBound::Input, &SpringIkRests()},
 };
 
 const rigExec::RigExecPortDesc kGroupPorts[] = {

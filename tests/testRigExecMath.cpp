@@ -791,6 +791,119 @@ TestSpringIkReachTurnsBack()
 }
 
 // Chains of four and five bones: one weight per inner joint.
+// The solve as RigExecSpringIk makes it: bend weights of the right count,
+// else the bias on three bones and equal shares on more, and a twist.
+static void
+TestSpringIkNode()
+{
+    const GfMatrix4d unspaced(1.0);
+    const auto same = [](const auto &a, const auto &b) {
+        CHECK(a.size() == b.size());
+        for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+            CHECK(a[i].points == b[i].points);
+    };
+    RigExecPointFrame root, effector, pole;
+    pole.points = RestAt(GfVec3d(8, 6, 0));
+
+    // Three bones: the bias, to the bit, unless there are two weights.
+    const std::array<std::array<GfVec3d, 4>, 4> leg = {
+        RestAt(GfVec3d(0, 10, 0)), RestAt(GfVec3d(2, 7, 0)),
+        RestAt(GfVec3d(0, 4, 0)), RestAt(GfVec3d(1.5, 1, 0))};
+    const std::vector<std::array<GfVec3d, 4>> legRests(leg.begin(), leg.end());
+    root.points = leg[0];
+    effector.points = RestAt(GfVec3d(2.5, 3, 1));
+    for (const double bias : {0.0, 0.25, 1.0}) {
+        const auto want = RigExecSolveSpringIk(root, effector, pole, leg,
+                                               unspaced, bias, 0.95);
+        for (const std::vector<double> &weights :
+             {std::vector<double>(), std::vector<double>{3.0},
+              std::vector<double>{1.0, 2.0, 3.0},
+              std::vector<double>{1.0 + bias, 2.0 - bias}})
+            same(RigExecSolveSpringIk(root, effector, &pole, legRests, unspaced,
+                                      weights, bias, 0.95, 0.0),
+                 want);
+        const auto weighted = RigExecSolveSpringIk(
+            root, effector, &pole, legRests, unspaced, {1.0, 0.0}, bias, 0.95,
+            0.0);
+        CHECK(std::abs(SpringBend(weighted, 2) -
+                       std::acos(6.0 / std::sqrt(13.0 * 11.25))) <
+              RigExecTestTol::Loose);
+    }
+
+    // Four and five bones, a zig-zag in the XY plane.
+    for (const size_t bones : {size_t(4), size_t(5)}) {
+        std::vector<std::array<GfVec3d, 4>> rests;
+        GfVec3d at(0.0);
+        double angle = 0.0;
+        for (size_t i = 0; i <= bones; ++i) {
+            rests.push_back(RestAt(at));
+            angle += (i == 0 ? -20.0 : i % 2 ? 40.0 : -40.0) * kPi / 180.0;
+            at += GfVec3d(std::cos(angle), std::sin(angle), 0) *
+                  (1.0 + 0.25 * double(i));
+        }
+        const GfVec3d end = rests[bones][0];
+        root.points = rests[0];
+        pole.points = RestAt(rests[1][0] * 4.0);
+        const auto solve = [&](double reach, const std::vector<double> &weights,
+                               double twist = 0.0, bool poled = true) {
+            effector.points = RestAt(end * reach);
+            return RigExecSolveSpringIk(root, effector,
+                                        poled ? &pole : nullptr, rests,
+                                        unspaced, weights, 0.5, 1.0, twist);
+        };
+        const std::vector<float> evenFloats(bones - 1, 1.0f);
+        const std::vector<double> even(bones - 1, 1.0);
+        std::vector<double> uneven = even;
+        uneven[1] = 0.0;
+
+        // At rest the rest pose, whatever shares the bend.
+        for (const auto &weights : {even, uneven, std::vector<double>()}) {
+            const auto frames = solve(1.0, weights);
+            for (size_t i = 0; i <= bones; ++i)
+                for (size_t p = 0; p < 4; ++p)
+                    CHECK(Near(frames[i].points[p], rests[i][p],
+                               RigExecTestTol::Solve));
+        }
+        for (const double reach : {0.8, 1.03}) {
+            // The wrong count of weights is none: equal shares.
+            effector.points = RestAt(end * reach);
+            const auto shared = RigExecSolveSpringIk(
+                root, effector, &pole, rests, unspaced, evenFloats, 1.0);
+            same(solve(reach, {}), shared);
+            same(solve(reach, {1.0, 2.0}), shared);
+            // The right count wins, and no weight holds its joint.
+            const auto frames = solve(reach, uneven);
+            CHECK(std::abs(frames[bones].Origin().GetLength() -
+                           reach * end.GetLength()) <
+                  std::abs(1.0 - reach) * end.GetLength());
+            CHECK(std::abs(SpringBend(frames, 2) - 40.0 * kPi / 180.0) <
+                  RigExecTestTol::Loose);
+            CHECK(std::abs(SpringBend(shared, 2) - 40.0 * kPi / 180.0) >
+                  10.0 * RigExecTestTol::Loose);
+
+            // The twist turns the plane about the root's line to the goal.
+            const GfVec3d aim = end.GetNormalized();
+            const auto off = [&](const RigExecPointFrame &frame) {
+                return frame.Origin() - aim * GfDot(frame.Origin(), aim);
+            };
+            const auto turned = solve(reach, uneven, 90.0);
+            same(solve(reach, uneven, 0.0), frames);
+            for (size_t i = 1; i <= bones; ++i) {
+                CHECK(std::abs(GfDot(turned[i].Origin(), aim) -
+                               GfDot(frames[i].Origin(), aim)) <
+                      RigExecTestTol::Solve);
+                CHECK(Near(off(turned[i]), GfCross(aim, off(frames[i])),
+                           RigExecTestTol::Solve));
+            }
+            // No pole leaves the plane to the root rest.
+            const auto free = solve(reach, uneven, 0.0, false);
+            CHECK(std::abs(free[bones].Origin().GetLength() -
+                           frames[bones].Origin().GetLength()) <
+                  RigExecTestTol::Solve);
+        }
+    }
+}
+
 static void
 TestSpringIkChains()
 {
@@ -4437,6 +4550,7 @@ main()
     TestSpringIk();
     TestSpringIkReachTurnsBack();
     TestSpringIkChains();
+    TestSpringIkNode();
     TestBlendFrames();
     TestTwistDistribution();
     TestParamsRoundTrip();

@@ -1773,7 +1773,12 @@ PYBIND11_MODULE(_rigexec, m)
         .def("set_bias", &rigExec::RigExecSpringIkHandle::SetBias,
              py::arg("bias"))
         .def("set_max_reach", &rigExec::RigExecSpringIkHandle::SetMaxReach,
-             py::arg("max_reach"));
+             py::arg("max_reach"))
+        .def("set_bend_weights",
+             &rigExec::RigExecSpringIkHandle::SetBendWeights,
+             py::arg("weights"))
+        .def("set_twist", &rigExec::RigExecSpringIkHandle::SetTwist,
+             py::arg("degrees"));
 
     py::class_<rigExec::RigExecBlendPointFramesHandle,
                rigExec::RigExecSolverHandle>(m, "BlendPointFrames")
@@ -3823,7 +3828,7 @@ PYBIND11_MODULE(_rigexec, m)
             py::arg("effector_control"), py::arg("pole_control"),
             py::arg("joints") = py::none(),
             "Create a spring IK solver from three controls and optionally "
-            "wire its four ordered joints (root to end).")
+            "wire its ordered joints, four or more (root to end).")
         .def(
             "add_blend_point_frames",
             [](rigExec::RigExecRigBuilder &b, std::string name,

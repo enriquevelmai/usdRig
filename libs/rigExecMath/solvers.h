@@ -70,6 +70,16 @@ std::vector<RrPointFrame> RigExecSolveSpringIk(
     const std::vector<std::array<RrVec3r, 4>> &restPoints, const RrMat4r &space,
     const std::vector<float> &bendWeights, RigExecReal maxReach);
 
+/// The spring IK as RigExecSpringIk solves it: \p bendWeights when they are
+/// one per inner joint, else \p bias on a three-bone chain and equal shares
+/// on a longer one, the plane turned by \p twistDegrees.
+std::vector<RrPointFrame> RigExecSolveSpringIk(
+    const RrPointFrame &rootFrame, const RrPointFrame &effectorFrame,
+    const RrPointFrame *poleFrame,
+    const std::vector<std::array<RrVec3r, 4>> &restPoints, const RrMat4r &space,
+    const std::vector<double> &bendWeights, RigExecReal bias,
+    RigExecReal maxReach, RigExecReal twistDegrees);
+
 enum class RigExecRotationBlend {
     ShortestArc,
 };

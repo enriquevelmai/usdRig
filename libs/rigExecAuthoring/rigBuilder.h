@@ -241,8 +241,8 @@ public:
     void SetUnreachablePolicy(const TfToken &policy);
 };
 
-/// RigExecSpringIk: planar IK over the four ordered rigExec:joints, whose
-/// two inner joints share the bend.
+/// RigExecSpringIk: planar IK over the ordered rigExec:joints, four or
+/// more, whose inner joints share the bend.
 class RigExecSpringIkHandle : public RigExecSolverHandle {
 public:
     using RigExecSolverHandle::RigExecSolverHandle;
@@ -250,9 +250,16 @@ public:
     void SetRootControl(const SdfPath &path);
     void SetEffectorControl(const SdfPath &path);
     void SetPoleControl(const SdfPath &path);
-    /// Share of the bend each inner joint takes, 0..1: 0 favours the
-    /// second, 1 the first, 0.5 splits it evenly (inputs:bias).
+    /// Share of the bend each inner joint of a three-bone chain takes,
+    /// 0..1: 0 favours the second, 1 the first, 0.5 splits it evenly
+    /// (inputs:bias).
     void SetBias(float bias);
+    /// One weight per inner joint, in chain order, in place of the bias
+    /// (inputs:bendWeights). Zero holds its joint at rest.
+    void SetBendWeights(const std::vector<float> &weights);
+    /// Degrees the chain's plane turns about the root's line to the goal
+    /// (inputs:twist).
+    void SetTwist(float degrees);
     /// Longest root-to-effector distance solved for, as a fraction of the
     /// chain length, 0..1 (inputs:maxReach).
     void SetMaxReach(float maxReach);

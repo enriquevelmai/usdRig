@@ -137,6 +137,26 @@ RigExecSolveSpringIk(const RrPointFrame &rootFrame,
     return frames;
 }
 
+std::vector<RrPointFrame>
+RigExecSolveSpringIk(const RrPointFrame &rootFrame,
+                     const RrPointFrame &effectorFrame,
+                     const RrPointFrame *poleFrame,
+                     const std::vector<std::array<RrVec3r, 4>> &restPoints,
+                     const RrMat4r &space,
+                     const std::vector<double> &bendWeights, RigExecReal bias,
+                     RigExecReal maxReach, RigExecReal twistDegrees)
+{
+    std::vector<RrPointFrame> frames(restPoints.size());
+    RigExecSolveSpringIkKernel(
+        rootFrame, effectorFrame, poleFrame, restPoints.data(),
+        restPoints.size(), space, bendWeights.data(), bendWeights.size(), bias,
+        maxReach,
+        twistDegrees * RigExecScratchAcos(-RigExecReal(1.0)) /
+            RigExecReal(180.0),
+        frames.data());
+    return frames;
+}
+
 RrPointFrame
 RigExecBlendFrames(const RrPointFrame &a, const RrPointFrame &b,
                    const std::array<RrVec3r, 4> &restPoints, RigExecReal weight,

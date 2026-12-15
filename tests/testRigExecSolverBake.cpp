@@ -673,6 +673,47 @@ MakeSpringIkRig()
     return stage;
 }
 
+/// The spring leg one joint longer, its bend shared by inputs:bendWeights
+/// (\p weights of them) and its plane turned by a keyed inputs:twist.
+UsdStageRefPtr
+MakeSpringIkChainRig(size_t weights)
+{
+    const UsdStageRefPtr stage = MakeSpringIkRig();
+    const UsdPrim toe = Define(
+        stage, "/Asset/Rig/Joints/Hip/Stifle/Hock/Foot/Toe", "RigExecJoint");
+    GfMatrix4d rest(1.0);
+    rest.SetTranslateOnly(GfVec3d(-0.9, -1.1, 0));
+    toe.GetAttribute(TfToken("rest:space")).Set(rest);
+    const UsdPrim ik =
+        stage->GetPrimAtPath(SdfPath("/Asset/Rig/Solvers/LegIK"));
+    SetTargets(ik, "rigExec:joints",
+               {SdfPath("/Asset/Rig/Joints/Hip"),
+                SdfPath("/Asset/Rig/Joints/Hip/Stifle"),
+                SdfPath("/Asset/Rig/Joints/Hip/Stifle/Hock"),
+                SdfPath("/Asset/Rig/Joints/Hip/Stifle/Hock/Foot"),
+                toe.GetPath()});
+    VtFloatArray bendWeights;
+    for (size_t j = 0; j < weights; ++j)
+        bendWeights.push_back(j == 1 ? 0.0f : 1.0f + 0.5f * float(j));
+    ik.GetAttribute(TfToken("inputs:bendWeights")).Set(bendWeights);
+    UsdAttribute twist = ik.GetAttribute(TfToken("inputs:twist"));
+    twist.Set(0.0f, UsdTimeCode(1.0));
+    twist.Set(40.0f, UsdTimeCode(5.0));
+    return stage;
+}
+
+UsdStageRefPtr
+MakeSpringIkChainRigSharedEvenly()
+{
+    return MakeSpringIkChainRig(0);
+}
+
+UsdStageRefPtr
+MakeSpringIkChainRigWeighted()
+{
+    return MakeSpringIkChainRig(3);
+}
+
 /// rigExec:joints reduced to three, so the solver has no third bone to
 /// measure: Build refuses it.
 UsdStageRefPtr
@@ -1288,6 +1329,8 @@ RestFixtureRigs(const std::string &examples)
         {"two-bone ik rig", MakeTwoBoneIkRig},
         {"spring ik rig", MakeSpringIkRig},
         {"spring ik rig with a space", MakeSpringIkRigWithASpace},
+        {"spring ik rig over four weighted bones",
+         MakeSpringIkChainRigWeighted},
         {"spline ik rig", MakeSplineIkRig},
         {"twist distribution rig", MakeTwistRig},
         {"ik/fk blend rig", MakeBlendRig},
@@ -1927,14 +1970,18 @@ main(int argc, char **argv)
     CheckEvaluatorConsistency("spring ik", MakeSpringIkRig, frames, true);
     CheckRefusedAtBuild("spring ik binding three joints",
                         MakeSpringIkRigWithThreeJoints,
-                        "spring IK joints do not bind the four joints of "
-                        "its chain: /Asset/Rig/Solvers/LegIK");
+                        "spring IK joints do not bind the four joints or "
+                        "more of its chain: /Asset/Rig/Solvers/LegIK");
     CheckRefusedAtBuild("spring ik with a non-provider pole",
                         MakeSpringIkRigWithANonProviderPole,
                         "spring IK needs root, effector and pole controls "
                         "that are pose providers: /Asset/Rig/Solvers/LegIK");
     CheckEvaluatorConsistency("spring ik with a space",
                               MakeSpringIkRigWithASpace, frames, true);
+    CheckEvaluatorConsistency("spring ik over four bones",
+                              MakeSpringIkChainRigSharedEvenly, frames, true);
+    CheckEvaluatorConsistency("spring ik over four weighted bones",
+                              MakeSpringIkChainRigWeighted, frames, true);
 
     CheckEvaluatorConsistency("spline ik", MakeSplineIkRig, frames, true);
     CheckRefusedAtBuild("spline ik with an unsupported restLength",

@@ -137,6 +137,49 @@ def main():
     assert all(_close(p, w + 0.9 * chain * a, 1e-3)
                for p, w, a in zip(points[3], world[0], aim)), points
 
+    # A five-joint leg: the second inner joint has no weight and keeps its
+    # rest bend, and a twist of 90 degrees takes the leg out of its plane.
+    long_stage = Usd.Stage.CreateInMemory()
+    builder = rigexec.Builder.create(long_stage, "/Rig")
+    world = [(0, 8, 0), (1.2, 6, 0), (-0.2, 4, 0), (0.9, 2.2, 0), (0.2, 0.5, 0)]
+    joints = [builder.add_joint("J%d" % i, _translate(*point))
+              for i, point in enumerate(world)]
+    root = builder.add_control("Root", _translate(*world[0]))
+    foot = builder.add_control("Foot", _translate(*world[4]))
+    pole = builder.add_control("Pole", _translate(5, 5, 0))
+    leg = builder.add_spring_ik("Leg", root, foot, pole, joints=joints)
+    leg.set_bend_weights([1.0, 0.0, 2.0])
+    prim = long_stage.GetPrimAtPath(leg.path)
+    assert list(prim.GetAttribute("inputs:bendWeights").Get()) == [1, 0, 2]
+    ty = long_stage.GetPrimAtPath(foot.path).GetAttribute("avars:ty")
+    twist = prim.GetAttribute("inputs:twist")
+    for t, lift, turn in [(0, 0.0, 0.0), (100, 1.5, 0.0), (200, 1.5, 90.0)]:
+        ty.Set(lift, Usd.TimeCode(t))
+        twist.Set(turn, Usd.TimeCode(t))
+    rig = rigexec.Rig(long_stage, "/Rig")
+    rig.compile()
+
+    def chain(time):
+        pose = rig.evaluate(time)
+        assert len(pose.solver_frames(leg.path)) == 5
+        frames = [pose.joint_frame(j.path) for j in joints]
+        assert all(f.valid and not f.degenerate for f in frames)
+        return [list(f.origin) for f in frames]
+
+    points = chain(0)
+    assert all(_close(a, b) for p, w in zip(points, world)
+               for a, b in zip(p, w)), points
+    points = chain(100)
+    assert all(_close(a, b) for a, b in zip(points[4], (0.2, 2.0, 0))), points
+    assert _close(_bend(points[1], points[2], points[3]),
+                  _bend(world[1], world[2], world[3]), 1e-3)
+    assert not _close(_bend(points[0], points[1], points[2]),
+                      _bend(world[0], world[1], world[2]), 1e-2)
+    assert all(_close(p[2], 0.0) for p in points), points
+    turned = chain(200)
+    assert all(_close(a, b) for a, b in zip(turned[4], points[4])), turned
+    assert abs(turned[2][2]) > 0.1, turned
+
     print("OK: spring IK end to end from Python")
 
 

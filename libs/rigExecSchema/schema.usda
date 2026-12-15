@@ -840,10 +840,10 @@ class RigExecSpringIk "RigExecSpringIk" (
         }
         string className = "SpringIk"
     }
-    doc = """Planar three-bone IK with a pole whose two inner joints share
-    the bend, each opening or closing from its rest angle. It does not
-    stretch, soften or twist the chain. Publishes computePointFrameArray of
-    [root, inner, inner, end] frames."""
+    doc = """Planar IK with a pole over a chain of three bones or more,
+    whose inner joints share the bend, each opening or closing from its rest
+    angle. It does not stretch or soften the chain. Publishes
+    computePointFrameArray of [root, inner..., end] frames."""
 )
 {
     uniform token purpose = "guide" (
@@ -864,7 +864,8 @@ class RigExecSpringIk "RigExecSpringIk" (
     rel rigExec:effectorControl
     rel rigExec:poleControl
     float inputs:bias = 0.5 (
-        doc = """How the two inner joints share the bend, in [0, 1]. Each
+        doc = """How the two inner joints of a three-bone chain share the
+        bend, in [0, 1], when inputs:bendWeights does not say. Each
         joint's angle goes from its rest angle towards straight (the goal
         farther from the root than at rest) or folded (nearer) by its own
         weight, 1 + inputs:bias for the first inner joint and 2 - inputs:bias
@@ -879,9 +880,24 @@ class RigExecSpringIk "RigExecSpringIk" (
         is solved at that distance along the root-to-goal line. Below the
         rest chain's own reach it holds the chain short of its rest pose."""
     )
+    float[] inputs:bendWeights = [] (
+        doc = """One weight per inner joint, in chain order: how fast each
+        goes from its rest angle towards straight or folded, as the two
+        weights inputs:bias stands for. Only their ratios count; zero or a
+        negative weight holds its joint at its rest angle. One weight per
+        inner joint wins over inputs:bias. Any other count, the empty
+        fallback included, leaves a three-bone chain to inputs:bias and
+        shares a longer chain's bend evenly. Read once when the rig
+        compiles: it does not animate and takes no connection."""
+    )
+    float inputs:twist = 0 (
+        doc = """Degrees the chain's plane turns about the root-to-goal
+        line, from the plane the pole gives it: RigExecTwoBoneIk's
+        inputs:twist."""
+    )
     rel rigExec:joints (
-        doc = """The four joints [root, inner, inner, end] this solve
-        measures and poses, in chain order. Position is the element index;
+        doc = """The joints [root, inner..., end] this solve measures and
+        poses, four or more, in chain order. Position is the element index;
         the bone lengths, the rest angles and the side each inner joint
         bends to are measured from their rest frames."""
     )

@@ -637,6 +637,19 @@ RigExecSpringIkHandle::SetMaxReach(float maxReach)
     _AuthorAttr(GetPrim(), SchemaAttrText::inputsMaxReach,
                 SdfValueTypeNames->Float, VtValue(maxReach));
 }
+void
+RigExecSpringIkHandle::SetBendWeights(const std::vector<float> &weights)
+{
+    _AuthorAttr(GetPrim(), SchemaAttrText::inputsBendWeights,
+                SdfValueTypeNames->FloatArray,
+                VtValue(VtFloatArray(weights.begin(), weights.end())));
+}
+void
+RigExecSpringIkHandle::SetTwist(float degrees)
+{
+    _AuthorAttr(GetPrim(), SchemaAttrText::inputsTwist,
+                SdfValueTypeNames->Float, VtValue(degrees));
+}
 
 void
 RigExecBlendPointFramesHandle::SetInputA(const SdfPath &path)

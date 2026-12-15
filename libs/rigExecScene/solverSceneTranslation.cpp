@@ -37,6 +37,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((inputsMidFollowWeight,SchemaAttrText::inputsMidFollowWeight)) ((inputsRoll,SchemaAttrText::inputsRoll))
     ((inputsMinLengthRatio,SchemaAttrText::inputsMinLengthRatio))
     ((inputsBias,SchemaAttrText::inputsBias)) ((inputsMaxReach,SchemaAttrText::inputsMaxReach))
+    ((inputsBendWeights,SchemaAttrText::inputsBendWeights))
 );
 namespace {
 bool
@@ -426,18 +427,24 @@ RigExecTranslateSceneSolver(const RigExecSceneDescriptors &scene,
         result.bone2dSelectorReads = std::move(skeleton.selectorReads);
         result.bone2dSelectorFallbacks = std::move(skeleton.selectorFallbacks);
     } else if (s.kind == RigExecSolverKind::SpringIk) {
-        // The chain is rigExec:joints in list order: its four rests are
-        // jointRests.
+        // The chain is rigExec:joints in list order: its rests are
+        // jointRests, four or more.
         result.root = first(_tokens->rigExecRootControl, true);
         result.end = first(_tokens->rigExecEffectorControl, true);
         result.pole = first(_tokens->rigExecPoleControl, true);
         s.degenerate = s.degenerate || result.root.IsEmpty() ||
                        result.end.IsEmpty() || result.pole.IsEmpty() ||
-                       result.joints.size() != 4;
+                       result.joints.size() < 4;
         result.space = first(_tokens->rigExecSpace, true);
+        VtFloatArray weights;
+        if (!read(path.AppendProperty(_tokens->inputsBendWeights),
+                  UsdTimeCode::Default(), &weights, true))
+            return false;
+        s.springBendWeights.assign(weights.begin(), weights.end());
         if (!bind(_tokens->rigExecSpaceMatrix, GfMatrix4d(1.0)) ||
             !bind(_tokens->inputsBias, 0.5f) ||
-            !bind(_tokens->inputsMaxReach, 1.0f))
+            !bind(_tokens->inputsMaxReach, 1.0f) ||
+            !bind(_tokens->inputsTwist, 0.0f))
             return false;
     }
     if (s.kind == RigExecSolverKind::FkChain ||

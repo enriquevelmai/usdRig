@@ -563,8 +563,9 @@ RigExecSpringIkSpaceFactorsKernel(const std::array<Double, 4> *restPoints,
 /// takes the f that comes nearest. The goal's distance is held within
 /// \p maxReach (in [0, 1]) times the summed bone lengths, which are
 /// measured in \p space. A joint straight at rest bends against the joint
-/// before it, the first inner one towards the pole. The end copies the
-/// effector at the solved end position. Fewer than four joints, a
+/// before it, the first inner one towards the pole. \p twistRadians turns
+/// the plane about the root's line to the goal, as the two-bone IK's
+/// twist. The end copies the effector at the solved end position. Fewer than four joints, a
 /// coincident goal with a degenerate root aim, or a rest chain without
 /// length, return the inputs flagged degenerate.
 template <class Double, class F, class M, class W>
@@ -573,7 +574,8 @@ RigExecSolveSpringIkKernel(const F &rootFrame, const F &effectorFrame,
                            const F *poleFrame,
                            const std::array<Double, 4> *rest, size_t jointCount,
                            const M &space, const W *weights, size_t weightCount,
-                           RigExecReal maxReach, F *out)
+                           RigExecReal maxReach, F *out,
+                           RigExecReal twistRadians = RigExecReal(0.0))
 {
     using S = RigExecScratch;
     using V = chainSolverDetail::ScratchVec;
@@ -769,7 +771,9 @@ RigExecSolveSpringIkKernel(const F &rootFrame, const F &effectorFrame,
     if ((poleSide - aim * RrDot(aim, poleSide)).GetLength() <
         kRigExecLengthEpsilon)
         poleSide = Widen(rest[0][2]);
-    const V up = UnitAcross(aim, poleSide);
+    V up = UnitAcross(aim, poleSide);
+    if (twistRadians != 0.0 && std::isfinite(twistRadians))
+        up = Rotate(up, aim, S(twistRadians));
     const V normal = RrCross(aim, up);
     const auto carried = [&](const V &v, S turn) {
         return Rotate(aim * RrDot(v, restAim) + up * RrDot(v, restUp) +
@@ -815,6 +819,33 @@ RigExecSolveSpringIkKernel(const F &rootFrame, const F &effectorFrame,
                                rest.data(), rest.size(), space, weights,
                                size_t(2), maxReach, solved.data());
     return solved;
+}
+
+/// The spring IK as its node shares the bend: by \p weights when they are
+/// one per inner joint, else by \p bias on a three-bone chain and evenly
+/// on a longer one.
+template <class Double, class F, class M, class W>
+void
+RigExecSolveSpringIkKernel(const F &rootFrame, const F &effectorFrame,
+                           const F *poleFrame,
+                           const std::array<Double, 4> *rest, size_t jointCount,
+                           const M &space, const W *weights, size_t weightCount,
+                           RigExecReal bias, RigExecReal maxReach,
+                           RigExecReal twistRadians, F *out)
+{
+    if (jointCount >= 4 && weightCount == jointCount - 2)
+        return RigExecSolveSpringIkKernel(rootFrame, effectorFrame, poleFrame,
+                                          rest, jointCount, space, weights,
+                                          weightCount, maxReach, out,
+                                          twistRadians);
+    const RigExecScratch b = RigExecScratch(bias);
+    const RigExecScratch share =
+        std::isfinite(b) ? std::min(std::max(b, 0.0), 1.0) : 0.5;
+    const RigExecScratch shared[2] = {1.0 + share, 2.0 - share};
+    RigExecSolveSpringIkKernel(rootFrame, effectorFrame, poleFrame, rest,
+                               jointCount, space, shared,
+                               size_t(jointCount == 4 ? 2 : 0), maxReach, out,
+                               twistRadians);
 }
 
 } // namespace rigExec

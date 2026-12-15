@@ -523,8 +523,9 @@ TestSplineIk()
                 }
 }
 
+// A spring IK chain of \p bones bones, three or more.
 RigExecSolverRecord
-SpringRecord()
+SpringRecord(size_t bones = 3)
 {
     RigExecSolverRecord s;
     s.kind = RigExecSolverKind::SpringIk;
@@ -532,6 +533,10 @@ SpringRecord()
                     Axes(RestAt(GfVec3d(1.5, -2.6, 0.1), 8)),
                     Axes(RestAt(GfVec3d(0.2, -5.2, 0), -4)),
                     Axes(RestAt(GfVec3d(1.0, -7.0, 0.1), 15))};
+    for (size_t i = 3; i < bones; ++i)
+        s.jointRests.push_back(Axes(RestAt(
+            GfVec3d(i % 2 ? 0.1 : 1.2, -7.0 - 2.2 * double(i - 2), 0.05),
+            5.0 * double(i))));
     return s;
 }
 
@@ -566,6 +571,25 @@ TestSpringIk()
                     CompareSolver("spring", s,
                                   SpringInputs(goal, bias, maxReach, space),
                                   runner);
+    // Longer chains, the bend shared evenly, by weights and by weights of
+    // the wrong count, with and without a twist.
+    for (const size_t bones : {size_t(3), size_t(4), size_t(5)})
+        for (const size_t weights : {size_t(0), bones - 1, bones}) {
+            RigExecPoseOpRunner chainRunner;
+            RigExecSolverRecord chain = SpringRecord(bones);
+            for (size_t j = 0; j < weights; ++j)
+                chain.springBendWeights.push_back(j == 1 ? 0.0
+                                                         : 1.0 + 0.5 * double(j));
+            for (const GfVec3d &goal :
+                 {GfVec3d(0.5, -3.0, 1.0), GfVec3d(1.5, -9.5, -0.5),
+                  GfVec3d(2.0, -30.0, 1.0)})
+                for (const float twist : {0.0f, 35.0f}) {
+                    RigExecSolverInputs in =
+                        SpringInputs(goal, 0.3f, 0.95f, false);
+                    in.limbTwist = twist;
+                    CompareSolver("spring chain", chain, in, chainRunner);
+                }
+        }
 }
 
 /// A one-bone 2D skeleton: solved, out of the plane (the setup frames), with
