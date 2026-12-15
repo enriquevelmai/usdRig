@@ -6,6 +6,8 @@
 #include "rigExecGpu/gpuRunner.h"
 #include "opRunners/geometryOpRunner.h"
 #include "rigExecMath/gpuDeformProgram.h"
+#include "rigExecMath/realConvert.h"
+#include "rigExecMath/weightFieldKernel.h"
 
 #include "pxr/base/gf/matrix4d.h"
 #include "pxr/base/gf/rotation.h"
@@ -152,7 +154,36 @@ struct Revision {
     RigExecRevisionOp op;
     RigExecMoverParameters packet;
     std::vector<RigExecBlendChannel> channels;
+    /// A sphere weight measured on the points entering the revision, and
+    /// whether the last one measured blends it.
+    const RigExecGpuSphereWeight *measures = nullptr;
+    bool measured = false;
 };
+
+/// \p sphere over \p points by the CPU's field kernel.
+std::vector<float>
+SphereWeights(const RigExecGpuSphereWeight &sphere,
+              const std::vector<GfVec3f> &points)
+{
+    GfMatrix4d toSphere(1.0);
+    toSphere.SetRotateOnly(sphere.toSphere);
+    toSphere = GfMatrix4d(1.0).SetTranslate(-sphere.centre) * toSphere;
+    RigExecFalloffKernelParams falloff;
+    falloff.falloffMin = sphere.falloffMin;
+    falloff.falloffMax = sphere.falloffMax;
+    falloff.invert = sphere.invert;
+    falloff.strength = sphere.strength;
+    falloff.curve = sphere.falloff;
+    falloff.curveCount = sphere.falloffCount;
+    std::vector<float> weights(points.size());
+    RigExecSphereWeightFieldKernel<RrVec3f, RrVec3r>(
+        RigExecAsRr(points.data()), 0, points.size(), RigExecToRr(toSphere),
+        falloff, RigExecToRr(sphere.positive), RigExecToRr(sphere.negative),
+        weights.data());
+    for (float &w : weights)
+        CHECK(RigExecApplyWeightRangeKernel(true, &w));
+    return weights;
+}
 
 RigExecMoverParameters
 MatrixPacket(const RigExecWeightPacket &weights, bool radial)
@@ -267,11 +298,17 @@ Compare(const std::vector<Revision> &revisions,
     const std::vector<GfVec3f> mesh = base ? *base : Mesh();
     std::vector<GfVec3f> cpu = mesh;
     std::vector<RigExecGpuRevisionInput> inputs;
+    RigExecWeightPacket weighed = DenseWeights();
     for (const Revision &r : revisions) {
         std::vector<GfVec3f> before = cpu;
         RigExecGeometryOpRunner runner;
+        if (r.measures)
+            weighed.values = SphereWeights(*r.measures, cpu);
+        RigExecMoverParameters packet = r.packet;
+        if (r.measured)
+            packet.weights = weighed;
         const bool applied = RigExecRunGeometryOp(
-            r.op, r.packet,
+            r.op, packet,
             r.op == RigExecRevisionOp::BlendShape ? &r.channels : nullptr,
             std::vector<GfVec3f>(kPoints, GfVec3f(0)), runner, cpu);
         if (!applied)
@@ -283,6 +320,8 @@ Compare(const std::vector<Revision> &revisions,
         in.channels =
             r.op == RigExecRevisionOp::BlendShape ? &r.channels : nullptr;
         in.applies = applied;
+        in.measures = r.measures;
+        in.measured = r.measured;
         inputs.push_back(in);
     }
     RigExecGpuDeformFrame frame;
@@ -775,6 +814,12 @@ struct MushRig {
     float scale = 1.0f;
     // No delta mush ends the chain.
     bool mushless = false;
+    // Soft modifications between the skins, each one translated patch or,
+    // with `handles`, one patch scaled, turned and translated under a weight
+    // measured once; another weight measured among its readers.
+    int softMods = 0;
+    bool handles = false;
+    bool interleaved = false;
     // A control that scales frames the delta mush, under this computation
     // map along x.
     bool framed = false;
@@ -864,6 +909,83 @@ MakeMushRig(const MushRig &rig)
                              SdfValueTypeNames->FloatArray)
             .Set(weights);
     };
+    // A patch of the sheet about a centre that moves, under a radius that
+    // moves.
+    const auto addSoftMod = [&](int n) {
+        const std::string name = "/Asset/Rig/Soft" + std::to_string(n);
+        const UsdPrim base =
+            stage->DefinePrim(SdfPath(name), TfToken("RigExecControl"));
+        base.GetAttribute(TfToken("rest:space"))
+            .Set(GfMatrix4d(1.0).SetTranslate(
+                GfVec3d(20.0 + 12.0 * n, 25.0 + 6.0 * n, 1.0)));
+        const UsdPrim weight = stage->DefinePrim(
+            SdfPath(name + "/Falloff"), TfToken("RigExecSphereWeight"));
+        weight.GetAttribute(TfToken("purpose")).Set(TfToken("default"));
+        weight.GetAttribute(TfToken("rigExec:falloffProfile"))
+            .Set(TfToken("smooth"));
+        for (int t = 1; t <= 4; ++t) {
+            const UsdTimeCode time{double(t)};
+            base.GetAttribute(TfToken("avars:tx")).Set(1.5 * double(t), time);
+            base.GetAttribute(TfToken("avars:rz")).Set(9.0 * double(t), time);
+            weight.GetAttribute(TfToken("inputs:falloffMax"))
+                .Set(4.0f + 1.25f * float(t), time);
+        }
+        const UsdRelationship target =
+            weight.GetRelationship(TfToken("rigExec:weightTarget"));
+        target.SetTargets({kSheetPointsPath});
+        target.SetMetadata(TfToken("rigExecReadPhase"),
+                           rig.handles ? std::string("/Asset/Rig/Skin")
+                                       : std::string("preceding"));
+        const auto move = [&](const std::string &part, const char *avar,
+                              double by, const char *blend,
+                              const SdfPath &by_weight) {
+            const UsdPrim handle = stage->DefinePrim(
+                SdfPath(name + "/" + part), TfToken("RigExecControl"));
+            for (int t = 1; t <= 4; ++t)
+                handle.GetAttribute(TfToken(avar))
+                    .Set(1.0 + by * double(t), UsdTimeCode(double(t)));
+            const UsdPrim mover = stage->DefinePrim(
+                SdfPath(name + part), TfToken("RigExecMatrixMover"));
+            mover.ApplyAPI(TfToken("RigExecMoverAPI"));
+            mover.GetRelationship(TfToken("rigExec:moves"))
+                .SetTargets({kSheetPointsPath});
+            mover.GetRelationship(TfToken("rigExec:transformSpace"))
+                .SetTargets({base.GetPath()});
+            mover.GetRelationship(TfToken("rigExec:space"))
+                .SetTargets({base.GetPath()});
+            mover.GetAttribute(TfToken("rigExec:pointFrame"))
+                .Set(TfToken("posed"));
+            mover.GetAttribute(TfToken("rigExec:weightBlend"))
+                .Set(TfToken(blend));
+            for (const auto &[relation, prim] :
+                 {std::make_pair("rigExec:transform", handle.GetPath()),
+                  std::make_pair("rigExec:weightObject", by_weight)}) {
+                const UsdRelationship read =
+                    mover.GetRelationship(TfToken(relation));
+                read.SetTargets({prim});
+                read.SetMetadata(TfToken("rigExecReadPhase"),
+                                 std::string("final"));
+            }
+        };
+        move("Translate", "avars:tz", 0.8, "linear", weight.GetPath());
+        if (!rig.handles)
+            return;
+        SdfPath turns = weight.GetPath();
+        if (rig.interleaved) {
+            const UsdPrim other = stage->DefinePrim(
+                SdfPath(name + "/Other"), TfToken("RigExecSphereWeight"));
+            other.GetAttribute(TfToken("purpose")).Set(TfToken("default"));
+            const UsdRelationship points =
+                other.GetRelationship(TfToken("rigExec:weightTarget"));
+            points.SetTargets({kSheetPointsPath});
+            points.SetMetadata(TfToken("rigExecReadPhase"),
+                               std::string("preceding"));
+            other.GetAttribute(TfToken("inputs:falloffMax")).Set(9.0f);
+            turns = other.GetPath();
+        }
+        move("Rotate", "avars:rx", 12.0, "radial", turns);
+        move("Scale", "avars:sx", 0.1, "linear", weight.GetPath());
+    };
     // The last mover defined runs first.
     const auto addSkins = [&] {
         const UsdPrim layer = stage->DefinePrim(
@@ -883,6 +1005,8 @@ MakeMushRig(const MushRig &rig)
                 .CreateAttribute(TfToken("inputs:useBaseInput"),
                                  SdfValueTypeNames->Bool)
                 .Set(true);
+        for (int n = rig.softMods; n-- > 0;)
+            addSoftMod(n);
         skinned(stage->DefinePrim(SdfPath("/Asset/Rig/Skin"),
                                   TfToken("RigExecSkinMover")),
                 alongX, alongY, byColumn, 1.0f);
@@ -1047,6 +1171,144 @@ TestMushOpChainOnDevice(bool device)
             rightHanded = last;
         if (variant == 3)
             CHECK(last.size() == rightHanded.size() && last != rightHanded);
+    }
+}
+
+// The weights \p pose displays for \p path.
+std::vector<float>
+WeightsOf(const RigExecRigPose &pose, const SdfPath &path)
+{
+    const auto found = ReadFrame(pose).weightFields.find(path);
+    if (found == ReadFrame(pose).weightFields.end())
+        return {};
+    return {found->second.weights.begin(), found->second.weights.end()};
+}
+
+// Soft modifications between two skins, each a sphere weight measured on the
+// points that reach it and the matrices it blends, in a chain that ends in a
+// delta mush or is drawn as its program: the weight is measured inside the
+// program, from a centre and a radius that move with the frame and build no
+// layout. With no device the steps that waited run in their order, bit for
+// bit the CPU's.
+void
+TestSoftModChainOnDevice(bool device)
+{
+    for (int variant = 0; variant < 3; ++variant) {
+        MushRig rig;
+        rig.turns = true;
+        rig.softMods = variant == 1 ? 1 : 2;
+        rig.handles = variant == 1;
+        rig.mushless = variant == 2;
+        UsdStageRefPtr stage = MakeMushRig(rig);
+        RigExecRigEvaluator cpu(stage, kSkinRig);
+        CHECK(cpu.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", rig.mushless ? "shader" : "readback");
+        RigExecRigEvaluator gpu(stage, kSkinRig);
+        gpu.SetAcceptsGpuDeformPublications(rig.mushless);
+        CHECK(gpu.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+        const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(gpu);
+        CHECK(chain && chain->gpu && chain->gpuRefusal.empty());
+        CHECK(StepKinds(cpu) == StepKinds(gpu));
+        if (!chain || !chain->gpu)
+            continue;
+        const SdfPath falloff("/Asset/Rig/Soft0/Falloff");
+
+        RigExecSetGpuDeformRunner(nullptr);
+        for (int t = 1; t <= 4 && !rig.mushless; ++t) {
+            const RigExecRigPose a = cpu.Evaluate(UsdTimeCode(t));
+            const RigExecRigPose b = gpu.Evaluate(UsdTimeCode(t));
+            CHECK(SheetOf(a).size() == kSheetSide * kSheetSide &&
+                  SheetOf(a) == SheetOf(b));
+            CHECK(!WeightsOf(a, falloff).empty() &&
+                  WeightsOf(a, falloff) == WeightsOf(b, falloff));
+            CHECK(chain->gpuTranslated && chain->gpuLastSerial == 0);
+        }
+
+        RigExecGpuRegisterDeformRunner();
+        float worst = 0.0f, worstWeight = 0.0f;
+        size_t inside = 0, outside = 0;
+        uint64_t serial = 0;
+        for (int step = 2; step <= 8; ++step) {
+            const UsdTimeCode time(0.5 * double(step));
+            const RigExecRigPose posed = cpu.Evaluate(time);
+            const VtVec3fArray a = SheetOf(posed);
+            const std::vector<float> wa = WeightsOf(posed, falloff);
+            const RigExecRigPose deformed = gpu.Evaluate(time);
+            const VtVec3fArray b = SheetOf(deformed);
+            const std::vector<float> wb = WeightsOf(deformed, falloff);
+            CHECK(a.size() == kSheetSide * kSheetSide && b.size() == a.size());
+            CHECK(wa.size() == a.size() && wb.size() == a.size());
+            for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+                for (int axis = 0; axis < 3; ++axis)
+                    worst = std::max(worst, std::fabs(a[i][axis] - b[i][axis]));
+            for (size_t i = 0; i < wa.size() && i < wb.size(); ++i) {
+                worstWeight = std::max(worstWeight, std::fabs(wa[i] - wb[i]));
+                (wa[i] > 0.0f ? inside : outside) += 1;
+            }
+            CHECK(chain->gpuTranslated && chain->gpuFrame.layout);
+            if (!chain->gpuFrame.layout)
+                break;
+            if (device)
+                CHECK(chain->gpuLastSerial != 0);
+            if (serial)
+                CHECK(chain->gpuFrame.layout->serial == serial);
+            serial = chain->gpuFrame.layout->serial;
+        }
+        CHECK(chain->gpuTranslation.LayoutBuilds() == 1);
+        CHECK(inside > 100 && outside > 100);
+
+        // The weight display, off and on again over one frame.
+        for (const bool publish : {false, true}) {
+            cpu.SetPublishWeightFields(publish);
+            gpu.SetPublishWeightFields(publish);
+            const std::vector<float> wa =
+                WeightsOf(cpu.Evaluate(UsdTimeCode(3)), falloff);
+            const std::vector<float> wb =
+                WeightsOf(gpu.Evaluate(UsdTimeCode(3)), falloff);
+            CHECK(wa.empty() == !publish && wb.size() == wa.size());
+            for (size_t i = 0; i < wa.size() && i < wb.size(); ++i)
+                worstWeight = std::max(worstWeight, std::fabs(wa[i] - wb[i]));
+        }
+        std::printf("op skin, %s, layered skin%s chain: device vs CPU ops "
+                    "%.3g, weights %.3g\n",
+                    rig.handles ? "soft modification by handle"
+                                : "two soft modifications",
+                    rig.mushless ? "" : ", delta mush", worst, worstWeight);
+        CHECK(worst <= kTolerance);
+        CHECK(worstWeight <= 1e-5f);
+    }
+}
+
+// What the program cannot measure keeps its chain on the CPU, bit for bit: a
+// weight another reader than a matrix takes too, and one measured while
+// another has readers left.
+void
+TestSoftModChainsOnCpu()
+{
+    for (const bool interleaved : {false, true}) {
+        MushRig rig;
+        rig.softMods = 1;
+        rig.handles = rig.interleaved = interleaved;
+        UsdStageRefPtr stage = MakeMushRig(rig);
+        if (!interleaved)
+            stage->GetPrimAtPath(SdfPath("/Asset/Rig/Layer"))
+                .CreateRelationship(TfToken("rigExec:weightObject"))
+                .SetTargets({SdfPath("/Asset/Rig/Soft0/Falloff")});
+        RigExecRigEvaluator cpu(stage, kSkinRig);
+        CHECK(cpu.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", "readback");
+        RigExecRigEvaluator readback(stage, kSkinRig);
+        CHECK(readback.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+        const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
+        CHECK(chain && !chain->gpu &&
+              chain->gpuRefusal == "a step outside the chain reads its points");
+        for (int t = 1; t <= 4; ++t) {
+            const VtVec3fArray a = SheetOf(cpu.Evaluate(UsdTimeCode(t)));
+            const VtVec3fArray b = SheetOf(readback.Evaluate(UsdTimeCode(t)));
+            CHECK(a.size() == kSheetSide * kSheetSide && a == b);
+        }
     }
 }
 
@@ -1389,6 +1651,8 @@ main()
     TestBaseLayeredSkinOnDevice(device);
     TestOneGroupChainOnDevice(device);
     TestMushChainsOnCpu();
+    TestSoftModChainOnDevice(device);
+    TestSoftModChainsOnCpu();
     Report("matrix full strength",
            CompareOne(RigExecRevisionOp::Matrix,
                       MatrixPacket(FullStrength(), false)));
@@ -1610,6 +1874,75 @@ main()
             mush(Smoothing::Rest, Transport::Vertex, FullStrength());
         broken.packet.topologyIndices.pop_back();
         CHECK(refused({skin, broken}));
+    }
+
+    // A sphere weight measured inside the program, with points at its
+    // centre, on its edge and just off it, far from the origin as a body's
+    // are: one measure feeds the matrices after it, the next replaces it.
+    {
+        std::vector<float> ramp(257);
+        for (size_t i = 0; i < ramp.size(); ++i) {
+            const float u = float(i) / float(ramp.size() - 1);
+            ramp[i] = 0.5f * u + 1.5f * u * u - u * u * u;
+        }
+        RigExecGpuSphereWeight sphere;
+        sphere.centre = GfVec3d(20.123456789, -33.3, 41.7);
+        sphere.falloffMax = 25.0f;
+        sphere.falloff = ramp.data();
+        sphere.falloffCount = ramp.size();
+        std::vector<GfVec3f> cloud = Mesh();
+        for (int axis = 0; axis < 3; ++axis)
+            for (int k = -1; k <= 1; ++k) {
+                GfVec3f at(sphere.centre);
+                at[axis] += k ? float(k) * 25.0f : 0.0f;
+                cloud[size_t(axis * 9 + (k + 1) * 3)] = at;
+                at[axis] += 1e-3f;
+                cloud[size_t(axis * 9 + (k + 1) * 3 + 1)] = at;
+                at[axis] -= 2e-3f;
+                cloud[size_t(axis * 9 + (k + 1) * 3 + 2)] = at;
+            }
+        RigExecGpuSphereWeight second = sphere;
+        second.centre = GfVec3d(-10, 5, -20);
+        std::vector<Revision> chain = {
+            {RigExecRevisionOp::Matrix, MatrixPacket(FullStrength(), false), {}},
+            {RigExecRevisionOp::Matrix, MatrixPacket(FullStrength(), true), {}},
+            {RigExecRevisionOp::Skin, SkinPacket("classicLinear", true, 9, 4),
+             {}},
+            {RigExecRevisionOp::Matrix, MatrixPacket(FullStrength(), false), {}},
+        };
+        chain[0].measures = &sphere;
+        chain[0].measured = chain[1].measured = chain[3].measured = true;
+        chain[3].measures = &second;
+        RigExecGpuDeformTranslation translation;
+        Report("sphere weight", Compare(chain, &translation, true, &cloud));
+        CHECK(translation.MeasureEntry(0) == 0 &&
+              translation.MeasureEntry(1) == -1 &&
+              translation.MeasureEntry(3) == 4);
+        // What moves with the frame: centre, axes, radius, scales, strength.
+        GfMatrix4d turned(1.0);
+        turned.SetRotate(GfRotation(GfVec3d(1, 2, 3), 70.0));
+        sphere.toSphere = turned.ExtractRotationMatrix();
+        sphere.centre += GfVec3d(3, 1, -2);
+        sphere.positive = GfVec3f(1.5f, 0.5f, 1.0f);
+        sphere.negative = GfVec3f(0.75f, 1.0f, 2.0f);
+        Report("sphere weight moved", Compare(chain, &translation, true, &cloud));
+        sphere.falloffMin = 10.0f;
+        sphere.falloffMax = 40.0f;
+        sphere.invert = 0.25f;
+        sphere.strength = 0.6f;
+        Report("sphere weight settings",
+               Compare(chain, &translation, true, &cloud));
+        sphere.falloffMin = sphere.falloffMax = 30.0f;
+        Report("sphere weight hard edge",
+               Compare(chain, &translation, true, &cloud));
+        CHECK(translation.LayoutBuilds() == 1);
+        // The falloff's samples are layout.
+        sphere.falloff = nullptr;
+        sphere.falloffCount = 0;
+        sphere.falloffMin = 0.0f;
+        Report("sphere weight linear falloff",
+               Compare(chain, &translation, true, &cloud));
+        CHECK(translation.LayoutBuilds() == 2);
     }
 
     // A refused packet passes its points through on both paths.

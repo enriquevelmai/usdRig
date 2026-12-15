@@ -32,8 +32,9 @@ the program) is opt-in and changes no chain's build: every chain compiles
 as with the mode off. A chain then runs on the device only when it is an op
 chain whose members are all Range skins,
 layered skins that skin the points entering them or the chain's base
-(`inputs:useBaseInput`), and blend shapes of
-sparse targets with activations fixed at Build, with or without one delta
+(`inputs:useBaseInput`), blend shapes of
+sparse targets with activations fixed at Build, and matrices blended by a
+sphere weight the program measures (below), with or without one delta
 mush as its last member, and no step outside the chain reads its points.
 Its head runs in the graph; its range steps wait for the publication
 boundary, where the device runs the program and then the delta mush's
@@ -43,7 +44,7 @@ a chain is published as its program in place of its points, except a chain
 that ends in a delta mush, which the device runs and reads back as with
 `readback`: the two kinds of chain stand side by side in one rig. Every other
 chain runs its op steps on the CPU, bit for bit as with the mode off: a
-chain holding a Matrix, Wire or any other mover, a skin
+chain holding any other Matrix, a Wire or another mover, a skin
 whose layout can move, a layered skin that
 carries the entering points by a transform, a blend with dense or phased
 targets, live activations or a `surfaceFrame` delta space, and a delta mush
@@ -60,6 +61,23 @@ count as live and keep the chain on the CPU.
 A layered skin of the base is the same skin entry with one field set: it
 skins the point that entered the chain, and its mask blends the result into
 the point the movers before it made.
+
+A sphere weight whose `rigExec:weightTarget` reads the points of the chain
+it feeds, at a mover of that chain or `preceding`, is an entry of the
+program where every mover it weighs there is a matrix: the soft modification
+of [the concept page](../concepts/soft-modification.md). The entry measures
+the distance from the point as it stands to the sphere's centre, applies the
+falloff and keeps the weight for the matrices after it, `linear` or
+`radial`. The centre, its frame, the scales, the falloff's range and the
+strength are frame floats, so a sphere that moves builds no layout; the
+falloff's samples are layout. The weight's step and the head of the matrix
+that reads it wait for the boundary with the range steps. The program keeps
+one weight at a time: a chain that measures another while the first still has
+movers to weigh stays on the CPU, and so does one whose weight is a plane, a
+curve or a combination, has samples that can move, or is read outside the
+chain, with the reason in the `GPUSTATS cpu` line. While the weights are
+published for display, the float judge measures them at the boundary, since
+no device returns them.
 
 A member that is taken can still fail to translate, and its chain then
 runs on the CPU for that frame: a layered skin whose mask meets a mover

@@ -20,7 +20,9 @@
 #include "rigExec/api/types.h"
 #include "rigExecOps/deform/deltaMushOp.h"
 #include "rigExecOps/deform/layeredSkinOp.h"
+#include "rigExecOps/deform/matrixDeformOp.h"
 #include "rigExecOps/deform/pointOps.h"
+#include "rigExecOps/weight/weightOps.h"
 #include "rigExecRigTypes/rigTypes.h"
 #include "rigExecStdTypes/stdTypes.h"
 #include "frameExtraction.h"
@@ -353,17 +355,167 @@ OpMushPacket(const RigExecBakedProgramImpl &B,
     return p->restPoints.size() == pointCount;
 }
 
+// An op matrix member as the translation reads it: the transform its
+// MoverTransform node \p source made, blended by the weight the program
+// measures. False where the CPU op would fail its frame.
+bool
+OpMatrixPacket(const RigExecBakedProgramImpl &B,
+               const RigExecBakedProgramImpl::GeomRevision &revision,
+               uint32_t source, uint32_t node, RigExecMoverParameters *p,
+               bool *applies)
+{
+    const auto *transform = static_cast<const rigExecStd::Mat4d *>(
+        RigExecBakedOpOutput(B, source, rigExecOps::MoverTransformOut()));
+    if (!transform)
+        return false;
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c) {
+            p->transform[r][c] = (*transform)[r][c];
+            if (!std::isfinite(p->transform[r][c]))
+                return false;
+        }
+    const uint8_t *enabled =
+        LookedUp<uint8_t>(B, node, rigExecOps::MatrixDeformEnabled());
+    const uint8_t *radial =
+        revision.opMatrixRadialLeaf
+            ? LookedUp<uint8_t>(B, node, rigExecOps::MatrixDeformRadial())
+            : nullptr;
+    p->radialWeight = radial ? *radial != 0 : revision.opMatrixRadial;
+    p->weights = RigExecWeightPacket::Constant(1.0f);
+    *applies = !enabled || *enabled != 0;
+    return true;
+}
+
+// The sphere weight op node \p node measures, from the inputs it looked up.
+// False where the op would fail its frame, or may: a falloff that can leave
+// [0, 1] under a range policy that does not \p clamp.
+bool
+OpSphereWeight(const RigExecBakedProgramImpl &B, uint32_t node, bool clamp,
+               RigExecGpuSphereWeight *out)
+{
+    namespace op = rigExecOps;
+    using rigExecStd::Mat4r;
+    using rigExecStd::Vec3f;
+    const auto *placement =
+        LookedUp<Mat4r>(B, node, op::SphereWeightPlacement());
+    const auto *samples = LookedUp<rigExecStd::RigExecArray<float>>(
+        B, node, op::SphereWeightFalloffSamples());
+    const auto scalar = [&](const RigExecPortHandle &port, float fallback) {
+        const float *value = LookedUp<float>(B, node, port);
+        return value ? *value : fallback;
+    };
+    const auto scales = [&](const RigExecPortHandle &port, GfVec3f *value) {
+        if (const Vec3f *looked = LookedUp<Vec3f>(B, node, port))
+            *value = GfVec3f((*looked)[0], (*looked)[1], (*looked)[2]);
+        for (int axis = 0; axis < 3; ++axis)
+            if (!std::isfinite((*value)[axis]) || (*value)[axis] <= 0.0f)
+                return false;
+        return true;
+    };
+    GfVec3f scale(1.0f);
+    if (!placement || !scales(op::SphereWeightScale(), &scale) ||
+        !scales(op::SphereWeightPositiveScale(), &out->positive) ||
+        !scales(op::SphereWeightNegativeScale(), &out->negative))
+        return false;
+    const Mat4r rigid = placement->RemoveScaleShear();
+    const double det = double(rigid.GetDeterminant());
+    if (!std::isfinite(det) ||
+        std::abs(det) < double(kRigExecWeightFrameSingularDeterminant))
+        return false;
+    const Mat4r inverse = rigid.GetInverse();
+    for (int r = 0; r < 3; ++r) {
+        out->centre[r] = double(rigid[3][r]);
+        if (!std::isfinite(out->centre[r]))
+            return false;
+        for (int c = 0; c < 3; ++c)
+            out->toSphere[r][c] = double(inverse[r][c]) / double(scale[c]);
+    }
+    out->falloffMin = scalar(op::SphereWeightFalloffMin(), 0.0f);
+    out->falloffMax = scalar(op::SphereWeightFalloffMax(), 1.0f);
+    out->invert = scalar(op::SphereWeightInvert(), 0.0f);
+    out->strength = scalar(op::SphereWeightStrength(), 1.0f);
+    for (const float value :
+         {out->falloffMin, out->falloffMax, out->invert, out->strength})
+        if (!std::isfinite(value))
+            return false;
+    out->falloff = samples ? samples->Data() : nullptr;
+    out->falloffCount = samples ? samples->Size() : 0;
+    // The falloff lies between its samples, or with none between its ends.
+    const float ends[2] = {out->invert, 1.0f - out->invert};
+    const bool linear = out->falloffCount < 2;
+    const float *data = linear ? ends : out->falloff;
+    return std::all_of(data, data + (linear ? 2 : out->falloffCount),
+                       [&](float value) {
+                           const float w = value * out->strength;
+                           return std::isfinite(w) &&
+                                  (clamp || (w >= 0.0f && w <= 1.0f));
+                       });
+}
+
+// Whether a device measures the weight field of \p revision.
+bool
+MeasuredOnGpu(const RigExecBakedProgramImpl &B,
+              const RigExecBakedProgramImpl::GeomRevision &revision)
+{
+    return revision.weightField >= 0 &&
+           B.weightFields[size_t(revision.weightField)].gpuVersion >= 0;
+}
+
+// The weights the program of chain \p c measured, stored and published as
+// the fields' steps and the heads that read them would: the weight display
+// reads them, and no device returns them.
+void
+PublishMeasuredWeights(RigExecBakedProgramImpl &B, size_t c)
+{
+    const RigExecBakedProgramImpl::GeomChain &chain = B.chains[c];
+    std::vector<float> weights(chain.lastBase.size());
+    for (size_t r = 0; r < chain.revisions.size(); ++r) {
+        const int entry = chain.gpuTranslation.MeasureEntry(r);
+        if (entry >= 0) {
+            RigExecGpuDeformView view = RigExecGpuDeformViewOf(chain.gpuFrame);
+            view.opCount = size_t(entry) + 1;
+            const auto measure = [&](size_t begin, size_t end) {
+                for (size_t i = begin; i < end; ++i) {
+                    GfVec3f point = chain.lastBase[i];
+                    RigExecRunGpuDeformPoint(view, i, point.data(),
+                                             &weights[i]);
+                }
+            };
+            if (RigExecParallelEvaluationEnabled() &&
+                !RigExecFrozenSerialActive())
+                WorkParallelForN(weights.size(), measure, 1024);
+            else
+                measure(0, weights.size());
+        }
+        if (MeasuredOnGpu(B, chain.revisions[r]))
+            RigExecBakedPublishMeasuredWeight(
+                &B, uint32_t(B.chainRevisionBegin[c] + int(r)), weights);
+    }
+}
+
 // A GPU op chain's members as the translation reads them.
 void
-TranslateGpuOpChain(const RigExecBakedProgramImpl &B,
+TranslateGpuOpChain(RigExecBakedProgramImpl &B,
                     RigExecBakedProgramImpl::GeomChain *chain)
 {
     const size_t count = chain->revisions.size();
     chain->gpuOpPackets.resize(count);
     chain->gpuOpChannels.resize(count);
     std::vector<RigExecGpuRevisionInput> inputs(count);
+    std::vector<RigExecGpuSphereWeight> spheres(count);
     bool ok = chain->gpuOpNodes.size() == count;
     chain->gpuRefusal = ok ? "" : "a member has no op node";
+    // What waited looks its inputs up now; its fields hold no weights yet.
+    for (const auto &revision : chain->revisions)
+        if (MeasuredOnGpu(B, revision))
+            B.weightFields[size_t(revision.weightField)].ok = false;
+    for (const int i : chain->gpuOpSteps)
+        if (ok && RigExecBakedWaitsForGpu(B, B.steps[size_t(i)]) &&
+            !RigExecBakedLookUpOpStep(&B, &B.steps[size_t(i)])) {
+            chain->gpuRefusal = "a weight field's inputs were not read";
+            ok = false;
+        }
+    size_t measured = 0;
     for (size_t r = 0; ok && r < count; ++r) {
         const RigExecBakedProgramImpl::GeomRevision &revision =
             chain->revisions[r];
@@ -386,13 +538,32 @@ TranslateGpuOpChain(const RigExecBakedProgramImpl &B,
             ok = OpMushPacket(B, *chain, revision, chain->gpuOpNodes[r],
                               chain->lastBase.size(), &chain->gpuOpPackets[r],
                               &chain->gpuMushRestVersion, &in.applies);
+        } else if (revision.op == RigExecRevisionOp::Matrix) {
+            in.measured = true;
+            ok = OpMatrixPacket(B, revision, chain->gpuOpCandidates[r],
+                                chain->gpuOpNodes[r], &chain->gpuOpPackets[r],
+                                &in.applies);
         } else {
             in.channels = &chain->gpuOpChannels[r];
             ok = OpBlendPacket(B, revision, chain->gpuOpNodes[r],
                                chain->lastBase.size(), &chain->gpuOpPackets[r],
                                &chain->gpuOpChannels[r], &in.applies);
         }
-        if (revision.weightObject >= 0 && revision.weightPacketValue >= 0 &&
+        if (ok && chain->gpuOpWeights[r] != kRigExecInvalidIndex) {
+            const uint32_t node = chain->gpuOpWeights[r];
+            const auto &field =
+                B.weightFields[size_t(B.opNodeOrigins[node].object)];
+            spheres[r].applies = B.publishWeightFields;
+            ok = OpSphereWeight(
+                B, node, B.weightObjects[size_t(field.object)].fieldClamp,
+                &spheres[r]);
+            in.measures = &spheres[r];
+            measured = r;
+        }
+        if (in.measured) {
+            spheres[measured].applies = spheres[measured].applies || in.applies;
+        } else if (
+            revision.weightObject >= 0 && revision.weightPacketValue >= 0 &&
             size_t(revision.weightPacketValue) < B.opAdapter.values.size()) {
             in.weightsObject = revision.weightObject;
             in.weightsRevision =
@@ -410,10 +581,12 @@ TranslateGpuOpChain(const RigExecBakedProgramImpl &B,
                                      inputs, chain->lastBase.size(),
                                      &chain->gpuFrame, &chain->gpuRefusal);
     chain->gpuPending = true;
+    if (chain->gpuTranslated && B.publishWeightFields)
+        PublishMeasuredWeights(B, size_t(chain - B.chains.data()));
 }
 
-// A GPU op chain on the CPU at the boundary: its range steps, fuses and
-// status, which publish its points as in the graph. False when a member
+// A GPU op chain on the CPU at the boundary: the steps that waited and its
+// tail, which publish its points as in the graph. False when a member
 // failed, its lines kept on its step.
 bool
 RunGpuOpChainSteps(RigExecBakedProgramImpl &B,
@@ -633,13 +806,24 @@ GpuSlotChain(const RigExecBakedProgramImpl &B, RigExecBakedSlotDomain domain,
     }
 }
 
+// Leaves the weight fields of chain \p c to their own steps.
+void
+ReleaseGpuFields(RigExecBakedProgramImpl &B, size_t c)
+{
+    for (const auto &revision : B.chains[c].revisions)
+        if (revision.weightField >= 0)
+            B.weightFields[size_t(revision.weightField)].gpuVersion = -1;
+}
+
 // Why the device does not take op member \p r of \p chain, or null where
 // it does: a skin, a layered skin the program skins as one entry, a blend
-// whose samples are layouts and activations Build fixed, or a delta mush
+// whose samples are layouts and activations Build fixed, a delta mush
 // that ends the chain and restores on no corner frames, whose passes follow
-// the program on a device that runs them (\p mushPasses).
+// the program on a device that runs them (\p mushPasses), or a matrix
+// blended by a weight the program measures.
 const char *
-DeviceOpMemberRefusal(const RigExecBakedProgramImpl::GeomChain &chain,
+DeviceOpMemberRefusal(const RigExecBakedProgramImpl &B,
+                      const RigExecBakedProgramImpl::GeomChain &chain,
                       size_t r, bool mushPasses)
 {
     const RigExecBakedProgramImpl::GeomRevision &revision = chain.revisions[r];
@@ -660,6 +844,8 @@ DeviceOpMemberRefusal(const RigExecBakedProgramImpl::GeomChain &chain,
     if (revision.opWhole)
         return "its settings can move, so it runs whole";
     if (revision.opSkin)
+        return nullptr;
+    if (revision.opMatrix && MeasuredOnGpu(B, revision))
         return nullptr;
     if (!revision.blendChunked)
         return "its op has no program entry";
@@ -691,11 +877,81 @@ GpuStepChain(const RigExecBakedProgramImpl &B, const RigExecBakedStep &step)
                    : -1;
     }
     default: {
+        const int f = RigExecBakedWeightFieldOf(B, step);
+        if (f >= 0) {
+            const auto &field = B.weightFields[size_t(f)];
+            return field.gpuVersion >= 0
+                       ? B.revisionIndex[size_t(field.consumer)].first
+                       : -1;
+        }
         const int d = RigExecBakedDerivedOf(B, step);
         return d >= 0 && size_t(d) < B.derivedIndex.size()
                    ? B.derivedIndex[size_t(d)].first
                    : -1;
     }
+    }
+}
+
+// The version of the points of chain \p c the weight field of its revision
+// \p r measures, where the chain's program can measure it there: a lone
+// sphere whose falloff Build fixed, on points the chain has made by then,
+// blending a matrix. -1 for any other field.
+int
+GpuFieldVersion(const RigExecBakedProgramImpl &B, size_t c, size_t r)
+{
+    const RigExecBakedProgramImpl::GeomRevision &revision =
+        B.chains[c].revisions[r];
+    if (revision.weightField < 0 || !revision.opMatrix || revision.opWhole ||
+        revision.weightOperationDomain)
+        return -1;
+    const auto &field = B.weightFields[size_t(revision.weightField)];
+    if (field.cyclic || field.nodeObjects.size() != 1)
+        return -1;
+    const auto &weight = B.weightObjects[size_t(field.object)];
+    const int falloff = weight.fieldFalloffSamplesLeaf;
+    if (weight.fieldKind != eval::kWeightKindSphere ||
+        (falloff >= 0 &&
+         size_t(falloff) < weight.fieldLeaves.varying.size() &&
+         weight.fieldLeaves.varying[size_t(falloff)]))
+        return -1;
+    // The phased weight target, which is what the field's op samples.
+    for (const auto &input : field.pointReads) {
+        if (input.object != field.object || input.leaf != 1)
+            continue;
+        const RigExecBakedPointsBinding &read = input.binding;
+        if (read.finalRead || read.candidates.empty() ||
+            read.candidates[0].chain != int(c) ||
+            read.candidates[0].version > int(r))
+            return -1;
+        return read.candidates[0].version;
+    }
+    return -1;
+}
+
+// Marks the weight fields the program of chain \p c measures. The program
+// keeps one weight: revisions that read one object at one version share it,
+// and a chain that measures another before its last reader takes none.
+void
+MarkGpuFields(RigExecBakedProgramImpl &B, size_t c)
+{
+    const RigExecBakedProgramImpl::WeightField *held = nullptr;
+    int lastReader = -1;
+    for (size_t r = 0; r < B.chains[c].revisions.size(); ++r) {
+        const int version = GpuFieldVersion(B, c, r);
+        if (version < 0)
+            continue;
+        auto &field =
+            B.weightFields[size_t(B.chains[c].revisions[r].weightField)];
+        field.gpuVersion = version;
+        const bool shared = held && held->object == field.object &&
+                            held->gpuVersion == version &&
+                            held->placementPhase == field.placementPhase;
+        if (!shared && version <= lastReader) {
+            ReleaseGpuFields(B, c);
+            return;
+        }
+        held = &field;
+        lastReader = int(r);
     }
 }
 
@@ -711,15 +967,19 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
         !(B.evaluator && B.evaluator->GetAcceptsGpuDeformPublications())) {
         B.gpuDeformMode = RigExecGpuDeformMode::Readback;
     }
-    for (auto &chain : B.chains) {
+    for (size_t c = 0; c < B.chains.size(); ++c) {
+        RigExecBakedProgramImpl::GeomChain &chain = B.chains[c];
         chain.gpu = false;
         chain.gpuReadback = false;
         chain.gpuGroupsDeferred.clear();
         chain.gpuDerivedSteps.clear();
+        ReleaseGpuFields(B, c);
     }
     if (B.gpuDeformMode == RigExecGpuDeformMode::Off) {
         return;
     }
+    for (size_t c = 0; c < B.chains.size(); ++c)
+        MarkGpuFields(B, c);
     const bool shader = B.gpuDeformMode == RigExecGpuDeformMode::Shader;
     // Asked only when a chain ends in a delta mush: asking starts the device.
     bool mushAsked = false, mushPasses = true;
@@ -772,7 +1032,7 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
             refuse("the chain is not cut into vertex groups");
         for (size_t r = 0; eligible && r < chain.revisions.size(); ++r)
             if (const char *why = DeviceOpMemberRefusal(
-                    chain, r, !chain.revisions[r].opMush || runsMush()))
+                    B, chain, r, !chain.revisions[r].opMush || runsMush()))
                 refuse(why, &chain.revisions[r]);
         // A consumer that draws the program runs one pass per point and no
         // other, so a chain that ends in a delta mush is read back for it
@@ -784,7 +1044,7 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
             // entering a revision.
             if (revision.snapshotAfter)
                 refuse("a snapshot reads the points after it", &revision);
-            if (revision.weightCurrentPhase)
+            if (revision.weightCurrentPhase && !MeasuredOnGpu(B, revision))
                 refuse("its weight field reads the points entering it",
                        &revision);
             // Sparse samples only: a dense sample's delta is measured
@@ -809,6 +1069,7 @@ RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program)
                 std::fprintf(stderr, "GPUSTATS cpu %s: %s\n",
                              RigExecPathText()(chain.target).c_str(),
                              chain.gpuRefusal.c_str());
+            ReleaseGpuFields(B, c);
             continue;
         }
         chain.gpu = true;
@@ -1029,20 +1290,43 @@ ResolveWindowDevices(RigExecBakedProgramImpl &B, UsdTimeCode time)
 } // namespace
 
 bool
+RigExecBakedWaitsForGpu(const RigExecBakedProgramImpl &B,
+                        const RigExecBakedStep &step)
+{
+    if (step.kind == RigExecBakedStepKind::OpNode) {
+        const int f = RigExecBakedWeightFieldOf(B, step);
+        return f >= 0 && B.weightFields[size_t(f)].gpuVersion >= 0;
+    }
+    if (step.kind != RigExecBakedStepKind::OpChainHead || !B.opProgram ||
+        step.object < 0 ||
+        size_t(step.object) >= B.opProgram->chainRevision.size())
+        return false;
+    // A revision weighed on the points entering it heads its op chain.
+    const int id = B.opProgram->chainRevision[size_t(step.object)];
+    if (id < 0 || size_t(id) >= B.revisionIndex.size())
+        return false;
+    const auto &[c, r] = B.revisionIndex[size_t(id)];
+    return MeasuredOnGpu(B, B.chains[size_t(c)].revisions[size_t(r)]);
+}
+
+bool
 RigExecBakedDeferToGpu(RigExecBakedProgramImpl *program,
                        const RigExecBakedStep &step)
 {
     RigExecBakedProgramImpl &B = *program;
-    if (B.gpuBoundary || (step.kind != RigExecBakedStepKind::OpChainHead &&
-                          step.kind != RigExecBakedStepKind::OpChainRange))
+    if (B.gpuBoundary)
+        return false;
+    const bool waits = RigExecBakedWaitsForGpu(B, step);
+    if (!waits && step.kind != RigExecBakedStepKind::OpChainHead &&
+        step.kind != RigExecBakedStepKind::OpChainRange)
         return false;
     const int c = GpuStepChain(B, step);
     if (c < 0 || !B.chains[size_t(c)].gpu)
         return false;
     RigExecBakedProgramImpl::GeomChain &chain = B.chains[size_t(c)];
-    if (step.kind == RigExecBakedStepKind::OpChainHead) {
+    if (waits || step.kind == RigExecBakedStepKind::OpChainHead) {
         chain.gpuPending = true;
-        return false;
+        return waits;
     }
     // Range steps of one chain run side by side: each marks its own group.
     const size_t groups = chain.gpuGroupsDeferred.size();
@@ -1064,6 +1348,7 @@ RigExecBakedResolveGpuChains(RigExecBakedProgramImpl *program, UsdTimeCode time,
             chain.gpuOpSteps.clear();
             chain.gpuOpNodes.clear();
             chain.gpuOpCandidates.clear();
+            chain.gpuOpWeights.clear();
         }
         for (size_t i = 0; i < B.steps.size(); ++i) {
             const RigExecBakedStep &step = B.steps[i];
@@ -1080,6 +1365,12 @@ RigExecBakedResolveGpuChains(RigExecBakedProgramImpl *program, UsdTimeCode time,
                 B.chains[size_t(chain)].gpuOpSteps.push_back(int(i));
                 break;
             default:
+                // A head after the first may look up points an op chain
+                // before it has yet to make.
+                if (RigExecBakedWaitsForGpu(B, step) ||
+                    B.opProgram->chainRevision[size_t(step.object)] !=
+                        B.chainRevisionBegin[size_t(chain)])
+                    B.chains[size_t(chain)].gpuOpSteps.push_back(int(i));
                 break;
             }
         }
@@ -1097,16 +1388,32 @@ RigExecBakedResolveGpuChains(RigExecBakedProgramImpl *program, UsdTimeCode time,
                     const int id = op.nodeRevision[n];
                     const int r = id - B.chainRevisionBegin[c];
                     if (id < 0 || r < 0 ||
-                        size_t(r) >= chain.revisions.size() ||
-                        op.layout.chainOf[n] == kRigExecInvalidIndex)
+                        size_t(r) >= chain.revisions.size())
                         continue;
                     // A layered skin is two nodes: the op that makes its
-                    // candidate, and the MoverBlend that blends it in.
+                    // candidate, and the MoverBlend that blends it in. So is
+                    // a matrix: the op that makes its transform, outside the
+                    // op chain, and the one that deforms.
                     if (RigExecBakedOpNodeRuns(B, uint32_t(n),
-                                               rigExecOps::LayeredSkin()))
+                                               rigExecOps::LayeredSkin()) ||
+                        RigExecBakedOpNodeRuns(B, uint32_t(n),
+                                               rigExecOps::MoverTransform()))
                         chain.gpuOpCandidates[size_t(r)] = uint32_t(n);
-                    else
+                    else if (op.layout.chainOf[n] != kRigExecInvalidIndex)
                         chain.gpuOpNodes[size_t(r)] = uint32_t(n);
+                }
+                // Fields measured on one version are one sphere: any node.
+                chain.gpuOpWeights.assign(chain.revisions.size(),
+                                          kRigExecInvalidIndex);
+                for (size_t o = 0; o < B.opNodeOrigins.size(); ++o) {
+                    const RigExecBakedOpOrigin &origin = B.opNodeOrigins[o];
+                    if (origin.family != RigExecBakedOpFamily::WeightField)
+                        continue;
+                    const auto &field = B.weightFields[size_t(origin.object)];
+                    if (field.gpuVersion >= 0 &&
+                        B.revisionIndex[size_t(field.consumer)].first == int(c))
+                        chain.gpuOpWeights[size_t(field.gpuVersion)] =
+                            uint32_t(o);
                 }
                 if (std::find(chain.gpuOpNodes.begin(), chain.gpuOpNodes.end(),
                               kRigExecInvalidIndex) != chain.gpuOpNodes.end())
@@ -1117,7 +1424,8 @@ RigExecBakedResolveGpuChains(RigExecBakedProgramImpl *program, UsdTimeCode time,
             const RigExecBakedStep &step =
                 B.steps[B.opGraph->ops[c].originalIndex];
             if (step.kind != RigExecBakedStepKind::OpChainTail &&
-                RigExecBakedDerivedOf(B, step) < 0)
+                RigExecBakedDerivedOf(B, step) < 0 &&
+                !RigExecBakedWaitsForGpu(B, step))
                 continue;
             const int chain = GpuStepChain(B, step);
             if (chain >= 0 && B.chains[size_t(chain)].gpu)

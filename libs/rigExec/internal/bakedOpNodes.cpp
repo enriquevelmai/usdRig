@@ -2490,6 +2490,7 @@ RigExecBakedOpBatchGroups(const RigExecBakedProgramImpl &B, size_t limit)
             !eval::OpNodeBatchable(layout, size_t(step.object)) ||
             RigExecBakedDerivedOf(B, step) >= 0 ||
             RigExecBakedPropertyPartOf(B, step, nullptr, nullptr) ||
+            RigExecBakedWaitsForGpu(B, step) ||
             std::any_of(step.writes.begin(), step.writes.end(),
                         [](const RigExecBakedSlotRange &write) {
                             return write.domain == D::ChainBase;
@@ -2621,8 +2622,10 @@ RigExecBakedRunOpStep(RigExecBakedProgramImpl *program, RigExecBakedStep *step)
             return;
         }
     }
-    if (RigExecBakedDeferToGpu(&B, *step))
+    if (RigExecBakedDeferToGpu(&B, *step)) {
+        RigExecBakedRunOpChainPrologue(&B, step, false);
         return;
+    }
     const BakedOpHost host{B, step};
     eval::OpStepState &state = *B.opState;
     std::string error;
@@ -2632,7 +2635,8 @@ RigExecBakedRunOpStep(RigExecBakedProgramImpl *program, RigExecBakedStep *step)
         step->lines.clear();
         RigExecBakedPropertyInputLines(B, chain, part, &step->lines);
     }
-    RigExecBakedRunOpChainPrologue(&B, step, false);
+    if (!B.gpuBoundary)
+        RigExecBakedRunOpChainPrologue(&B, step, false);
     const eval::OpStepKind kind = eval::OpStepKind(uint8_t(step->kind));
     RigExecNodeId failed = kRigExecInvalidIndex;
     const bool ran = eval::RunOpStep(B.opProgram->layout, host, &state, kind,
@@ -2764,6 +2768,39 @@ RigExecBakedOpLookedUp(const RigExecBakedProgramImpl &B, uint32_t node,
         return value ? value->Value() : nullptr;
     }
     return nullptr;
+}
+
+const void *
+RigExecBakedOpOutput(const RigExecBakedProgramImpl &B, uint32_t node,
+                     const RigExecPortHandle &port)
+{
+    if (!B.opProgram || !B.opState || !B.opState->run ||
+        node >= B.opProgram->layout.nodes.size())
+        return nullptr;
+    RigExecValueRef ref;
+    ref.value = B.opProgram->layout.nodes[node].values[port.Index()];
+    return B.opState->run->GetValue(ref);
+}
+
+bool
+RigExecBakedLookUpOpStep(RigExecBakedProgramImpl *program,
+                         RigExecBakedStep *step)
+{
+    RigExecBakedProgramImpl &B = *program;
+    if (!B.opProgram || !B.opState || step->object < 0)
+        return false;
+    const eval::OpStepLayout &layout = B.opProgram->layout;
+    const BakedOpHost host{B, step};
+    std::string error;
+    const auto lookUp = [&](RigExecNodeId node) {
+        return eval::ResolveOpLookups(layout, host, B.opState.get(), node,
+                                      &error, false);
+    };
+    if (step->kind == K::OpNode)
+        return lookUp(RigExecNodeId(step->object));
+    const std::vector<RigExecNodeId> &members =
+        layout.chainDescs[size_t(step->object)].members;
+    return std::all_of(members.begin(), members.end(), lookUp);
 }
 
 bool

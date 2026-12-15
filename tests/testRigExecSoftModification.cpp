@@ -1,7 +1,8 @@
 // A soft modification from a sphere weight and three matrix movers (docs/
-// concepts/soft-modification.md): against values recorded from Maya, and the
-// same chain after a skin with the GPU deform mode asked for.
+// concepts/soft-modification.md): against values recorded from Maya, and
+// after a skin on the GPU.
 #include "rigExec/api/rigEvaluator.h"
+#include "rigExec/internal/bakedProgramImpl.h"
 #include "rigExecGpu/gpuRunner.h"
 #include "opRunners/geometryOpRunner.h"
 
@@ -96,10 +97,24 @@ constexpr const char *kTranslate[3] = {"tx", "ty", "tz"};
 constexpr const char *kRotate[3] = {"rx", "ry", "rz"};
 constexpr const char *kScale[3] = {"sx", "sy", "sz"};
 
+// Whether \p evaluator takes the chain that moves \p path to the device.
+bool
+OnDevice(const RigExecRigEvaluator &evaluator, const SdfPath &path)
+{
+    const RigExecBakedProgram *program = evaluator.GetBakedProgram();
+    if (program)
+        for (const auto &chain :
+             RigExecBakedProgramAccess::StepGraph(*program).chains)
+            if (chain.target == path)
+                return chain.gpu;
+    return false;
+}
+
 // The setup of the concept page, with no skin: the falloff is measured on the
-// authored points.
+// authored points. With \p skinned, one that leaves the points as they are
+// comes first and the falloff is measured on what it leaves.
 UsdStageRefPtr
-MakeSoftModRig(const SoftModReferenceFixture &fixture)
+MakeSoftModRig(const SoftModReferenceFixture &fixture, bool skinned)
 {
     UsdStageRefPtr stage = UsdStage::CreateInMemory();
     stage->DefinePrim(SdfPath("/Asset"), TfToken("Scope"));
@@ -133,8 +148,12 @@ MakeSoftModRig(const SoftModReferenceFixture &fixture)
         stage->DefinePrim(weightPath, TfToken("RigExecSphereWeight"));
     weight.GetAttribute(TfToken("rest:space"))
         .Set(GfMatrix4d(1.0).SetTranslate(GfVec3d(fixture.centre)));
-    weight.GetRelationship(TfToken("rigExec:weightTarget"))
-        .SetTargets({kPoints});
+    const UsdRelationship target =
+        weight.GetRelationship(TfToken("rigExec:weightTarget"));
+    target.SetTargets({kPoints});
+    const SdfPath skinPath = kRig.AppendChild(TfToken("Skin"));
+    if (skinned)
+        target.SetMetadata(TfToken("rigExecReadPhase"), skinPath.GetString());
     weight.GetAttribute(TfToken("inputs:falloffMin")).Set(0.0f);
     weight.GetAttribute(TfToken("inputs:falloffMax")).Set(fixture.radius);
     weight.GetAttribute(TfToken("rigExec:falloffProfile"))
@@ -191,35 +210,54 @@ MakeSoftModRig(const SoftModReferenceFixture &fixture)
     part("Translate", kTranslate, "linear");
     part("Rotate", kRotate, "radial");
     part("Scale", kScale, "linear");
+    if (skinned) {
+        const UsdPrim joint = stage->DefinePrim(
+            kRig.AppendChild(TfToken("Still")), TfToken("RigExecControl"));
+        const UsdPrim skin =
+            stage->DefinePrim(skinPath, TfToken("RigExecSkinMover"));
+        skin.ApplyAPI(TfToken("RigExecMoverAPI"));
+        skin.GetRelationship(TfToken("rigExec:moves")).SetTargets({kPoints});
+        skin.GetRelationship(TfToken("rigExec:influences"))
+            .SetTargets({joint.GetPath()});
+        skin.GetAttribute(TfToken("rigExec:elementSize")).Set(1);
+        skin.GetAttribute(TfToken("rigExec:jointIndices"))
+            .Set(VtIntArray(input.size(), 0));
+        skin.GetAttribute(TfToken("rigExec:jointWeights"))
+            .Set(VtFloatArray(input.size(), 1.0f));
+    }
     return stage;
 }
 
 // Every recorded case, to a thousandth of a unit on points that move up to 86
-// units, some 180 units from the origin: the profile is a table of 257.
+// units, some 180 units from the origin: the profile is a table of 257. After
+// a skin the chain runs on the device.
 void
-TestAgainstRecordedValues()
+TestAgainstRecordedValues(bool onDevice)
 {
     constexpr float kTolerance = 1e-3f;
+    RigExecGpuRegisterDeformRunner();
     for (const SoftModReferenceFixture &fixture : SoftModReferenceFixtures()) {
-        UsdStageRefPtr stage = MakeSoftModRig(fixture);
+        UsdStageRefPtr stage = MakeSoftModRig(fixture, onDevice);
+        SetEnv("RIGEXEC_GPU_DEFORM", onDevice ? "readback" : nullptr);
         RigExecRigEvaluator evaluator(stage, kRig);
         CHECK(evaluator.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+        CHECK(OnDevice(evaluator, kPoints) == onDevice);
         const VtVec3fArray got =
             PointsOf(evaluator.Evaluate(UsdTimeCode(1.0)), kPoints);
         const VtVec3fArray want(fixture.expected.begin(),
                                 fixture.expected.end());
         const float worst = Farthest(got, want);
-        std::printf("soft modification, %s: %.3g from the recorded values\n",
-                    fixture.name, worst);
+        std::printf("soft modification%s, %s: %.3g from the recorded values\n",
+                    onDevice ? " on the device" : "", fixture.name, worst);
         CHECK(worst <= kTolerance);
     }
 }
 
 // The example stage, a skin before the soft modification and the field
-// measured on what the skin leaves: the chain agrees with itself when the
-// device is asked for, wherever it ends up running.
+// measured on what the skin leaves: the chain runs on the device.
 void
-TestAfterSkinWithDeviceAsked(const std::string &example)
+TestAfterSkinOnDevice(const std::string &example)
 {
     const SdfPath rig("/SoftModAsset/Rig"), points("/SoftModAsset/Geom/Board.points");
     UsdStageRefPtr stage = UsdStage::Open(example);
@@ -233,6 +271,7 @@ TestAfterSkinWithDeviceAsked(const std::string &example)
     RigExecRigEvaluator device(stage, rig);
     CHECK(device.Compile());
     SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+    CHECK(OnDevice(device, points));
     float worst = 0.0f, moved = 0.0f;
     const VtVec3fArray rest = PointsOf(cpu.Evaluate(UsdTimeCode(1001.0)), points);
     for (const double t : {1001.0, 1006.0, 1012.0, 1020.0}) {
@@ -241,7 +280,7 @@ TestAfterSkinWithDeviceAsked(const std::string &example)
         worst = std::max(worst, Farthest(a, b));
         moved = std::max(moved, Farthest(a, rest));
     }
-    std::printf("soft modification after a skin: device asked vs CPU %.3g, "
+    std::printf("soft modification after a skin: device vs CPU %.3g, "
                 "moved %.3g\n",
                 worst, moved);
     CHECK(worst <= 1e-5f);
@@ -261,8 +300,9 @@ main(int argc, char **argv)
         return 1;
     }
     PlugRegistry::GetInstance().RegisterPlugins(RIGEXEC_SCHEMA_RESOURCE_DIR);
-    TestAgainstRecordedValues();
-    TestAfterSkinWithDeviceAsked(argv[1]);
+    TestAgainstRecordedValues(false);
+    TestAgainstRecordedValues(true);
+    TestAfterSkinOnDevice(argv[1]);
     if (g_failures) {
         std::fprintf(stderr, "%d failures\n", g_failures);
         return 1;

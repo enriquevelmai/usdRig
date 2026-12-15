@@ -2326,16 +2326,30 @@ OpLookUpAt(const OpStepLayout &layout, Host &host, uint32_t index,
     return true;
 }
 
+/// Whether \p lookup reads points a point chain's movers made.
+inline bool
+OpLookupReadsMovedPoints(const OpLookup &lookup)
+{
+    return (lookup.source == uint8_t(OpLookupSource::ChainVersion) &&
+            lookup.part > 0) ||
+           (lookup.source == uint8_t(OpLookupSource::WeightFieldInputs) &&
+            lookup.read == uint8_t(OpFieldRead::SamplePoints));
+}
+
+/// Looks up every input of \p node, or all but the points a chain's movers
+/// made where \p movedPoints is false.
 template <class Host>
 bool
 ResolveOpLookups(const OpStepLayout &layout, Host &host, OpStepState *state,
-                 size_t node, std::string *error)
+                 size_t node, std::string *error, bool movedPoints = true)
 {
     for (const uint32_t i : layout.lookupsOf[node]) {
         if (state->bound[i])
             continue;
         OpPortValue &value = *state->lookedUp[i];
         const uint32_t lookup = layout.hostInputs[i].object;
+        if (!movedPoints && OpLookupReadsMovedPoints(layout.lookups[lookup]))
+            continue;
         if (!OpLookUpAt(layout, host, lookup, value.Type(), value.Value(),
                         error))
             return false;

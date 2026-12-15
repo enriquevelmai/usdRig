@@ -297,6 +297,24 @@ RigExecBakedStoreRevisionEnabled(RigExecBakedProgramImpl &B, uint32_t id,
     return true;
 }
 
+void
+RigExecBakedPublishMeasuredWeight(RigExecBakedProgramImpl *program,
+                                  uint32_t id,
+                                  const std::vector<float> &weights)
+{
+    RigExecBakedProgramImpl &B = *program;
+    const auto &[chain, r] = B.revisionIndex[id];
+    RigExecBakedProgramImpl::GeomRevision &revision =
+        B.chains[size_t(chain)].revisions[size_t(r)];
+    auto &field = B.weightFields[size_t(revision.weightField)];
+    field.values = weights;
+    field.count = weights.size();
+    field.ok = true;
+    field.error.clear();
+    if (BuildCurrentPhasePacket(B, &revision))
+        PublishRevisionWeights(B, &revision, weights.size(), true);
+}
+
 namespace {
 bool gPoisonReleasedGathers = false;
 } // namespace

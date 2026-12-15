@@ -81,6 +81,11 @@ weigh each point alike. `preceding` would measure it again before each mover,
 on points the mover before it has already moved. Without a skin, the default
 phase measures the authored points and is enough.
 
+With the deformers on the GPU, a soft modification measured this way runs
+there with the rest of its chain, with its base, handle and radius free to
+move ([GPU device](../specs/gpu-device.md)). One measured on the authored
+points keeps its chain on the CPU.
+
 [soft_modification.usda](../examples/soft_modification.usda) is the whole
 setup: a board tilted by a skin, and a patch of it pulled up, turned and
 swollen by the handle.
@@ -98,8 +103,6 @@ bin\launch_usdview.bat docs\examples\soft_modification.usda
   matrix. Maya takes a point to the base with the one and back with the other,
   so a mismatch shifts every point inside the radius and leaves a step at its
   edge.
-- A chain with a matrix mover runs on the CPU when the deformers run on the
-  GPU.
 
 ## See also
 
