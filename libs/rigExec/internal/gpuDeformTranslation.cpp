@@ -134,6 +134,7 @@ struct RigExecGpuDeformTranslation::_Key {
     std::vector<float> skinWeights;
     int elementSize = 0;
     size_t influenceCount = 0;
+    bool fromBase = false;
     // Blend.
     std::vector<std::shared_ptr<const RigExecBlendSampleLayout>> layouts;
     std::vector<size_t> channelSizes;
@@ -180,7 +181,8 @@ struct RigExecGpuDeformTranslation::_Key {
         return op == o.op && kind == o.kind && weights == o.weights &&
                skinIndices == o.skinIndices && skinWeights == o.skinWeights &&
                elementSize == o.elementSize &&
-               influenceCount == o.influenceCount && layouts == o.layouts &&
+               influenceCount == o.influenceCount && fromBase == o.fromBase &&
+               layouts == o.layouts &&
                channelSizes == o.channelSizes && bindCoords == o.bindCoords &&
                knots == o.knots && order == o.order &&
                controlCount == o.controlCount &&
@@ -548,6 +550,7 @@ RigExecGpuDeformTranslation::Translate(
             key.skinWeights = p.skinWeights;
             key.elementSize = p.skinElementSize;
             key.influenceCount = p.skinTransforms.size();
+            key.fromBase = in.fromBase;
             break;
         case RigExecRevisionOp::BlendShape:
             key.kind = RigExecGpuOpKind::Blend;
@@ -661,6 +664,7 @@ RigExecGpuDeformTranslation::Translate(
                 op[RigExecGpuOpBField] = int32_t(layout->staticF.size());
                 op[RigExecGpuOpCField] = usable ? k : 0;
                 op[RigExecGpuOpDField] = int32_t(key.influenceCount);
+                op[RigExecGpuOpFromBaseField] = key.fromBase;
                 if (usable) {
                     layout->staticI.insert(layout->staticI.end(),
                                            indices.begin(), indices.end());
@@ -844,7 +848,8 @@ RigExecGpuDeformTranslation::_KeyHolds(const _Key &key,
         if (key.kind != (p.skinningMethod == "dualQuaternion"
                              ? RigExecGpuOpKind::SkinDualQuat
                              : RigExecGpuOpKind::SkinLinear) ||
-            key.influenceCount != p.skinTransforms.size()) {
+            key.influenceCount != p.skinTransforms.size() ||
+            key.fromBase != in.fromBase) {
             return false;
         }
         return key.skinIndices == p.skinIndices &&

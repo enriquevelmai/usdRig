@@ -177,10 +177,11 @@ MoverEnvelope(const RigExecBakedProgramImpl &B,
     return weights->valid;
 }
 
-// A layered skin (GeomRevision::opLayeredSkin) as a skin of the program:
-// the influence matrices, layout and mask its op node \p candidate looked
-// up, and the envelope of the MoverBlend \p node that blends its candidate
-// in. The mask is the entry's envelope. False where the CPU op would fail
+// A layered skin (GeomRevision::opLayeredSkin) as a skin of the program,
+// of the points entering it or of the chain's base alike: the influence
+// matrices, layout and mask its op node \p candidate looked up, and the
+// envelope of the MoverBlend \p node that blends its candidate in. The
+// mask is the entry's envelope. False where the CPU op would fail
 // its frame, and for a mask under a mover envelope that is not full
 // strength: an entry holds one envelope, and the two blends in turn are not
 // one.
@@ -364,6 +365,7 @@ TranslateGpuOpChain(const RigExecBakedProgramImpl &B,
                               &in.applies);
         } else if (revision.opLayeredSkin) {
             in.op = RigExecRevisionOp::Skin;
+            in.fromBase = revision.opLayeredSkinFromBase;
             ok = r < chain->gpuOpCandidates.size() &&
                  OpLayeredSkinPacket(B, revision, chain->gpuOpCandidates[r],
                                      chain->gpuOpNodes[r],

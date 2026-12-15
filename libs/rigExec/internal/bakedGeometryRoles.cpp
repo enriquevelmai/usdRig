@@ -1177,8 +1177,9 @@ KeyBlendChannels(const RoleReads &reads,
 }
 
 /// Whether opExternal \p revision is a layered skin the device program
-/// skins as one entry: from the points entering it, carried by no
-/// transform. Its element size and method are the inputs its binder pins.
+/// skins as one entry: from the points entering it or the chain's base,
+/// carried by no transform. Its element size, method and useBaseInput are
+/// the inputs its binder pins.
 void
 ClassifyLayeredSkin(RigExecBakedProgramImpl::GeomRevision *revision)
 {
@@ -1199,13 +1200,14 @@ ClassifyLayeredSkin(RigExecBakedProgramImpl::GeomRevision *revision)
                                           : std::string();
     const bool dualQuat = name == SchemaValueText::dualQuaternion;
     if ((!dualQuat && name != SchemaValueText::classicLinear) ||
-        pinned[kUseBaseInput].UncheckedGet<bool>() ||
         pinned[kTransformInput].UncheckedGet<bool>())
         return;
     revision->opLayeredSkin = true;
     revision->opLayeredSkinElementSize =
         pinned[kElementSize].UncheckedGet<int>();
     revision->opLayeredSkinDualQuat = dualQuat;
+    revision->opLayeredSkinFromBase =
+        pinned[kUseBaseInput].UncheckedGet<bool>();
 }
 
 void

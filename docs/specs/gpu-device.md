@@ -31,7 +31,8 @@ which have their own float judge.
 the program) is opt-in and changes no chain's build: every chain compiles
 as with the mode off. A chain then runs on the device only when it is an op
 chain cut into two or more vertex groups whose members are all Range skins,
-layered skins that skin the points entering them, and blend shapes of
+layered skins that skin the points entering them or the chain's base
+(`inputs:useBaseInput`), and blend shapes of
 sparse targets with activations fixed at Build, with or without one delta
 mush as its last member, and no step outside the chain reads its points.
 Its head runs in the graph; its range steps wait for the publication
@@ -43,10 +44,14 @@ that ends in a delta mush, which the device runs and reads back as with
 `readback`: the two kinds of chain stand side by side in one rig. Every other
 chain runs its op steps on the CPU, bit for bit as with the mode off: a
 one-group chain, a chain holding a Matrix, Wire or any other mover, a skin
-whose layout can move, a layered skin that skins its base points or
-carries the entering ones by a transform, a blend with dense or phased
+whose layout can move, a layered skin that
+carries the entering points by a transform, a blend with dense or phased
 targets, live activations or a `surfaceFrame` delta space, and a delta mush
 that is followed by another mover or framed by a provider.
+
+A layered skin of the base is the same skin entry with one field set: it
+skins the point that entered the chain, and its mask blends the result into
+the point the movers before it made.
 
 A member that is taken can still fail to translate, and its chain then
 runs on the CPU for that frame: a layered skin whose mask meets a mover

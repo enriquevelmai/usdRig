@@ -63,6 +63,9 @@ enum RigExecGpuOpField : int {
     RigExecGpuOpBField = 4,
     RigExecGpuOpCField = 5,
     RigExecGpuOpDField = 6,
+    /// A skin: 1 to skin the point that entered the chain in place of the
+    /// one reaching the op, which its envelope still blends from.
+    RigExecGpuOpFromBaseField = 7,
 };
 
 /// Floats per influence in a SkinLinear frame block: a 4x3 row-vector
@@ -88,6 +91,7 @@ inline constexpr int RigExecGpuRadialFloats = 27;
 ///  - SkinDualQuat: a, b, c as SkinLinear, d = influence count T. frame =
 ///    [enable, dual quaternion(18) per influence, then one identity entry
 ///    at index T that takes the weight complement].
+///    Either skin reads RigExecGpuOpFromBaseField.
 ///  - Blend: a = staticI offset of pointCount+1 row starts, b = staticI
 ///    offset of sample ids per entry, c = staticF offset of xyz offsets per
 ///    entry. frame = [enable, scale per sample].
@@ -277,7 +281,8 @@ RigExecRunGpuDeformPoint(const RigExecGpuDeformView &view, size_t i, float *xyz)
     const int32_t *SI = view.staticI;
     bool ok = true;
     {
-        Vec3 p{xyz[0], xyz[1], xyz[2]};
+        const Vec3 entering{xyz[0], xyz[1], xyz[2]};
+        Vec3 p = entering;
         for (size_t o = 0; o < view.opCount; ++o) {
             const int32_t *op = view.ops + o * RigExecGpuOpStride;
             const float *block = F + op[RigExecGpuOpFrameField];
@@ -289,6 +294,7 @@ RigExecRunGpuDeformPoint(const RigExecGpuDeformView &view, size_t i, float *xyz)
             const int32_t b = op[RigExecGpuOpBField];
             const int32_t c = op[RigExecGpuOpCField];
             const int32_t d = op[RigExecGpuOpDField];
+            const Vec3 from = op[RigExecGpuOpFromBaseField] ? entering : p;
             switch (RigExecGpuOpKind(op[RigExecGpuOpKindField])) {
             case RigExecGpuOpKind::Matrix:
                 if (w > 0.0f)
@@ -311,10 +317,10 @@ RigExecRunGpuDeformPoint(const RigExecGpuDeformView &view, size_t i, float *xyz)
                         continue;
                     const float *m =
                         block + 1 + SI[a + i * c + k] * RigExecGpuAffineFloats;
-                    sum = Add(sum, Mul(Affine(m, p), jw));
+                    sum = Add(sum, Mul(Affine(m, from), jw));
                     total += jw;
                 }
-                p = Envelope(p, Add(Mul(p, 1.0f - total), sum), w);
+                p = Envelope(p, Add(Mul(from, 1.0f - total), sum), w);
                 break;
             }
             case RigExecGpuOpKind::SkinDualQuat: {
@@ -381,7 +387,7 @@ RigExecRunGpuDeformPoint(const RigExecGpuDeformView &view, size_t i, float *xyz)
                 const float rd = Dot(real, dual);
                 dual = {dual.w - real.w * rd, dual.x - real.x * rd,
                         dual.y - real.y * rd, dual.z - real.z * rd};
-                Vec3 q = p;
+                Vec3 q = from;
                 if (!allRigid) {
                     if (!(std::fabs(wSum) >
                           kRigExecFloatWeightSumEpsilon *
@@ -390,12 +396,12 @@ RigExecRunGpuDeformPoint(const RigExecGpuDeformView &view, size_t i, float *xyz)
                         break;
                     }
                     const float k = 1.0f / wSum;
-                    q = {p.x * stretch[0] * k + p.y * stretch[3] * k +
-                             p.z * stretch[6] * k,
-                         p.x * stretch[1] * k + p.y * stretch[4] * k +
-                             p.z * stretch[7] * k,
-                         p.x * stretch[2] * k + p.y * stretch[5] * k +
-                             p.z * stretch[8] * k};
+                    q = {from.x * stretch[0] * k + from.y * stretch[3] * k +
+                             from.z * stretch[6] * k,
+                         from.x * stretch[1] * k + from.y * stretch[4] * k +
+                             from.z * stretch[7] * k,
+                         from.x * stretch[2] * k + from.y * stretch[5] * k +
+                             from.z * stretch[8] * k};
                 }
                 // Rotate (Rodrigues) and translate t = 2 (w dv - dw v + v x dv).
                 const Vec3 u{real.x, real.y, real.z};

@@ -58,6 +58,7 @@ vec3 rxDeform(int i, vec3 entering)
         int b = RX_OP(e + 4);
         int c = RX_OP(e + 5);
         int d = RX_OP(e + 6);
+        vec3 from = RX_OP(e + 7) != 0 ? entering : p;
         if (kind == 1) {
             if (w > 0.0) p = rxEnvelope(p, rxAffine(fb + 1, p), w);
         } else if (kind == 2) {
@@ -71,10 +72,10 @@ vec3 rxDeform(int i, vec3 entering)
                 float jw = RX_SF(b + i * c + k);
                 if (jw == 0.0) continue;
                 int m = fb + 1 + RX_SI(a + i * c + k) * 12;
-                sum += rxAffine(m, p) * jw;
+                sum += rxAffine(m, from) * jw;
                 total += jw;
             }
-            RX_PRECISE vec3 full = p * (1.0 - total) + sum;
+            RX_PRECISE vec3 full = from * (1.0 - total) + sum;
             p = rxEnvelope(p, full, w);
         } else if (kind == 4) {
             if (w <= 0.0) continue;
@@ -130,11 +131,11 @@ vec3 rxDeform(int i, vec3 entering)
             real /= norm;
             dual /= norm;
             dual -= real * dot(real, dual);
-            RX_PRECISE vec3 q3 = p;
+            RX_PRECISE vec3 q3 = from;
             if (!allRigid) {
                 if (!(abs(wSum) > eps)) { rxFailed = true; continue; }
                 RX_PRECISE float k = 1.0 / wSum;
-                q3 = (p.x * stretch[0] + p.y * stretch[1] + p.z * stretch[2]) * k;
+                q3 = (from.x * stretch[0] + from.y * stretch[1] + from.z * stretch[2]) * k;
             }
             vec3 u = real.yzw;
             RX_PRECISE vec3 cu = cross(u, q3);

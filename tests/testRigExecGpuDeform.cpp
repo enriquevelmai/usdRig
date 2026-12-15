@@ -595,9 +595,9 @@ MakeSkinRig()
 }
 
 VtVec3fArray
-BodyOf(const RigExecRigPose &pose)
+PointsOf(const RigExecRigPose &pose, const SdfPath &path)
 {
-    const auto found = ReadFrame(pose).movedProperties.find(kBodyPointsPath);
+    const auto found = ReadFrame(pose).movedProperties.find(path);
     if (!pose.valid || found == ReadFrame(pose).movedProperties.end())
         return VtVec3fArray();
     if (found->second.IsHolding<VtVec3fArray>())
@@ -614,6 +614,12 @@ BodyOf(const RigExecRigPose &pose)
     RigExecRunGpuDeformProgram(frame, reinterpret_cast<float *>(points.data()),
                                0, points.size());
     return points;
+}
+
+VtVec3fArray
+BodyOf(const RigExecRigPose &pose)
+{
+    return PointsOf(pose, kBodyPointsPath);
 }
 
 const RigExecBakedProgramImpl::GeomChain *
@@ -760,6 +766,14 @@ struct MushRig {
     float inwardConstraint = 0.0f;
     // The sheet's orientation is leftHanded.
     bool leftHanded = false;
+    // The layered skin's method, and its inputs:useBaseInput.
+    const char *layerMethod = "classicLinear";
+    bool layerFromBase = false;
+    // AlongY turns as it moves, and scales to this.
+    bool turns = false;
+    float scale = 1.0f;
+    // No delta mush ends the chain.
+    bool mushless = false;
 };
 
 // A bumpy sheet skinned by one control, skinned again by a layered skin of
@@ -780,6 +794,13 @@ MakeMushRig(const MushRig &rig)
     for (int t = 1; t <= 4; ++t) {
         tx.Set(2.0 + 0.7 * double(t), UsdTimeCode(double(t)));
         ty.Set(-3.0 + 1.3 * double(t), UsdTimeCode(double(t)));
+        if (rig.turns) {
+            const UsdTimeCode time{double(t)};
+            alongY.GetAttribute(TfToken("avars:rz"))
+                .Set(12.0 * double(t), time);
+            alongY.GetAttribute(TfToken("avars:sx"))
+                .Set(1.0 + double(rig.scale - 1.0f) * 0.25 * double(t), time);
+        }
     }
     const size_t count = kSheetSide * kSheetSide;
     const UsdPrim mesh =
@@ -848,6 +869,15 @@ MakeMushRig(const MushRig &rig)
                 .CreateAttribute(TfToken("inputs:mask"),
                                  SdfValueTypeNames->FloatArray)
                 .Set(mask);
+        layer
+            .CreateAttribute(TfToken("rigExec:skinningMethod"),
+                             SdfValueTypeNames->Token)
+            .Set(TfToken(rig.layerMethod));
+        if (rig.layerFromBase)
+            layer
+                .CreateAttribute(TfToken("inputs:useBaseInput"),
+                                 SdfValueTypeNames->Bool)
+                .Set(true);
         skinned(stage->DefinePrim(SdfPath("/Asset/Rig/Skin"),
                                   TfToken("RigExecSkinMover")),
                 alongX, alongY, byColumn, 1.0f);
@@ -886,7 +916,9 @@ MakeMushRig(const MushRig &rig)
                                  SdfValueTypeNames->Float)
                 .Set(rig.inwardConstraint);
     };
-    if (rig.mushFirst) {
+    if (rig.mushless) {
+        addSkins();
+    } else if (rig.mushFirst) {
         addSkins();
         addMush();
     } else {
@@ -899,11 +931,7 @@ MakeMushRig(const MushRig &rig)
 VtVec3fArray
 SheetOf(const RigExecRigPose &pose)
 {
-    const auto found = ReadFrame(pose).movedProperties.find(kSheetPointsPath);
-    if (!pose.valid || found == ReadFrame(pose).movedProperties.end() ||
-        !found->second.IsHolding<VtVec3fArray>())
-        return VtVec3fArray();
-    return found->second.UncheckedGet<VtVec3fArray>();
+    return PointsOf(pose, kSheetPointsPath);
 }
 
 const RigExecBakedProgramImpl::GeomChain *
@@ -995,6 +1023,84 @@ TestMushOpChainOnDevice(bool device)
             rightHanded = last;
         if (variant == 3)
             CHECK(last.size() == rightHanded.size() && last != rightHanded);
+    }
+}
+
+// A layered skin of the chain's base (inputs:useBaseInput), linear or dual
+// quaternion, under joints that turn and scale, blended into the skin
+// before it by a mask of zeros, ones and fractions or replacing it: one
+// skin entry of the program that reads the entering point. Its chain ends
+// in a delta mush or is drawn as its program, and agrees with the CPU ops.
+void
+TestBaseLayeredSkinOnDevice(bool device)
+{
+    VtVec3fArray entering;
+    for (int variant = 0; variant < 6; ++variant) {
+        MushRig rig;
+        rig.layerFromBase = variant != 0;
+        rig.layerMethod = variant >= 2 ? "dualQuaternion" : "classicLinear";
+        rig.masked = variant != 3;
+        rig.turns = true;
+        rig.scale = variant == 4 ? 1.0f : 1.6f;
+        rig.mushless = variant == 5;
+        UsdStageRefPtr stage = MakeMushRig(rig);
+        RigExecRigEvaluator cpu(stage, kSkinRig);
+        CHECK(cpu.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", "readback");
+        RigExecRigEvaluator readback(stage, kSkinRig);
+        CHECK(readback.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", "shader");
+        RigExecRigEvaluator shader(stage, kSkinRig);
+        shader.SetAcceptsGpuDeformPublications(true);
+        CHECK(shader.Compile());
+        SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+        const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
+        const RigExecBakedProgramImpl::GeomChain *drawn = SheetChain(shader);
+        CHECK(chain && chain->gpu && chain->gpuRefusal.empty());
+        CHECK(drawn && drawn->gpu && drawn->gpuReadback == !rig.mushless);
+        if (!chain || !chain->gpu)
+            continue;
+
+        RigExecSetGpuDeformRunner(nullptr);
+        for (int t = 1; t <= 4; ++t) {
+            const VtVec3fArray a = SheetOf(cpu.Evaluate(UsdTimeCode(t)));
+            const VtVec3fArray b = SheetOf(readback.Evaluate(UsdTimeCode(t)));
+            CHECK(a.size() == kSheetSide * kSheetSide && a == b);
+            CHECK(chain->gpuTranslated && chain->gpuLastSerial == 0);
+        }
+
+        RigExecGpuRegisterDeformRunner();
+        float worst = 0.0f;
+        for (int t = 1; t <= 4; ++t) {
+            const VtVec3fArray a = SheetOf(cpu.Evaluate(UsdTimeCode(t)));
+            const VtVec3fArray b = SheetOf(readback.Evaluate(UsdTimeCode(t)));
+            const VtVec3fArray c = SheetOf(shader.Evaluate(UsdTimeCode(t)));
+            CHECK(a.size() == kSheetSide * kSheetSide && b.size() == a.size() &&
+                  c.size() == a.size());
+            for (size_t i = 0; i < a.size() && i < b.size() && i < c.size();
+                 ++i)
+                for (int axis = 0; axis < 3; ++axis)
+                    worst =
+                        std::max({worst, std::fabs(a[i][axis] - b[i][axis]),
+                                  std::fabs(a[i][axis] - c[i][axis])});
+            if (device)
+                CHECK(chain->gpuLastSerial != 0);
+            else
+                CHECK(a == b);
+        }
+        std::printf("op skin, %s%s layered skin of the %s points%s: device "
+                    "and program vs CPU ops %.3g\n",
+                    rig.masked ? "masked " : "", rig.layerMethod,
+                    rig.layerFromBase ? "base" : "entering",
+                    rig.mushless ? "" : ", delta mush", worst);
+        CHECK(worst <= kTolerance);
+        CHECK(chain->gpuTranslation.LayoutBuilds() == 1);
+        // The base is not what the skin before it made of it.
+        const VtVec3fArray last = SheetOf(cpu.Evaluate(UsdTimeCode(4)));
+        if (variant == 0)
+            entering = last;
+        if (variant == 1)
+            CHECK(last.size() == entering.size() && last != entering);
     }
 }
 
@@ -1180,6 +1286,7 @@ main()
     TestSkinOpChainOnDevice(device, &RigExecGpuRegisterDeformRunner, "device");
     TestUncoveredChainsRunOnCpu();
     TestMushOpChainOnDevice(device);
+    TestBaseLayeredSkinOnDevice(device);
     TestMushChainsOnCpu();
     Report("matrix full strength",
            CompareOne(RigExecRevisionOp::Matrix,

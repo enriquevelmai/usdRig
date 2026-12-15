@@ -38,6 +38,9 @@ struct RigExecGpuRevisionInput {
     /// The status and influence checks passed: the revision applies this
     /// run. False passes its points through, as the fuse does.
     bool applies = true;
+    /// A skin of the points that entered the chain, blended by its envelope
+    /// into the points that reach it (a layered skin's useBaseInput).
+    bool fromBase = false;
     /// The shared weight packet the parameters carry, by object and op
     /// value revision: equal pairs hold equal packets, so the steady state
     /// skips comparing the weights by value. -1 when not known.

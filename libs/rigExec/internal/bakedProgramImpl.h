@@ -745,12 +745,13 @@ struct RigExecBakedGeomRevision {
     /// can move it (RoleReads::Usable), else empty; its binder pins these.
     std::vector<VtValue> opExternalPinnable;
     /// opExternal: a layered skin that is one skin entry of the device
-    /// program (Build state): it skins the points entering it and carries
-    /// them by no transform, over the element size and the method its
-    /// binder pinned.
+    /// program (Build state): it skins the points entering it, or with
+    /// `opLayeredSkinFromBase` the chain's base, and carries them by no
+    /// transform, over the element size and the method its binder pinned.
     bool opLayeredSkin = false;
     int opLayeredSkinElementSize = 1;
     bool opLayeredSkinDualQuat = false;
+    bool opLayeredSkinFromBase = false;
     /// A skin on the CPU (Build state): a Skin range chain member over the
     /// indices, element size and weights pinned at Build
     /// (`partitionIndices`, `partitionElementSize`, `opSkinWeights`), each
