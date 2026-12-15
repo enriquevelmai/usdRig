@@ -897,7 +897,7 @@ RigExecGpuDeformTranslation::MeasureEntry(size_t r) const
 }
 
 bool
-RigExecGpuDeformTranslation::_KeyHolds(const _Key &key,
+RigExecGpuDeformTranslation::_KeyHolds(_Key &key,
                                        const RigExecGpuRevisionInput &in)
 {
     const RigExecMoverParameters &p = *in.parameters;
@@ -924,10 +924,15 @@ RigExecGpuDeformTranslation::_KeyHolds(const _Key &key,
             key.fromBase != in.fromBase) {
             return false;
         }
-        return key.elementSize == p.skinElementSize &&
-               ((in.skinRevision != 0 && key.skinRevision == in.skinRevision) ||
-                (key.skinIndices == p.skinIndices &&
-                 key.skinWeights == p.skinWeights));
+        if (key.elementSize != p.skinElementSize)
+            return false;
+        if (in.skinRevision != 0 && key.skinRevision == in.skinRevision)
+            return true;
+        if (key.skinIndices != p.skinIndices ||
+            key.skinWeights != p.skinWeights)
+            return false;
+        key.skinRevision = in.skinRevision;
+        return true;
     case RigExecRevisionOp::BlendShape: {
         if (key.channelSizes.size() != in.channels->size())
             return false;

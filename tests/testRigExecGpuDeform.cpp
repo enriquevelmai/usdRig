@@ -1621,6 +1621,30 @@ TestReloadedWeightsReachTheDevice(bool device)
     std::filesystem::remove(file, ignored);
 }
 
+// Influence lists found equal under a new name are known by it from then
+// on, and the next frames compare none.
+void
+TestEqualSkinListsTakeTheirNewName()
+{
+    RigExecMoverParameters packet = SkinPacket("classicLinear", true, 9, 4);
+    RigExecGpuDeformTranslation translation;
+    const auto builds = [&](uint64_t revision) {
+        RigExecGpuRevisionInput in;
+        in.op = RigExecRevisionOp::Skin;
+        in.parameters = &packet;
+        in.skinRevision = revision;
+        RigExecGpuDeformFrame frame;
+        CHECK(translation.Translate({in}, kPoints, &frame));
+        return translation.LayoutBuilds();
+    };
+    CHECK(builds(1) == 1);
+    CHECK(builds(2) == 1);
+    // Lists moved without a new name tell whether any is compared.
+    packet.skinWeights[0] += 0.125f;
+    CHECK(builds(2) == 1);
+    CHECK(builds(3) == 2);
+}
+
 // What the device does not run of a delta mush chain stays on the CPU, bit
 // for bit, with the runner registered: a mask under a mover envelope does
 // not translate, and corner frames, a delta mush with a mover after it or
@@ -2121,6 +2145,7 @@ main()
         Report("refused matrix", Compare({{RigExecRevisionOp::Matrix, p, {}}},
                                          &translation, false));
     }
+    TestEqualSkinListsTakeTheirNewName();
 
     if (g_failures) {
         std::fprintf(stderr, "%d failure(s)\n", g_failures);

@@ -239,7 +239,7 @@ public:
 
 private:
     struct _Key;
-    static bool _KeyHolds(const _Key &key, const RigExecGpuRevisionInput &in);
+    static bool _KeyHolds(_Key &key, const RigExecGpuRevisionInput &in);
     void _FillFrame(const std::vector<RigExecGpuRevisionInput> &revisions,
                     RigExecGpuDeformFrame *frame) const;
     std::vector<_Key> _keys;
