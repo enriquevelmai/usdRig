@@ -325,6 +325,28 @@ def _TestStale():
                    "stale: %s is newer" % path)
             os.utime(newer, (100, 100))
         _Check(os.path.exists(source), "stale: the sources are only read")
+
+        class _Gone:
+            """A scanned file removed before its time is read."""
+            name = "gone.cpp"
+            path = os.path.join(rig, "libs", "gone.cpp")
+
+            def stat(self):
+                raise FileNotFoundError(self.path)
+
+        with os.scandir(os.path.dirname(source)) as scan:
+            entries = [_Gone()] + [e for e in scan if e.path == source]
+        _Check(_stale_build._newest(entries) == (100, source),
+               "stale: a file that is gone is skipped")
+        _Check(list(_stale_build._files(os.path.join(rig, "gone"), (".cpp",),
+                                        True)) == [],
+               "stale: a folder that is gone is empty")
+        try:
+            os.symlink(_Gone.path, os.path.join(rig, "libs", "dangling.cpp"))
+        except (OSError, NotImplementedError):
+            pass  # Windows makes links only for who may.
+        _Check(_stale_build.stale_source(rig, build) is None,
+               "stale: a link that leads nowhere is skipped")
     finally:
         shutil.rmtree(rig, ignore_errors=True)
     _groups += 1

@@ -14,9 +14,14 @@ _LIBRARIES = (".dll", ".so", ".dylib")
 
 
 def _newest(entries):
+    """The latest change among \\p entries, and whose; one that is gone or
+    leads nowhere has none."""
     newest, path = 0.0, None
     for entry in entries:
-        changed = entry.stat().st_mtime
+        try:
+            changed = entry.stat().st_mtime
+        except OSError:
+            continue
         if changed > newest:
             newest, path = changed, entry.path
     return newest, path
@@ -26,13 +31,17 @@ def _files(root, suffixes, recurse):
     """The files under \\p root named with one of \\p suffixes."""
     folders = [root]
     while folders:
-        with os.scandir(folders.pop()) as entries:
-            for entry in entries:
-                if entry.is_dir(follow_symlinks=False):
-                    if recurse:
-                        folders.append(entry.path)
-                elif entry.name.endswith(suffixes):
-                    yield entry
+        try:
+            with os.scandir(folders.pop()) as scan:
+                entries = list(scan)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                if recurse:
+                    folders.append(entry.path)
+            elif entry.name.endswith(suffixes):
+                yield entry
 
 
 def stale_source(checkout, build):
