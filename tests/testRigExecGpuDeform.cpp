@@ -1674,6 +1674,8 @@ TestMushChainsOnCpu()
         RigExecRigEvaluator readback(stage, kSkinRig);
         CHECK(readback.Compile());
         SetEnv("RIGEXEC_GPU_DEFORM", nullptr);
+        // A build without Vulkan registers no probe over this one.
+        RigExecSetGpuDeformMushProbe(nullptr);
         RigExecGpuRegisterDeformRunner();
         const RigExecBakedProgramImpl::GeomChain *chain = SheetChain(readback);
         CHECK(chain && chain->gpu == (variant == 1));
