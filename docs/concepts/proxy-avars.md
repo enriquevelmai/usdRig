@@ -73,7 +73,9 @@ underlines its name and names the source control in the panel note; the
 field, the key badge, Reset, the timeline's key marks, the graph editor,
 the marking menu's Key and Zero, the picker's switches and the gizmo
 handles all work on the source. A control with two channels that share one
-source gets no gizmo: one drag would write that source twice.
+source gets no gizmo: one drag would write that source twice. For the same
+reason, of several selected controls that share a source only the first one
+selected moves with the gizmo.
 
 ## What is not a proxy
 

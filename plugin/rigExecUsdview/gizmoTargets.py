@@ -523,6 +523,7 @@ class _RigTarget(Target):
         Target.__init__(self, stage, prim, writer)
         # A SolverPosedCache, or None to walk the rig on every Refresh.
         self._solverPosed = solverPosed
+        self._writesOtherPrims = False
         self.frames = None
         # `frameCache` is used for THIS walk and then dropped: it belongs
         # to whoever is building targets right now (MakeGroupTarget
@@ -536,6 +537,12 @@ class _RigTarget(Target):
             posed = self._solverPosed.For(FindRigRoot(self.prim))
         self.frames = ComputeRigFrames(self.stage, self.prim, self.time,
                                        posed, frameCache)
+
+    def BeginDrag(self, frameCache=None):
+        super().BeginDrag(frameCache)
+        self._writesOtherPrims = any(
+            path.GetPrimPath() != self.prim.GetPath()
+            for path in self.AttributePaths())
 
     def RefreshDuringDrag(self):
         """
@@ -555,11 +562,12 @@ class _RigTarget(Target):
 
         Anything that breaks that argument takes the full Refresh: a frame
         the rig published (a solver-posed control, whose pose is not its
-        avars), a refused target, or no frames yet.
+        avars), a refused target, no frames yet, or a proxy avar, whose
+        source can be a channel of an ancestor.
         """
         frames = self.frames
         if (frames is None or frames.rigRoot is None or frames.published or
-                frames.reason):
+                frames.reason or self._writesOtherPrims):
             self.Refresh()
             return
         context = _Context(None, self.time, self.prim)
@@ -1234,14 +1242,18 @@ def _Written(attr):
     return ProxySource(attr) or attr
 
 
+def WrittenPath(stage, path):
+    """The path a write to `path` lands on: a proxy avar's source, else
+    `path` itself."""
+    path = Sdf.Path(str(path))
+    attr = stage.GetAttributeAtPath(path)
+    return _Written(attr).GetPath() if attr else path
+
+
 def WrittenValues(stage, values):
     """`values` ({attribute path: value}) with each proxy avar's entry moved
     to its source, the attribute a write and its undo belong to."""
-    written = {}
-    for path, value in values.items():
-        attr = stage.GetAttributeAtPath(Sdf.Path(str(path)))
-        written[_Written(attr).GetPath() if attr else path] = value
-    return written
+    return {WrittenPath(stage, path): value for path, value in values.items()}
 
 
 def _SharedAvars(prim, names):
@@ -1932,6 +1944,7 @@ def MakeGroupTarget(stage, prims, channels, writer, solverPosed=None):
     """
     members = []
     skipped = []
+    written = set()
     lead = None
     # ONE rig walk for the whole selection: the members share most of
     # their ancestry, and ComputeRigFrames recomposes the entire chain
@@ -1944,6 +1957,14 @@ def MakeGroupTarget(stage, prims, channels, writer, solverPosed=None):
             name = prim.GetName() if prim and prim.IsValid() else "?"
             skipped.append((name, reason))
             continue
+        # Two proxies of one avar, or a proxy and its source, would each
+        # write their own value to it and the last would win.
+        paths = set(target.AttributePaths())
+        if paths & written:
+            skipped.append((prim.GetName(), "shares an avar with another "
+                            "selected control"))
+            continue
+        written |= paths
         members.append(target)
         # The lead is the last ACCEPTED prim, not simply the last one: a
         # selection whose focus prim is one of the refused controls still

@@ -1249,7 +1249,7 @@ class PickerPanel(QtWidgets.QDialog):
             attr = prim.GetAttribute(target["attr"]) if prim else None
             if not attr or not attr.IsValid():
                 continue
-            if str(attr.GetPath()) in pending:
+            if str(gizmoTargets.WrittenPath(stage, attr.GetPath())) in pending:
                 continue
             label = button.label_for(attr.Get(frame))
             if label and label != button.value:
@@ -1330,14 +1330,15 @@ class PickerPanel(QtWidgets.QDialog):
         if stage is None or not target:
             return None
         try:
-            path = Sdf.Path(target["path"]).AppendProperty(target["attr"])
+            path = gizmoTargets.WrittenPath(
+                stage, Sdf.Path(target["path"]).AppendProperty(target["attr"]))
         except Exception:
             return None
         if getattr(self, "_limbStage", None) is not stage:
             self._limbStage = stage
             self._limbs = ikfkMatch.FindLimbs(stage)
         for limb in self._limbs:
-            if limb.switchPath == path:
+            if gizmoTargets.WrittenPath(stage, limb.switchPath) == path:
                 return limb
         return None
 

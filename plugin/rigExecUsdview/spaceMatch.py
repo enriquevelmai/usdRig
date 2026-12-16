@@ -39,7 +39,8 @@ _cache = {"stage": None, "switches": None}
 
 
 def Switches(stage):
-    """{selector path: Switch} for every space switch on `stage`."""
+    """{selector path: Switch} for every space switch on `stage`. The path
+    is the one a write lands on: a proxy avar's source."""
     if _cache["stage"] is stage and _cache["switches"] is not None:
         return _cache["switches"]
     written = set()
@@ -60,6 +61,7 @@ def Switches(stage):
     for actives, control in found:
         writable = ikfkMatch._Writable(stage, control, _CHANNELS, written)
         for path in actives:
+            path = gizmoTargets.WrittenPath(stage, path)
             switches[path] = Switch(path, control, writable)
     _cache["stage"] = stage
     _cache["switches"] = switches
@@ -75,7 +77,7 @@ def Forget():
 def SwitchTarget(stage, attrPath):
     """The control whose space `attrPath` selects -- the target of the
     RigExecSpaceSwitch reading it -- or None when no switch reads it."""
-    switch = Switches(stage).get(Sdf.Path(str(attrPath)))
+    switch = Switches(stage).get(gizmoTargets.WrittenPath(stage, attrPath))
     return switch.control if switch is not None else None
 
 
@@ -97,7 +99,7 @@ def Plan(stage, control, spaceAttr, value, time, read=None):
         raise RuntimeError("%s publishes no match for space %d"
                            % (control.name, index))
     row = dict(zip(_CHANNELS, values[index * stride:(index + 1) * stride]))
-    switch = Switches(stage).get(spaceAttr)
+    switch = Switches(stage).get(gizmoTargets.WrittenPath(stage, spaceAttr))
     writable = switch.writable if switch is not None else \
         ikfkMatch._Writable(stage, control, _CHANNELS, set())
     plan = {spaceAttr: float(value)}

@@ -183,12 +183,63 @@ def TestProxyAvars():
                "a connection to %s is refused, got %r" % (path, reason))
 
 
+def TestProxySelections():
+    """Two controls of one source are not both dragged, a drag that moves
+    an ancestor re-reads the whole frame, and a space dial is found from
+    its proxy."""
+    stage, first, second = _PairStage()
+    time = Usd.TimeCode.Default()
+    child = stage.DefinePrim(first.GetPath().AppendChild("Child"),
+                             "RigExecControl")
+    source = first.GetAttribute("avars:rz")
+    for prim in (second, child):
+        prim.GetAttribute("avars:rz").AddConnection(source.GetPath())
+    writer = gizmoTargets.Writer(stage, time, gizmoTargets.WRITE_DEFAULT)
+    group, reason = gizmoTargets.MakeGroupTarget(
+        stage, [first, second], gizmoTargets.CHANNELS_POSE, writer)
+    _Check(group is not None and len(group.members) == 1
+           and group.lead.prim == first
+           and "Second: shares an avar" in group.Advisory(),
+           "the second control of one source sits out: %s"
+           % (group.Advisory() if group else reason))
+
+    target, reason = gizmoTargets.MakeTarget(
+        stage, child, gizmoTargets.CHANNELS_POSE, writer)
+    _Check(target is not None, "the child is editable: %s" % reason)
+    target.BeginDrag()
+    target.ApplyRotateChannel(2, 30.0)
+    target.RefreshDuringDrag()
+    during = Gf.Matrix4d(target.frames.posed)
+    target.Refresh()
+    _Check(Gf.IsClose(during, target.frames.posed, 1e-9),
+           "a drag of an ancestor's avar draws the moved parent frame")
+    writer.CommitToStage()
+
+    dial = first.CreateAttribute("avars:space", Sdf.ValueTypeNames.Double)
+    offered = second.CreateAttribute("avars:space",
+                                     Sdf.ValueTypeNames.Double)
+    offered.AddConnection(dial.GetPath())
+    switch = stage.DefinePrim("/Asset/Rig/Switch", "RigExecSpaceSwitch")
+    switch.CreateRelationship("rigExec:target").SetTargets([child.GetPath()])
+    for read in (dial, offered):
+        switch.CreateRelationship("rigExec:activeSpaceAttribute").SetTargets(
+            [read.GetPath()])
+        spaceMatch.Forget()
+        for asked in (dial, offered):
+            _Check(spaceMatch.SwitchTarget(stage, asked.GetPath())
+                   == child.GetPath(),
+                   "a switch on %s is found from %s"
+                   % (read.GetPath(), asked.GetPath()))
+    spaceMatch.Forget()
+
+
 def main():
     _RegisterSchema()
     groups = [
         ("group transform delta", TestGroupTransformDelta),
         ("writer authors a time sample", TestWriterAuthorsTimeSample),
         ("proxy avars", TestProxyAvars),
+        ("proxy avars in a selection", TestProxySelections),
     ]
     for name, fn in groups:
         fn()
