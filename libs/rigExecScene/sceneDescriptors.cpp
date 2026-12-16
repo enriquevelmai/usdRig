@@ -331,6 +331,9 @@ RigExecCaptureSceneDescriptors(const RigExecSceneAccess &source,
     // so every row is appended where it belongs. Only the prim's own facts
     // are read here, which a USD stage answers on any thread.
     const SdfPathVector prims = source.Prims(SdfPath::AbsoluteRootPath());
+    // The first look at the mover registry loads the op plugins: here, not on
+    // a worker.
+    RigExecMoverHandlers();
     const bool parallel = usd && RigExecParallelEvaluationEnabled();
     std::vector<PrimCapture> captures(prims.size());
     ForEachIndex(prims.size(), parallel, [&](size_t i) {

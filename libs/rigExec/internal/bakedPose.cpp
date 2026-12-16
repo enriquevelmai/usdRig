@@ -1969,7 +1969,7 @@ BindPoseVersions(RigExecBakedProgramImpl *program)
     std::unordered_map<SdfPath, std::unordered_set<size_t>, SdfPath::Hash>
         readerWalks;
     const auto walksRead = [&](const SdfPath &reader) -> const auto & {
-        const auto entry = readerWalks.emplace(reader, 0);
+        const auto entry = readerWalks.try_emplace(reader);
         if (entry.second) {
             const auto dependencies = B.poseDependencyPaths.find(reader);
             if (dependencies != B.poseDependencyPaths.end())
