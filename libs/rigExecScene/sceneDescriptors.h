@@ -93,12 +93,5 @@ bool RigExecCaptureSceneDescriptors(const RigExecSceneAccess &scene,
                                     const std::vector<UsdTimeCode> &identities,
                                     RigExecSceneDescriptors *result,
                                     std::string *error = nullptr);
-
-/// Copy every detached fact while selecting only exact captured identities.
-/// Missing identities or incomplete input rows fail without changing output.
-bool RigExecSelectSceneDescriptorIdentities(
-    const RigExecSceneDescriptors &scene,
-    const std::vector<UsdTimeCode> &identities, RigExecSceneDescriptors *result,
-    std::string *error = nullptr);
 } // namespace rigExec
 #endif

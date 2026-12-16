@@ -492,7 +492,7 @@ RigExecRigEvaluator::_CompileDiscoverProviders(_CompileAttempt &attempt)
     {
         RIGEXEC_PROFILE_SCOPE_CAT(
             _profiler, "Compile.Providers.PoseInterpolators", "compile");
-        compileScene = std::make_unique<RigExecSceneDescriptors>();
+        compileScene = std::make_shared<RigExecSceneDescriptors>();
         const uint64_t before = GetStageEditSerial();
         std::string interpolatorError;
         SdfPath interpolatorOperation;

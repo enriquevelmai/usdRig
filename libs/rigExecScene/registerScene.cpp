@@ -20,7 +20,6 @@ CaptureStage(const UsdStageRefPtr &stage, const SdfPath &rigRoot,
 }
 
 const RigExecSceneHooks hooks = {&CaptureStage,
-                                 &RigExecSelectSceneDescriptorIdentities,
                                  &RigExecTranslateScenePoseInterpolator,
                                  &RigExecTranslateSceneSpaceSwitch,
                                  &RigExecTranslateSceneGeometry,

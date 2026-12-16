@@ -104,7 +104,7 @@ RigExecRigEvaluator::_CompileSpaceSwitches(_CompileAttempt &attempt)
             if (!defaultCapture || !compileSceneReusable ||
                 compileSceneStage != UsdStageWeakPtr(_stage) ||
                 compileSceneSerial != GetStageEditSerial()) {
-                compileScene = std::make_unique<RigExecSceneDescriptors>();
+                compileScene = std::make_shared<RigExecSceneDescriptors>();
                 const uint64_t before = GetStageEditSerial();
                 std::string error;
                 if (!RigExecDispatchCaptureSceneDescriptors(
@@ -652,7 +652,7 @@ RigExecRigEvaluator::_CompileCommit(_CompileAttempt &attempt)
                          _stageEditSerial != compileSerial);
     // Compile the complete native domain graph for this compiled rig.
     _RebuildBakedProgram(std::move(retiringBakedProgram),
-                         compileSceneReusable ? compileScene.get() : nullptr,
+                         compileSceneReusable ? compileScene : nullptr,
                          compileSceneStage, compileSceneSerial);
     _restEditedProviders.clear();
     {

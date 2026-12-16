@@ -486,38 +486,4 @@ RigExecCaptureSceneDescriptors(const RigExecSceneAccess &source,
     *output = std::move(scene);
     return true;
 }
-bool
-RigExecSelectSceneDescriptorIdentities(
-    const RigExecSceneDescriptors &source,
-    const std::vector<UsdTimeCode> &identities, RigExecSceneDescriptors *output,
-    std::string *error)
-{
-    if (!output || identities.empty())
-        return Fail(
-            error,
-            "scene identity selection needs an output and exact identities");
-    std::vector<size_t> selected;
-    for (const UsdTimeCode time : identities) {
-        const auto found =
-            std::find(source.identities.begin(), source.identities.end(), time);
-        if (found == source.identities.end())
-            return Fail(error, "scene capture identity unavailable");
-        selected.push_back(size_t(found - source.identities.begin()));
-    }
-    for (const auto &[path, attr] : source.attributes)
-        if (attr.inputs.size() != source.identities.size())
-            return Fail(error, "incomplete captured scene inputs: " +
-                                   path.GetString());
-    RigExecSceneDescriptors result = source;
-    result.identities = identities;
-    for (auto &[path, attr] : result.attributes) {
-        const auto &inputs = source.attributes.at(path).inputs;
-        attr.inputs.clear();
-        attr.inputs.reserve(selected.size());
-        for (size_t identity : selected)
-            attr.inputs.push_back(inputs[identity]);
-    }
-    *output = std::move(result);
-    return true;
-}
 } // namespace rigExec
