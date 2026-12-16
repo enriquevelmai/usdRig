@@ -19,6 +19,7 @@ from pxr import Gf, Plug, Sdf, Usd, UsdGeom  # noqa: E402
 
 import gizmoFrames  # noqa: E402
 import gizmoTargets  # noqa: E402
+import ikfkMatch  # noqa: E402
 import rigExecUndo  # noqa: E402
 import spaceMatch  # noqa: E402
 
@@ -215,6 +216,21 @@ def TestProxySelections():
            "a drag of an ancestor's avar draws the moved parent frame")
     writer.CommitToStage()
 
+    rz, childRz = source, child.GetAttribute("avars:rz")
+    childRz.ClearConnections()
+    rz.AddConnection(childRz.GetPath())
+    target, reason = gizmoTargets.MakeTarget(
+        stage, child, gizmoTargets.CHANNELS_POSE, writer)
+    _Check(target is not None, "the source is editable: %s" % reason)
+    target.BeginDrag()
+    target.ApplyRotateChannel(2, 55.0)
+    target.RefreshDuringDrag()
+    during = Gf.Matrix4d(target.frames.posed)
+    target.Refresh()
+    _Check(Gf.IsClose(during, target.frames.posed, 1e-9),
+           "and so does a drag of an avar an ancestor reads")
+    writer.CommitToStage()
+
     dial = first.CreateAttribute("avars:space", Sdf.ValueTypeNames.Double)
     offered = second.CreateAttribute("avars:space",
                                      Sdf.ValueTypeNames.Double)
@@ -230,7 +246,39 @@ def TestProxySelections():
                    == child.GetPath(),
                    "a switch on %s is found from %s"
                    % (read.GetPath(), asked.GetPath()))
+
+    # Two switches of one value: each is found from its own dial, and a
+    # switch keeps both controls where they are.
+    other = stage.DefinePrim("/Asset/Rig/Other", "RigExecSpaceSwitch")
+    other.CreateRelationship("rigExec:target").SetTargets([second.GetPath()])
+    other.CreateRelationship("rigExec:activeSpaceAttribute").SetTargets(
+        [dial.GetPath()])
     spaceMatch.Forget()
+    published = {
+        child.GetPath(): [0.0] * 6 + [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        second.GetPath(): [0.0] * 6 + [7.0, 8.0, 9.0, 10.0, 11.0, 12.0]}
+    for asked, control in ((offered, child), (dial, second)):
+        _Check(spaceMatch.SwitchTarget(stage, asked.GetPath())
+               == control.GetPath(),
+               "%s is the dial of %s" % (asked.GetPath(), control.GetPath()))
+        plan = spaceMatch.Plan(
+            stage, control.GetPath(), asked.GetPath(), 1.0, time,
+            read=lambda path: published.get(path.GetPrimPath()))
+        _Check(plan.get(child.GetPath().AppendProperty("avars:tx")) == 1.0
+               and plan.get(second.GetPath().AppendProperty("avars:tx"))
+               == 7.0,
+               "switching %s matches both controls" % asked.GetPath())
+    spaceMatch.Forget()
+
+    class Limb(object):
+        def __init__(self, switchPath):
+            self.switchPath = switchPath
+
+    limbs = [Limb(dial.GetPath()), Limb(offered.GetPath()),
+             Limb(second.GetAttribute("avars:rx").GetPath())]
+    _Check(ikfkMatch.LimbsOnSwitches(stage, limbs, [offered.GetPath()])
+           == [limbs[1], limbs[0]],
+           "every limb of one source switches, the asked one first")
 
 
 def main():

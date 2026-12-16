@@ -1249,7 +1249,8 @@ class PickerPanel(QtWidgets.QDialog):
             attr = prim.GetAttribute(target["attr"]) if prim else None
             if not attr or not attr.IsValid():
                 continue
-            if str(gizmoTargets.WrittenPath(stage, attr.GetPath())) in pending:
+            if pending and str(gizmoTargets.WrittenPath(
+                    stage, attr.GetPath())) in pending:
                 continue
             label = button.label_for(attr.Get(frame))
             if label and label != button.value:
@@ -1307,8 +1308,8 @@ class PickerPanel(QtWidgets.QDialog):
                 return
             self._WriteSwitch(button, chosen)
             return
-        limb = self._LimbForSwitch(target)
-        if limb is not None and self._MatchedSwitch(button, target, limb):
+        limbs = self._LimbsForSwitch(target)
+        if limbs and self._MatchedSwitch(button, target, limbs):
             return
         prim = stage.GetPrimAtPath(Sdf.Path(target["path"]))
         if not prim or not prim.IsValid():
@@ -1324,26 +1325,22 @@ class PickerPanel(QtWidgets.QDialog):
 
     # -- IK/FK: match, then switch ----------------------------------------
 
-    def _LimbForSwitch(self, target):
-        """The limb whose IK/FK switch this button drives, or None."""
+    def _LimbsForSwitch(self, target):
+        """The limbs this button's IK/FK switch drives, its own first."""
         stage = self._stage()
         if stage is None or not target:
-            return None
+            return []
         try:
-            path = gizmoTargets.WrittenPath(
-                stage, Sdf.Path(target["path"]).AppendProperty(target["attr"]))
+            path = Sdf.Path(target["path"]).AppendProperty(target["attr"])
         except Exception:
-            return None
+            return []
         if getattr(self, "_limbStage", None) is not stage:
             self._limbStage = stage
             self._limbs = ikfkMatch.FindLimbs(stage)
-        for limb in self._limbs:
-            if gizmoTargets.WrittenPath(stage, limb.switchPath) == path:
-                return limb
-        return None
+        return ikfkMatch.LimbsOnSwitches(stage, self._limbs, [path])
 
-    def _MatchedSwitch(self, button, target, limb):
-        """Switch a limb to its other half without moving it: the half
+    def _MatchedSwitch(self, button, target, limbs):
+        """Switch limbs to their other half without moving them: the half
         taking over gets the values its rig published for the joints
         (ikfkMatch.Plan), and both land as one edit and one undo entry.
         False when there were none to read, so the caller falls back to a
@@ -1351,7 +1348,7 @@ class PickerPanel(QtWidgets.QDialog):
         stage = self._stage()
         try:
             time = self._Frame()
-            values, done = ikfkMatch.PlanSwitch(stage, [limb], time)
+            values, done = ikfkMatch.PlanSwitch(stage, limbs, time)
             if values:
                 self._PreviewThenCommit(values, ikfkMatch.SwitchLabel(done),
                                         time, self._WriteMode())
@@ -1361,7 +1358,8 @@ class PickerPanel(QtWidgets.QDialog):
             return False
         if not done:
             return False
-        _, toIk, channels = done[0]
+        limb, toIk, _ = done[0]
+        channels = sum(count for _, _, count in done)
         value = limb.ikValue if toIk else limb.fkValue
         labels = target.get("enum") or []
         if labels:

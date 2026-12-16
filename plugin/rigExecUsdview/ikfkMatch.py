@@ -547,6 +547,17 @@ def PlanSwitch(stage, limbs, time, read=None):
     return values, done
 
 
+def LimbsOnSwitches(stage, limbs, paths):
+    """The limbs of `limbs` that one of the switch attributes `paths` moves:
+    the ones reading it, then the ones sharing a proxy avar's source with
+    it, which the same write switches."""
+    paths = [Sdf.Path(str(path)) for path in paths]
+    written = set(gizmoTargets.WrittenPath(stage, path) for path in paths)
+    found = [limb for limb in limbs
+             if gizmoTargets.WrittenPath(stage, limb.switchPath) in written]
+    return sorted(found, key=lambda limb: limb.switchPath not in paths)
+
+
 def SwitchLabel(done):
     """The undo label for PlanSwitch's `done`."""
     return "Switch %s" % ", ".join(

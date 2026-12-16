@@ -523,7 +523,7 @@ class _RigTarget(Target):
         Target.__init__(self, stage, prim, writer)
         # A SolverPosedCache, or None to walk the rig on every Refresh.
         self._solverPosed = solverPosed
-        self._writesOtherPrims = False
+        self._movesParentFrame = False
         self.frames = None
         # `frameCache` is used for THIS walk and then dropped: it belongs
         # to whoever is building targets right now (MakeGroupTarget
@@ -540,9 +540,19 @@ class _RigTarget(Target):
 
     def BeginDrag(self, frameCache=None):
         super().BeginDrag(frameCache)
-        self._writesOtherPrims = any(
-            path.GetPrimPath() != self.prim.GetPath()
-            for path in self.AttributePaths())
+        written = set(self.AttributePaths())
+        self._movesParentFrame = any(
+            path.GetPrimPath() != self.prim.GetPath() for path in written)
+        # The other way round: an ancestor's avar that reads one of these.
+        parent = self.prim.GetParent()
+        while parent and not self._movesParentFrame:
+            if IsRigXformable(parent):
+                self._movesParentFrame = any(
+                    _Written(attr).GetPath() in written
+                    for attr in map(parent.GetAttribute,
+                                    AVAR_T + AVAR_R + AVAR_S + (AVAR_RSPIN,))
+                    if attr)
+            parent = parent.GetParent()
 
     def RefreshDuringDrag(self):
         """
@@ -562,12 +572,12 @@ class _RigTarget(Target):
 
         Anything that breaks that argument takes the full Refresh: a frame
         the rig published (a solver-posed control, whose pose is not its
-        avars), a refused target, no frames yet, or a proxy avar, whose
-        source can be a channel of an ancestor.
+        avars), a refused target, no frames yet, or a proxy avar
+        that ties one of these channels to an ancestor's.
         """
         frames = self.frames
         if (frames is None or frames.rigRoot is None or frames.published or
-                frames.reason or self._writesOtherPrims):
+                frames.reason or self._movesParentFrame):
             self.Refresh()
             return
         context = _Context(None, self.time, self.prim)
