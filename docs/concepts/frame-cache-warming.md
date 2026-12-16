@@ -58,8 +58,12 @@ the stage's playback rate and frame step. Deactivation restores usdview's timer.
   long session of edits stays under the cap too.
   A range longer than the cap holds warms the frames nearest the playhead
   and no farther; `RIGEXEC_FRAME_CACHE_MB` moves the cap.
-- **CPU:** two background workers at below-normal priority. They run hot
-  while the UI is idle and yield while it is busy.
+- **CPU:** background workers at below-normal priority: two, or four on a
+  machine with 16 or more hardware threads. They run hot while the UI is idle
+  and yield while it is busy.
+- **Memory, per worker:** each worker that has run a job for a rig keeps its
+  own copy of the rig's evaluated state, outside the cache's cap: about 1 GB
+  on the heaviest character measured.
 - **One short burst per edit:** sampling the ±8 neighborhood's inputs at
   enqueue costs about 1.2 ms on the heaviest measured rig, then the pool
   drains it in about 25 ms.

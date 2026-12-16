@@ -5220,7 +5220,7 @@ TestClearWhileWarmingKeepsCacheEmpty()
     }
     const RigExecFrameGeneration gen = registry->CurrentFrameGeneration(rig);
 
-    // A gated burst: both pool workers block running while the rest of the
+    // A gated burst: the pool workers block running while the rest of the
     // burst queues behind them.
     _PublishGate gate;
     const size_t enqueued = registry->OnEditCommitted(_GatedKernel(&gate));

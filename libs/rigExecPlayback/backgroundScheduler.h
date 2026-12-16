@@ -450,8 +450,8 @@ public:
     /// Starts \p workerCount below-normal workers (clamped to
     /// [0, kRigExecBackgroundSchedulerMaxWorkers]). Zero runs no threads:
     /// the manual mode, where queued jobs wait for RunNextQueuedForTesting /
-    /// DrainQueueForTesting on the calling thread. Production uses the
-    /// default.
+    /// DrainQueueForTesting on the calling thread. The imaging registry
+    /// picks the count by the machine's threads.
     /// \p clock stamps the queue events (queue waits, run times, and the
     /// sampling budget's millisecond stop). An empty clock reads the profiler
     /// steady clock.
