@@ -9,8 +9,10 @@ Usage: python bin/_stale_build.py <checkout> <build dir>
 import os
 import sys
 
-_SOURCES = (".cpp", ".h", ".hpp", ".glsl", ".usda", ".fbs", ".cmake", ".txt")
-_LIBRARIES = (".dll", ".so", ".dylib")
+_SOURCES = (".cpp", ".h", ".hpp", ".glsl", ".usda", ".fbs", ".cmake")
+_LIBRARIES = (".dll", ".so", ".dylib", ".pyd")
+# Where the build puts libraries: its root, and usdNoodles' extensions.
+_LIBRARY_FOLDERS = ("", os.path.join("python", "UsdNoodles", "native"))
 
 
 def _newest(entries):
@@ -49,7 +51,11 @@ def stale_source(checkout, build):
     "" when there is no built library to compare with."""
     if not os.path.isdir(build):
         return ""
-    built, _ = _newest(_files(build, _LIBRARIES, False))
+    built, _ = _newest(
+        library
+        for folder in _LIBRARY_FOLDERS
+        for library in _files(os.path.join(build, folder), _LIBRARIES, False)
+    )
     if not built:
         return ""
     sources = list(_files(checkout, ("CMakeLists.txt",), False))

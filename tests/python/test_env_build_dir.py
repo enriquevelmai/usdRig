@@ -324,6 +324,12 @@ def _TestStale():
             _Check(_stale_build.stale_source(rig, build) == newer,
                    "stale: %s is newer" % path)
             os.utime(newer, (100, 100))
+        noodles = Write("plugin/usdNoodles/native/core/core.cpp", 300)
+        _Check(_stale_build.stale_source(rig, build) == noodles,
+               "stale: usdNoodles' C++ is newer")
+        Write("build/python/UsdNoodles/native/_noodlesCore.pyd", 400)
+        _Check(_stale_build.stale_source(rig, build) is None,
+               "stale: usdNoodles' extension was built after its C++")
         _Check(os.path.exists(source), "stale: the sources are only read")
 
         class _Gone:
