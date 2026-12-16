@@ -256,6 +256,12 @@ RigExecRetainedSourcesBytes(const RigExecRetainedFrameState &state)
     rowBytes(state.inputs.layoutSourcePaths);
     rowBytes(state.inputs.revisionLeaves);
     rowBytes(state.inputs.windowRings);
+    const RigExecStageFrameSeeds &seeds = state.inputs.stageSeeds;
+    for (const auto *frames : {&seeds.xformBase, &seeds.nativeBase,
+                               &seeds.deltaBase, &seeds.intervening}) {
+        total += frames->size() * sizeof(GfMatrix4d);
+    }
+    total += seeds.nativeOk.size() + seeds.deltaOk.size();
     return total;
 }
 
@@ -451,12 +457,13 @@ RigExecCanReuseRetainedPose(const RigExecOutputAffectedIndex &index,
                             const RigExecFrameInputs &requested,
                             const std::vector<RigExecValueOverride> &overrides)
 {
-    // The external inputs the control digest folds have no control id the
-    // index routes, so any difference among them misses, like upstream.
+    // The external inputs and the stage frames the control digest folds have
+    // no control id the index routes, so any difference among them misses.
     if (index.Empty() || index.CompiledRigSignature() != requestCompiledRig ||
         cached.compiledRigSignature != requestCompiledRig ||
         cached.clusterCount != index.ClusterCount() ||
         !RigExecSameUpstream(cached.inputs.upstream, requested.upstream) ||
+        cached.inputs.stageSeeds != requested.stageSeeds ||
         !_SameVaryingRevisionLeaves(cached.inputs, requested)) {
         return false;
     }
@@ -556,9 +563,8 @@ RigExecCaptureRetainedState(RigExecFrameInputs inputs,
         state.sharesStatics = true;
     }
     // What only the worker reads: reuse compares the samples, the layouts,
-    // the rings and the external inputs the digest folds.
+    // the rings, the stage frames and the external inputs the digest folds.
     state.inputs.derivedLeaves = {};
-    state.inputs.stageSeeds = RigExecStageFrameSeeds();
     state.inputs.overrides = {};
     state.inputs.overridePaths = {};
     std::vector<std::vector<VtValue>> compared;

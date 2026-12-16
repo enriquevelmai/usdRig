@@ -676,7 +676,7 @@ TestRetainedFrameKeepsWhatReuseCompares()
     auto retained = std::make_shared<RigExecRetainedFrameState>(
         RigExecCaptureRetainedState(inputs, {}, 7, index.ClusterCount(), 0));
     CHECK(retained->inputs.derivedLeaves.empty());
-    CHECK(retained->inputs.stageSeeds.xformBase.empty());
+    CHECK(retained->RetainedBytes() > 100 * sizeof(GfMatrix4d));
     CHECK(retained->inputs.revisionLeaves.size() == 2 &&
           retained->inputs.revisionLeaves[0].empty() &&
           retained->inputs.revisionLeaves[1][0].IsEmpty());
@@ -707,6 +707,36 @@ TestRetainedFrameKeepsWhatReuseCompares()
     moved = inputs;
     moved.windowRings[0][0] = nullptr;
     CHECK(!RigExecCanReuseRetainedPose(index, *retained, 7, moved, {}));
+    // A prim outside the rig that a constraint reads was moved: no control
+    // changed, and the pose did.
+    moved = inputs;
+    moved.stageSeeds.xformBase[3].SetTranslate(GfVec3d(1, 0, 0));
+    CHECK(RigExecChangedControls(*retained, moved, {}).empty());
+    CHECK(!RigExecCanReuseRetainedPose(index, *retained, 7, moved, {}));
+}
+
+// A buffer one frame lists many times counts once against the cap, as it is
+// charged once.
+void
+TestOneBufferListedTwiceFitsOnce()
+{
+    const VtVec3fArray layout(1000, GfVec3f(1.0f));
+    const size_t layoutBytes = 1000 * sizeof(GfVec3f);
+    RigExecFrameInputs inputs;
+    inputs.layoutLeaves = {{VtValue(layout), VtValue(layout), VtValue(layout)}};
+    auto retained = std::make_shared<RigExecRetainedFrameState>(
+        RigExecCaptureRetainedState(std::move(inputs), {}, 7, 3, 0));
+    const RigExecSharedFrame pose =
+        rigExecTest::ShareHandPose(MakePose(1.0, 4));
+    const size_t needed =
+        RigExecFrameBytes(*pose) + retained->RetainedBytes() + layoutBytes;
+    for (const size_t cap : {needed, needed - 1}) {
+        RigExecFrameCache cache;
+        cache.SetByteCap(cap);
+        CHECK(cache.Publish({7, 1}, RigExecTicksOfTimeCodes(1), pose,
+                            retained->RetainedCost(),
+                            retained) == (cap == needed));
+    }
 }
 
 // A frame whose vector lists its static marks keeps and is charged for its
@@ -1683,6 +1713,7 @@ main()
     TestRetainedBytesUnchangedByTheOrder();
     TestRetainedBytesShareTheStaticTable();
     TestRetainedFrameKeepsWhatReuseCompares();
+    TestOneBufferListedTwiceFitsOnce();
     TestRetainedFrameSharesItsConstants();
     TestSharedTablesChargeOnceWhileHeld();
     // The shared cone table.

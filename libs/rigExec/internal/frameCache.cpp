@@ -38,6 +38,7 @@
 #include <type_traits>
 #include <typeinfo>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -1373,12 +1374,20 @@ RigExecFrameCache::Publish(const RigExecFrameCacheKey &key, RigExecTicks time,
         return false;
     }
     const size_t bytes = RigExecFrameBytes(*frame) + cost.bytes;
+    // Each shared buffer once, as _Charge counts it, however many of the
+    // frame's tables list it.
     size_t withTables = bytes;
+    std::unordered_set<const void *> counted;
+    const auto count = [&](const RigExecSharedBytes &shared) {
+        if (counted.insert(shared.data).second) {
+            withTables += shared.bytes;
+        }
+    };
     for (const RigExecSharedTable &table : cost.tables) {
-        withTables += table.own.bytes;
+        count(table.own);
         if (table.arrays) {
             for (const RigExecSharedBytes &array : *table.arrays) {
-                withTables += array.bytes;
+                count(array);
             }
         }
     }
