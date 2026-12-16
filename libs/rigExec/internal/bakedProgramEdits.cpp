@@ -957,12 +957,13 @@ _DryRunAvarPatches(const RigExecBakedProgramImpl &B,
     return true;
 }
 
-// The two halves of a mixed notice, decided without writing anything.
+// The patches of a notice that names patchable avars beside other edits,
+// none of which the bake captured. Writes nothing.
 bool
-_DryRunMixedEdits(const RigExecBakedProgramImpl &B,
-                  const UsdNotice::ObjectsChanged &notice,
-                  std::vector<_AvarPatch> *patches, std::set<SdfPath> *taken,
-                  std::vector<SdfPath> *read)
+_DryRunAvarsBesideOthers(const RigExecBakedProgramImpl &B,
+                         const UsdNotice::ObjectsChanged &notice,
+                         std::vector<_AvarPatch> *patches,
+                         std::set<SdfPath> *taken)
 {
     bool any = false;
     for (const SdfPath &path : notice.GetResyncedPaths())
@@ -970,8 +971,35 @@ _DryRunMixedEdits(const RigExecBakedProgramImpl &B,
     for (const SdfPath &path : notice.GetChangedInfoOnlyPaths())
         any = any || B.patchableAvars.count(path) > 0;
     return any && _DryRunAvarPatches(B, notice, patches, taken) &&
-           !_IsInvalidatedBy(B, notice, taken) &&
+           !_IsInvalidatedBy(B, notice, taken);
+}
+
+// The two halves of a mixed notice, decided without writing anything.
+bool
+_DryRunMixedEdits(const RigExecBakedProgramImpl &B,
+                  const UsdNotice::ObjectsChanged &notice,
+                  std::vector<_AvarPatch> *patches, std::set<SdfPath> *taken,
+                  std::vector<SdfPath> *read)
+{
+    return _DryRunAvarsBesideOthers(B, notice, patches, taken) &&
            _RouteValueEdits(B, notice, nullptr, read, nullptr, taken);
+}
+
+// Writes decided patches, and has every other leaf whose read reaches a
+// patched avar (a shader dial, a mover input connected to it) re-read it.
+void
+_ApplyAvarPatches(RigExecBakedProgramImpl *B,
+                  const std::vector<_AvarPatch> &patches)
+{
+    for (const _AvarPatch &patch : patches) {
+        RigExecProgramAvarPatch(B, patch.binding, patch.value, patch.animated);
+        const auto found = B->leafByPath.find(patch.path);
+        if (found != B->leafByPath.end()) {
+            for (const uint32_t id : found->second) {
+                RigExecBakedMarkLeaf(B, id);
+            }
+        }
+    }
 }
 
 } // namespace
@@ -1003,17 +1031,7 @@ RigExecBakedProgram::ApplyAvarValueEdits(
     if (!_DryRunAvarPatches(B, notice, &patches)) {
         return false;
     }
-    for (const _AvarPatch &patch : patches) {
-        RigExecProgramAvarPatch(&B, patch.binding, patch.value, patch.animated);
-        // Every other leaf whose read reaches the avar (a shader dial, a
-        // mover input connected to it) re-reads it too.
-        const auto found = B.leafByPath.find(patch.path);
-        if (found != B.leafByPath.end()) {
-            for (const uint32_t id : found->second) {
-                RigExecBakedMarkLeaf(&B, id);
-            }
-        }
-    }
+    _ApplyAvarPatches(&B, patches);
     return true;
 }
 
@@ -1045,15 +1063,28 @@ RigExecBakedProgram::ApplyMixedValueEdits(
         !_ApplyValueEdits(B, notice, &taken)) {
         return false;
     }
-    for (const _AvarPatch &patch : patches) {
-        RigExecProgramAvarPatch(&B, patch.binding, patch.value, patch.animated);
-        const auto found = B.leafByPath.find(patch.path);
-        if (found != B.leafByPath.end()) {
-            for (const uint32_t id : found->second) {
-                RigExecBakedMarkLeaf(&B, id);
-            }
-        }
+    _ApplyAvarPatches(&B, patches);
+    return true;
+}
+
+bool
+RigExecBakedProgram::DryRunAvarValuesBesideOthers(
+    const UsdNotice::ObjectsChanged &notice) const
+{
+    std::set<SdfPath> taken;
+    return _DryRunAvarsBesideOthers(*_impl, notice, nullptr, &taken);
+}
+
+bool
+RigExecBakedProgram::ApplyAvarValuesBesideOthers(
+    const UsdNotice::ObjectsChanged &notice)
+{
+    std::vector<_AvarPatch> patches;
+    std::set<SdfPath> taken;
+    if (!_DryRunAvarsBesideOthers(*_impl, notice, &patches, &taken)) {
+        return false;
     }
+    _ApplyAvarPatches(_impl.get(), patches);
     return true;
 }
 

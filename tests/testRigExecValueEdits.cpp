@@ -25,6 +25,10 @@
 #include "pxr/base/tf/pathUtils.h"
 #include "pxr/base/gf/vec3f.h"
 #include "pxr/base/vt/array.h"
+#include "pxr/usd/sdf/changeBlock.h"
+#include "pxr/usd/sdf/layer.h"
+#include "pxr/usd/sdf/primSpec.h"
+#include "pxr/usd/sdf/propertySpec.h"
 #include "pxr/usd/sdf/types.h"
 #include "pxr/usd/usd/attribute.h"
 #include "pxr/usd/usd/editContext.h"
@@ -756,6 +760,69 @@ TestAConnectedChainSourceIsReported(const std::string &examplesDir)
                   evaluator.Evaluate(time));
 }
 
+// A stored pose applied in one change: the session layer's first value for a
+// standard channel the bake captured, and for a property the router cannot
+// place because a connection reads it and its spec is new. Each alone stands
+// without a rebuild, so both at once do too, with one whole run.
+void
+TestAFirstPoseOnTwoKindsOfChannelBumpsTheStamp(const std::string &examplesDir)
+{
+    const SdfPath rootCtl("/PropMathAsset/Rig/Controls/RootCtl");
+    const SdfPath maxGain = kSettings.AppendProperty(TfToken("maxGain"));
+    const auto channel = [rootCtl](const UsdStageRefPtr &stage) {
+        UsdEditContext session(stage, stage->GetSessionLayer());
+        CHECK(Attr(stage, rootCtl, "avars:tx").Set(0.5));
+    };
+    const auto source = [maxGain](const UsdStageRefPtr &stage) {
+        UsdEditContext session(stage, stage->GetSessionLayer());
+        // One notice for the new spec and its value.
+        SdfChangeBlock block;
+        CHECK(stage->GetAttributeAtPath(maxGain).Set(0.25f));
+    };
+    Case c;
+    c.stagePath = examplesDir + "/09_PropertyMathMovers.usda";
+    c.rig = kPropMathRig;
+    c.time = 1001.0;
+    c.setup = ConnectClampToSettings;
+    c.name = "first value of a channel";
+    c.edit = channel;
+    c.expect = RigExecNoticeDisposition::Patched;
+    RunCase(c);
+    c.expect = RigExecNoticeDisposition::StampBumped;
+    c.expectCone = false;
+    c.expectWhole = true;
+    c.name = "first value of a connected source";
+    c.edit = source;
+    RunCase(c);
+    c.name = "first values of both";
+    c.edit = [channel, source](const UsdStageRefPtr &stage) {
+        SdfChangeBlock block;
+        channel(stage);
+        source(stage);
+    };
+    RunCase(c);
+    // The undo of it: both specs go away in one change.
+    c.name = "both cleared";
+    c.setup = [channel, source](const UsdStageRefPtr &stage) {
+        ConnectClampToSettings(stage);
+        channel(stage);
+        source(stage);
+    };
+    c.edit = [rootCtl, maxGain](const UsdStageRefPtr &stage) {
+        const SdfLayerHandle session = stage->GetSessionLayer();
+        SdfChangeBlock block;
+        for (const SdfPath &path :
+             {rootCtl.AppendProperty(TfToken("avars:tx")), maxGain}) {
+            const SdfPrimSpecHandle prim =
+                session->GetPrimAtPath(path.GetPrimPath());
+            CHECK(prim);
+            if (prim)
+                prim->RemoveProperty(session->GetPropertyAtPath(path));
+        }
+    };
+    RunCase(c);
+}
+
 } // namespace
 
 int
@@ -790,6 +857,7 @@ main(int argc, char **argv)
         TestANamedInputNoStepDeclaresBumpsTheStamp(examplesDir);
         TestAConnectedChainSourceIsReported(examplesDir);
         TestAKeyedRestSampleReachesItsSolver(examplesDir);
+        TestAFirstPoseOnTwoKindsOfChannelBumpsTheStamp(examplesDir);
 
     } catch (const std::exception &error) {
         std::printf("FAIL: threw: %s\n", error.what());

@@ -206,6 +206,11 @@ RigExecRigEvaluator::ClassifyNoticeDisposition(
         }
         return RigExecNoticeDisposition::Edited;
     }
+    // Avar values in the rebuild index beside edits nothing captured: the
+    // values are patched and the rest owes one whole run, not a rebuild.
+    if (_bakedProgram->DryRunAvarValuesBesideOthers(notice)) {
+        return RigExecNoticeDisposition::StampBumped;
+    }
     if (_bakedProgram->IsInvalidatedBy(notice)) {
         return RigExecNoticeDisposition::Stale;
     }
@@ -839,7 +844,9 @@ RigExecRigEvaluator::_OnObjectsChanged(const UsdNotice::ObjectsChanged &notice,
             // about its structure and may be wrong about any value it cached
             // from the last frame. Saying so here is what makes the next
             // generation run everything once; the program compares its own
-            // sources by value from then on.
+            // sources by value from then on. Avars the bake captured and the
+            // notice also moved take their new values here.
+            _bakedProgram->ApplyAvarValuesBesideOthers(notice);
             _bakedProgram->BumpProgramStamp();
         }
     }

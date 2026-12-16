@@ -390,6 +390,18 @@ public:
     bool DryRunMixedValueEdits(const UsdNotice::ObjectsChanged &notice,
                                std::vector<SdfPath> *paths) const;
 
+    /// Patches the avars \p notice gives a value (ApplyAvarValueEdits) when
+    /// the rest of it, the avars set aside, does not invalidate the program
+    /// but holds something the router cannot place -- a stored pose gives a
+    /// first value to a standard channel and to a custom one in one change.
+    /// The caller still owes the rest a stamp bump. False, having changed
+    /// nothing, when the notice names no patchable avar.
+    bool ApplyAvarValuesBesideOthers(const UsdNotice::ObjectsChanged &notice);
+
+    /// The read-only half of ApplyAvarValuesBesideOthers.
+    bool
+    DryRunAvarValuesBesideOthers(const UsdNotice::ObjectsChanged &notice) const;
+
     /// Tells the program that a notice it was NOT invalidated by still
     /// reached the stage.
     ///
