@@ -1287,9 +1287,10 @@ struct RigExecBakedProgramImpl {
     /// id out of range, a sampled row that is not a SpaceLeaf read). Zero
     /// when the knob is off.
     size_t providerPruneViolations = 0;
-    /// Provider steps the last Build removed (0 with RIGEXEC_PROVIDER_PRUNE=0)
-    /// and the diagnostic roots it kept besides the routed inputs (which are
-    /// always kept): structurally invalid ops and provider cycle members.
+    /// Provider steps the last Build removed, those that repeated another
+    /// included (0 with RIGEXEC_PROVIDER_PRUNE=0), and the diagnostic roots it
+    /// kept besides the routed inputs (which are always kept): structurally
+    /// invalid ops and provider cycle members.
     size_t providerStepsPruned = 0, providerPruneRoots = 0;
     std::vector<RigExecValueId> providerRefreshTemplates;
     std::vector<size_t> providerRefreshTemplateOps;
@@ -2433,8 +2434,9 @@ bool RigExecBakedBindOwnPropertySpaces(RigExecBakedProgramImpl *program,
                                        std::string *error);
 /// Build, once every non-provider step and cross-domain read is declared and
 /// before the provider leaves are numbered: binds the routed inputs' reads,
-/// erases the refresh templates and, unless RIGEXEC_PROVIDER_PRUNE=0, drops
-/// every provider op, sampled row, external and frame input no consumer or
+/// erases the refresh templates and, unless RIGEXEC_PROVIDER_PRUNE=0, has the
+/// readers of ops and frame inputs that compute one value read the first of
+/// them, then drops every provider op, sampled row, external and frame input no consumer or
 /// diagnostic root reaches, renumbering the survivors densely in their
 /// order. False with \p error when a holder cannot be compacted.
 bool RigExecBakedPruneProviderProgram(RigExecBakedProgramImpl *program,
