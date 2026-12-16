@@ -1549,12 +1549,17 @@ class RigExecUsdviewContainer(PluginContainer):
         if imaging is None or not imaging.Has("SetShownGuides"):
             return
         dataModel = self._api.dataModel
+        # usdview closes a stage by setting None, and its selection still
+        # names prims that it would look up there.
+        if not dataModel.stage:
+            return
         controls = {prim.GetPath() for prim in dataModel.selection.getPrims()
-                    if prim.GetTypeName() == "RigExecControl"}
+                    if prim and prim.GetTypeName() == "RigExecControl"}
         if controls == self._shownGuides:
             return
+        if imaging.SetShownGuides(sorted(controls)) != 0:
+            return
         self._shownGuides = controls
-        imaging.SetShownGuides(sorted(controls))
         # usdview keeps the bounds it computed while a control was hidden,
         # and frames the selection from them.
         clearCaches = getattr(dataModel, "_clearCaches", None)

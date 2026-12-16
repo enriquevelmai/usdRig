@@ -1273,6 +1273,55 @@ def TestContainerPerSession():
     print("  ok: one RigExec container per session")
 
 
+def TestSelectedGuidesWithoutAStage():
+    """A closing stage shows no guides, and a refused set is sent again."""
+    import rigExecUsdview
+
+    stage = Usd.Stage.CreateInMemory()
+    control = stage.DefinePrim("/Rig/Control", "RigExecControl")
+    other = stage.DefinePrim("/Rig/Group", "Scope")
+
+    class _Selection(object):
+        def getPrims(self):
+            # As usdview's: the paths are looked up in the model's stage.
+            return [model.stage.GetPrimAtPath(p.GetPath())
+                    for p in (control, other)] + [Usd.Prim()]
+
+    class _Imaging(object):
+        result = 1
+        sent = []
+
+        def Has(self, name):
+            return name == "SetShownGuides"
+
+        def SetShownGuides(self, paths):
+            self.sent.append(paths)
+            return self.result
+
+    model = type("DataModel", (), {})()
+    model.stage = None
+    model.selection = _Selection()
+    imaging = _Imaging()
+    container = rigExecUsdview.RigExecUsdviewContainer.__new__(
+        rigExecUsdview.RigExecUsdviewContainer)
+    container._api = type("Api", (), {})()
+    container._api.dataModel = model
+    container._api.UpdateViewport = lambda: None
+    container._shownGuides = set()
+    container._ImagingForStage = lambda: imaging
+
+    container._ShowSelectedGuides()
+    _Check(imaging.sent == [], "no stage: nothing is looked up or sent")
+    model.stage = stage
+    container._ShowSelectedGuides()
+    imaging.result = 0
+    container._ShowSelectedGuides()
+    container._ShowSelectedGuides()
+    _Check(imaging.sent == [[control.GetPath()]] * 2,
+           "the selected control is sent until it is taken, then no more")
+    print("  ok: selected guides with no stage and after a refusal")
+
+
 def TestContainerEnsureAndRetire():
     import ikfkMatch
     import rigExecUsdview
@@ -1894,6 +1943,7 @@ def main():
     TestMemoScopePerStage()
     TestPanelInstanceView()
     TestContainerPerSession()
+    TestSelectedGuidesWithoutAStage()
     TestContainerEnsureAndRetire()
     TestContainerAdoptsReadyGizmo()
     TestAuxiliaryViewportRetirement()
