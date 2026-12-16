@@ -9,20 +9,15 @@ Usage: python bin/_stale_build.py <checkout> <build dir>
 import os
 import sys
 
-_SOURCES = (
-    ".cpp",
-    ".h",
-    ".hpp",
-    ".glsl",
-    ".usda",
-    ".fbs",
-    ".cmake",
-    "CMakeLists.txt",
-)
+_SCRIPTS = ("CMakeLists.txt", ".cmake")
+_SOURCES = (".cpp", ".h", ".hpp", ".glsl", ".usda", ".fbs")
 _LIBRARIES = (".dll", ".so", ".dylib", ".pyd")
 # usdNoodles is built into extensions of its own, in a folder of their own.
 _NOODLES = os.path.join("plugin", "usdNoodles", "native")
 _NOODLES_LIBRARIES = os.path.join("python", "UsdNoodles", "native")
+# What CMake writes each time it configures, for Ninja, Make and Visual
+# Studio: an edited build script need not relink any library.
+_CONFIGURED = ("build.ninja", "cmake.check_cache", "generate.stamp")
 
 
 def _newest(entries):
@@ -57,8 +52,9 @@ def _files(root, suffixes, recurse):
 
 
 def stale_source(checkout, build):
-    """The newest source that is newer than the libraries built from it, else
-    None; "" when there is no built library to compare with."""
+    """The newest source that is newer than the libraries built from it, or
+    build script newer than the last configure, else None; "" when there is
+    no built library to compare with."""
     if not os.path.isdir(build):
         return ""
     built, _ = _newest(_files(build, _LIBRARIES, False))
@@ -67,16 +63,24 @@ def stale_source(checkout, build):
     extensions = os.path.join(build, _NOODLES_LIBRARIES)
     noodles_built, _ = _newest(_files(extensions, _LIBRARIES, False))
     noodles = os.path.join(checkout, _NOODLES) + os.sep
-    sources = list(_files(checkout, ("CMakeLists.txt",), False))
-    for folder in ("libs", "plugin", "cmake"):
-        sources.extend(_files(os.path.join(checkout, folder), _SOURCES, True))
+    configured = built
+    for folder in (build, os.path.join(build, "CMakeFiles")):
+        configured = max(configured, _newest(_files(folder, _CONFIGURED, False))[0])
+    scripts = list(_files(checkout, _SCRIPTS, False))
     own, rest = [], []
-    for entry in sources:
-        # An edited build script need not relink the extensions.
-        mine = entry.path.startswith(noodles) and entry.name != "CMakeLists.txt"
-        (own if mine else rest).append(entry)
+    for folder in ("libs", "plugin", "cmake"):
+        found = _files(os.path.join(checkout, folder), _SCRIPTS + _SOURCES, True)
+        for entry in found:
+            if entry.name.endswith(_SCRIPTS):
+                scripts.append(entry)
+            else:
+                (own if entry.path.startswith(noodles) else rest).append(entry)
     stale = []
-    for group, library in ((rest, built), (own, noodles_built or built)):
+    for group, library in (
+        (rest, built),
+        (own, noodles_built or built),
+        (scripts, configured),
+    ):
         changed, path = _newest(group)
         if changed > library:
             stale.append((changed, path))

@@ -337,7 +337,14 @@ def _TestStale():
         script = Write("plugin/usdNoodles/native/CMakeLists.txt", 500)
         _Check(_stale_build.stale_source(rig, build) == script,
                "stale: usdNoodles' build script is newer")
-        os.utime(script, (100, 100))
+        Write("build/build.ninja", 600)
+        _Check(_stale_build.stale_source(rig, build) is None,
+               "stale: configured again after the build script changed")
+        os.utime(source, (550, 550))
+        _Check(_stale_build.stale_source(rig, build) == source,
+               "stale: configuring does not build a source")
+        for path in (source, script):
+            os.utime(path, (100, 100))
         _Check(os.path.exists(source), "stale: the sources are only read")
 
         class _Gone:
