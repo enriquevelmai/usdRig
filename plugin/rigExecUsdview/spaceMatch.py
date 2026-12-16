@@ -109,6 +109,7 @@ def Plan(stage, control, spaceAttr, value, time, read=None):
 def Apply(stage, plan, time, mode, undoStack=None, label="Switch space"):
     """Author `plan` as one edit and one undo entry, landing the way a drag
     does (`mode` is a gizmoTargets write mode: keyed in animation mode)."""
+    plan = gizmoTargets.WrittenValues(stage, plan)
     scope = None
     if undoStack is not None:
         import rigExecUndo

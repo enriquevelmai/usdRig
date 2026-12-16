@@ -1234,6 +1234,29 @@ def _Written(attr):
     return ProxySource(attr) or attr
 
 
+def WrittenValues(stage, values):
+    """`values` ({attribute path: value}) with each proxy avar's entry moved
+    to its source, the attribute a write and its undo belong to."""
+    written = {}
+    for path, value in values.items():
+        attr = stage.GetAttributeAtPath(Sdf.Path(str(path)))
+        written[_Written(attr).GetPath() if attr else path] = value
+    return written
+
+
+def _SharedAvars(prim, names):
+    """Two of `names` a drag would write to one source, or None."""
+    written = {}
+    for name in names:
+        attr = prim.GetAttribute(name)
+        if not attr:
+            continue
+        other = written.setdefault(_Written(attr).GetPath(), name)
+        if other != name:
+            return other, name
+    return None
+
+
 def _ConnectedAvar(prim, names):
     for name in names:
         attr = prim.GetAttribute(name)
@@ -1300,6 +1323,10 @@ def MakeTarget(stage, prim, channels, writer, solverPosed=None,
         if connected:
             return None, "%s.%s is connected; edit its source instead" % (
                 prim.GetName(), connected)
+        shared = _SharedAvars(prim, names)
+        if shared:
+            return None, ("%s.%s and %s share one source; edit it in the "
+                          "Avar Editor" % ((prim.GetName(),) + shared))
         if channels == CHANNELS_PIVOT:
             return RigPivotTarget(stage, prim, writer, solverPosed,
                                   frameCache), ""

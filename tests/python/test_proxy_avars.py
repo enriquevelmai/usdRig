@@ -145,6 +145,11 @@ def TestResolution():
         _Check(rigexec.proxy_source(attr) is None
                and rigexec.authoritative_avar(driven, name) == attr,
                "%s is not a proxy" % why)
+    joint = stage.GetPrimAtPath(_SEG2).GetAttribute("avars:rz")
+    joint.AddConnection(source.GetPath())
+    _Check(rigexec.proxy_source(joint) is None,
+           "a joint's avar a control drives is not a proxy")
+    joint.ClearConnections()
     _Check(rigexec.proxy_source(driven, "avars:none") is None
            and rigexec.proxy_source(Usd.Attribute()) is None,
            "nor is an attribute that is not there")

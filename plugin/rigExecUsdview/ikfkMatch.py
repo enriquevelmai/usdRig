@@ -562,6 +562,7 @@ def SwitchLimbs(stage, limbs, time, mode, undoStack=None, read=None):
     values, done = PlanSwitch(stage, limbs, time, read)
     if not values:
         return []
+    values = gizmoTargets.WrittenValues(stage, values)
     label = SwitchLabel(done)
     scope = None
     if undoStack is not None:

@@ -1486,7 +1486,7 @@ class PickerPanel(QtWidgets.QDialog):
         # planned against it.
         self._CommitPending()
         writer = gizmoTargets.Writer(stage, time, mode)
-        for path, value in values.items():
+        for path, value in gizmoTargets.WrittenValues(stage, values).items():
             attr = stage.GetAttributeAtPath(Sdf.Path(str(path)))
             if attr:
                 writer.Set(attr, value)

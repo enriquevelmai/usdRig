@@ -4,12 +4,11 @@ summary: One animated value shown on several controls, authored as a single conn
 order: 40
 ---
 
-A proxy avar is an avar with one connection to an avar of a control. It
-shows a value that lives elsewhere: an IK/FK dial kept on the limb's root
-and offered again on the hand and the elbow, or a rotation two controls
-share. It is what Maya calls a proxy attribute (`addAttr -proxy`). USD has
-no alias attribute, so the rig keeps ONE authoritative avar and connects
-the others to it.
+A proxy avar is a control's avar with one connection to another
+control's avar. It shows a value that lives elsewhere: an IK/FK dial
+kept on the limb's root and offered again on the hand and the elbow, or
+a rotation two controls share. USD has no alias attribute, so the rig
+keeps ONE authoritative avar and connects the others to it.
 
 ## Authoring
 
@@ -28,8 +27,7 @@ def RigExecControl "Arm"
 ```
 
 The connection alone defines the proxy. No metadata is needed and none is
-read; an importer may record where the proxy came from in `customData`
-for people to read. The two avars usually share a name and need not. A
+read. The two avars usually share a name and need not. A
 proxy can be a schema avar (`avars:rz`) or a custom one (`avars:ikfk`),
 and a proxy may be connected to another proxy: the authoritative avar is
 the one at the end of the chain.
@@ -73,8 +71,9 @@ evaluator makes, and stop on a loop.
 In usdview the Avar Editor lists a proxy on the control that carries it,
 underlines its name and names the source control in the panel note; the
 field, the key badge, Reset, the timeline's key marks, the graph editor,
-the marking menu's Key and Zero and the gizmo handles all work on the
-source.
+the marking menu's Key and Zero, the picker's switches and the gizmo
+handles all work on the source. A control with two channels that share one
+source gets no gizmo: one drag would write that source twice.
 
 ## What is not a proxy
 
@@ -83,7 +82,7 @@ A connection to anything other than an avar of a
 driven, not shared:
 
 - a connection to an operator's output, such as a math node or a solver,
-- a connection to a joint's avar,
+- a connection to a joint's avar, or from a joint's avar to a control's,
 - an avar with several connections,
 - an attribute outside the `avars:` namespace.
 

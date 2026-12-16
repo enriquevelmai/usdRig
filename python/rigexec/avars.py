@@ -1,14 +1,15 @@
 """Proxy avars: one animated value shown on more than one control.
 
-A proxy avar is an avar with a single connection to an avar of a control.
+A proxy avar is a control's avar with a single connection to another
+control's avar.
 The evaluator reads a connected input from the far end of its connection
 chain, so the connected attribute holds no animation of its own: the avar
 at the end of the chain is the authoritative one, and a host that lets an
 animator edit, key or reset the proxy authors on that attribute instead.
 
-The connection alone makes a proxy; no metadata is read. A connection to
-anything that is not a control's avar (an operator's output, a joint's
-avar) is the rig's own wiring and is not a proxy.
+The connection alone makes a proxy; no metadata is read. Any other
+connection (to an operator's output or a joint's avar, or from a joint's
+avar to a control's) is the rig's own wiring and is not a proxy.
 
 This module is pure Python over pxr.Usd and authors nothing.
 """
@@ -24,6 +25,12 @@ def _attribute(prim_or_attribute, name):
     return prim_or_attribute.GetAttribute(name)
 
 
+def _is_control_avar(attribute):
+    return bool(attribute
+                and attribute.GetName().startswith(AVAR_NAMESPACE)
+                and attribute.GetPrim().GetTypeName() == CONTROL_TYPE)
+
+
 def proxy_source(prim_or_attribute, name=None):
     """The authoritative avar a proxy avar stands for, or None.
 
@@ -31,11 +38,11 @@ def proxy_source(prim_or_attribute, name=None):
     attribute's connection while each attribute on the way has exactly one,
     the walk the evaluator makes when it binds a connected input, and
     returns the attribute the chain ends on. None when the attribute is
-    not an avar, is not connected, has several connections, or when the
+    not a control's avar, is not connected, has several connections, or when the
     chain loops or reaches anything other than an avar of a control.
     """
     attribute = _attribute(prim_or_attribute, name)
-    if not attribute or not attribute.GetName().startswith(AVAR_NAMESPACE):
+    if not _is_control_avar(attribute):
         return None
     stage = attribute.GetStage()
     source = attribute
@@ -46,8 +53,7 @@ def proxy_source(prim_or_attribute, name=None):
             return None
         visited.add(source.GetPath())
         source = stage.GetAttributeAtPath(connections[0])
-        if not (source and source.GetName().startswith(AVAR_NAMESPACE)
-                and source.GetPrim().GetTypeName() == CONTROL_TYPE):
+        if not _is_control_avar(source):
             return None
     return source if visited else None
 

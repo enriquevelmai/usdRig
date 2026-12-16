@@ -8,9 +8,8 @@
     control of a two-joint FK chain, carries avars:rz and avars:ikfk as
     PROXIES: each is one connection to Main's avar of the same name and
     holds no value of its own. The chain turns with Main's key, and a host
-    that edits, keys or resets Arm's rz authors Main's. The customData on
-    the proxies records where a Maya proxy attribute came from; nothing
-    reads it. Scrub 1001-1024.
+    that edits, keys or resets Arm's rz authors Main's.
+    Scrub 1001-1024.
     """
     defaultPrim = "ProxyAsset"
     endTimeCode = 1024
@@ -50,21 +49,7 @@ def Xform "ProxyAsset"
                 prepend apiSchemas = ["RigExecControlAPI"]
             )
             {
-                custom double avars:ikfk (
-                    customData = {
-                        dictionary maya = {
-                            string proxyOf = "</ProxyAsset/Rig/Controls/Main>.avars:ikfk"
-                        }
-                    }
-                )
                 custom double avars:ikfk.connect = </ProxyAsset/Rig/Controls/Main.avars:ikfk>
-                double avars:rz (
-                    customData = {
-                        dictionary maya = {
-                            string proxyOf = "</ProxyAsset/Rig/Controls/Main>.avars:rz"
-                        }
-                    }
-                )
                 double avars:rz.connect = </ProxyAsset/Rig/Controls/Main.avars:rz>
                 double guide:scaleX = 1.6
                 double guide:scaleY = 1.6

@@ -1,13 +1,12 @@
 #usda 1.0
 (
     """
-    Proxy avars (Maya's addAttr -proxy): ONE authoritative avar, and on
+    Proxy avars: ONE authoritative avar, and on
     another control an avar of the same name connected to it.
 
     Main holds avars:rz and the custom avars:ikfk. Arm, the first control
     of a two-segment FK chain, carries both as proxies: a single connection
-    to Main's avar, with the Maya origin in customData. Relay.avars:rz is a
-    proxy of a proxy. Driven.avars:tx is connected to a math output instead,
+    to Main's avar. Relay.avars:rz is a proxy of a proxy. Driven.avars:tx is connected to a math output instead,
     which is the rig's own wiring and not something an animator edits.
     """
     defaultPrim = "ProxyAsset"
@@ -43,21 +42,7 @@ def Xform "ProxyAsset"
                 prepend apiSchemas = ["RigExecControlAPI"]
             )
             {
-                custom double avars:ikfk (
-                    customData = {
-                        dictionary maya = {
-                            string proxyOf = "</ProxyAsset/Rig/Controls/Main>.avars:ikfk"
-                        }
-                    }
-                )
                 custom double avars:ikfk.connect = </ProxyAsset/Rig/Controls/Main.avars:ikfk>
-                double avars:rz (
-                    customData = {
-                        dictionary maya = {
-                            string proxyOf = "</ProxyAsset/Rig/Controls/Main>.avars:rz"
-                        }
-                    }
-                )
                 double avars:rz.connect = </ProxyAsset/Rig/Controls/Main.avars:rz>
                 double guide:scaleX = 1.6
                 double guide:scaleY = 1.6

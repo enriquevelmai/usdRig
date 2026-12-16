@@ -19,6 +19,8 @@ from pxr import Gf, Plug, Sdf, Usd, UsdGeom  # noqa: E402
 
 import gizmoFrames  # noqa: E402
 import gizmoTargets  # noqa: E402
+import rigExecUndo  # noqa: E402
+import spaceMatch  # noqa: E402
 
 
 def _Check(condition, message):
@@ -149,6 +151,24 @@ def TestProxyAvars():
     _Check(_Close(source.Get(time), 20.0), "the release authors the source")
     _Check(not proxy.HasAuthoredValue(),
            "nothing is authored on the connected attribute")
+
+    undo = rigExecUndo.UndoStack()
+    plan = {proxy.GetPath(): 35.0, second.GetPath().AppendProperty(
+        "avars:rx"): 5.0}
+    spaceMatch.Apply(stage, plan, time, gizmoTargets.WRITE_DEFAULT, undo)
+    _Check(_Close(source.Get(time), 35.0) and not proxy.HasAuthoredValue()
+           and _Close(second.GetAttribute("avars:rx").Get(time), 5.0),
+           "a matched switch authors a proxy's source")
+    undo.Undo()
+    _Check(_Close(source.Get(time), 20.0), "and its undo restores it")
+
+    ry = second.GetAttribute("avars:ry")
+    ry.AddConnection(source.GetPath())
+    target, reason = gizmoTargets.MakeTarget(
+        stage, second, gizmoTargets.CHANNELS_POSE, writer)
+    _Check(target is None and "share one source" in reason,
+           "two channels of one source are refused, got %r" % reason)
+    ry.ClearConnections()
 
     stage.DefinePrim("/Asset/Rig/Math", "Scope").CreateAttribute(
         "outputs:result", Sdf.ValueTypeNames.Double).Set(2.0)
