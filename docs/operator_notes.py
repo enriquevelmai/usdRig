@@ -620,8 +620,10 @@ each bend held between 0 and 180 degrees. On three bones
 chain `inputs:bendWeights` gives `w` when it holds one weight per inner
 joint, and a longer chain without them takes `w = 1` at every joint. Only
 the weights' ratios count, and a joint whose weight is zero keeps its rest
-bend. The weights are read once when the rig compiles. The solver takes the first `f` between 0 and 1 that puts the end
-joint at the effector's distance, after holding that distance within
+bend. The weights are read once when the rig compiles, so they cannot be
+keyed or connected. The solver takes the first `f`, from 0 until every
+weighted joint is at its limit, that puts the end joint at the effector's
+distance, after holding that distance within
 `inputs:maxReach` times the summed bone lengths; an effector nearer than the
 folding leg ever comes takes the `f` that comes nearest. The lengths are
 measured in `rigExec:space`, as a Two-Bone IK's are, so a leg under a scaled

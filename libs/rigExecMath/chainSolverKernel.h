@@ -577,8 +577,7 @@ RigExecSpringIkSpaceFactorsKernel(const std::array<Double, 4> *restPoints,
 /// fewer than the inner joints share the bend evenly. f runs from 0 until
 /// every weighted joint is at its limit, so only the weights' ratios count.
 /// The limit changes side at the rest reach: the bends are continuous
-/// there and their rate against the goal's distance is not, as measured on
-/// Maya's ikSpringSolver.
+/// there and their rate against the goal's distance is not.
 ///
 /// The end's distance need not move one way with f, so a goal no f reaches
 /// takes the f that comes nearest. The goal's distance is held within

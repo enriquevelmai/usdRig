@@ -65,6 +65,7 @@ TF_DEFINE_PRIVATE_TOKENS(
     ((rigExecWeights, SchemaAttrText::rigExecWeights))
     ((rigExecSampleCount, SchemaAttrText::rigExecSampleCount))
     ((rigExecVolumeWeights, SchemaAttrText::rigExecVolumeWeights))
+    ((inputsBendWeights, SchemaAttrText::inputsBendWeights))
     ((rigExecJoints, SchemaAttrText::rigExecJoints))
     ((rigExecJointElements, SchemaAttrText::rigExecJointElements))
     ((rigExecControls, SchemaAttrText::rigExecControls))
@@ -150,6 +151,10 @@ RigExecRigEvaluator::_CompileBindSolverJoints(_CompileAttempt &attempt)
                     // parallel array: a sampled one would let the
                     // per-joint weight silently detach from the chain.
                     cardinalityAttrs = {_tokens->rigExecVolumeWeights};
+                } else if (t == SchemaTypeName::RigExecSpringIk) {
+                    // Not cardinality either: read once, so a sample or a
+                    // connection would never reach the solve.
+                    cardinalityAttrs = {_tokens->inputsBendWeights};
                 }
                 for (const TfToken &name : cardinalityAttrs) {
                     const UsdAttribute a = solver.GetAttribute(name);
@@ -160,7 +165,7 @@ RigExecRigEvaluator::_CompileBindSolverJoints(_CompileAttempt &attempt)
                                 solver.GetPath().GetString() + ": " +
                                 name.GetString() +
                                 " must not be time-sampled or connected (it "
-                                "defines frame cardinality)",
+                                "is read once, when the rig compiles)",
                             {solver.GetPath()});
                     }
                 }

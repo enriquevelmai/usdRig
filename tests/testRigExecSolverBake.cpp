@@ -714,6 +714,27 @@ MakeSpringIkChainRigWeighted()
     return MakeSpringIkChainRig(3);
 }
 
+/// The weights are read once, at compile: a key added later at their own
+/// value recompiles the rig, which sets the solver aside and says why.
+void
+CheckSpringIkRefusesKeyedBendWeights()
+{
+    const UsdStageRefPtr stage = MakeSpringIkChainRigWeighted();
+    const UsdPrim ik =
+        stage->GetPrimAtPath(SdfPath("/Asset/Rig/Solvers/LegIK"));
+    RigExecRigEvaluator evaluator(stage, kRigPath);
+    std::vector<std::string> errors;
+    CHECK(evaluator.Compile(&errors));
+    evaluator.Evaluate(UsdTimeCode(1.0));
+    CHECK(evaluator.GetSkippedOperations().count(ik.GetPath()) == 0);
+    const UsdAttribute weights = ik.GetAttribute(TfToken("inputs:bendWeights"));
+    VtFloatArray value;
+    CHECK(weights.Get(&value));
+    weights.Set(value, UsdTimeCode(2.0));
+    evaluator.Evaluate(UsdTimeCode(1.0));
+    CHECK(evaluator.GetSkippedOperations().count(ik.GetPath()) == 1);
+}
+
 /// rigExec:joints reduced to three, so the solver has no third bone to
 /// measure: Build refuses it.
 UsdStageRefPtr
@@ -1982,6 +2003,7 @@ main(int argc, char **argv)
                               MakeSpringIkChainRigSharedEvenly, frames, true);
     CheckEvaluatorConsistency("spring ik over four weighted bones",
                               MakeSpringIkChainRigWeighted, frames, true);
+    CheckSpringIkRefusesKeyedBendWeights();
 
     CheckEvaluatorConsistency("spline ik", MakeSplineIkRig, frames, true);
     CheckRefusedAtBuild("spline ik with an unsupported restLength",
