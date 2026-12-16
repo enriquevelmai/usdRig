@@ -2104,9 +2104,8 @@ TestBurstCacheMatchesPinnedSampling()
                 }
                 CHECK(points.Set(animated, UsdTimeCode(double(t))));
             }
-            // A second, static mesh and chain beside it: the stage memo
-            // path still engages (and the routing assertion below still
-            // holds) while the first chain's base varies.
+            // A second, static mesh and chain beside it: its base is served
+            // from the shared table while the first chain's varies.
             const SdfPath meshPath("/Asset/Geom/Mesh_1");
             const UsdPrim mesh = stage->DefinePrim(meshPath, TfToken("Mesh"));
             VtVec3fArray still(kTinyPointCount);
@@ -2188,17 +2187,18 @@ TestBurstCacheMatchesPinnedSampling()
                 CHECK(RigExecControlStateDigest(plain, overrides) ==
                       RigExecControlStateDigestWithBurstCache(burst, overrides,
                                                               &cache));
+                // A warmed frame keeps no more of its own than a live one:
+                // both leave the static samples to the shared table.
+                const size_t plainBytes = RigExecRetainedSourcesBytes(
+                    RigExecCaptureRetainedState(plain, overrides, 0, 0, 0));
+                const size_t burstBytes = RigExecRetainedSourcesBytes(
+                    RigExecCaptureRetainedState(burst, overrides, 0, 0, 0));
+                CHECK(burstBytes == plainBytes);
             }
             // The routing rules, pinned: the chainless rig caches mover
             // and topology reads through the resolved route; the chained
-            // rig caches chain bases through the stage route and never
-            // memoizes refreshed reads under chains.
-            if (rigArm == 0) {
-                CHECK(!cache.staticResolved.empty());
-            } else {
-                CHECK(!cache.staticStage.empty());
-                CHECK(cache.staticResolved.empty());
-            }
+            // rig never memoizes refreshed reads under chains.
+            CHECK(cache.staticResolved.empty() == (rigArm != 0));
         }
     }
 }

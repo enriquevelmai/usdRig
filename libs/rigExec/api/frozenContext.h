@@ -864,13 +864,12 @@ bool RigExecSampleFrameInputsWithTrustedChainBindings(
 /// One warming burst's prepared sample state: everything the per-frame
 /// sampler re-derives that a burst holds fixed, computed once.
 ///
-/// A burst (one OnEditCommitted/OnIdle trigger's neighbor-plus-sweep run)
-/// is a synchronous UI-thread span: no notice, evaluation, or rebind can
-/// interleave its frames, so the verified bindings, the override
-/// placement, the per-table visit sets, the compiled rig signature, and every
-/// time-invariant read are identical for all of them. Preparing them once
-/// turns the per-frame currency re-verification, the binding-table walks
-/// over compiled rig constants, and the static array re-reads into map lookups.
+/// A burst (one warming trigger's neighbor-plus-sweep run) is a synchronous
+/// UI-thread span: no notice, evaluation, or rebind can interleave its frames,
+/// so the verified bindings, the override placement, the compiled rig
+/// signature, and every time-invariant read are identical for all of them.
+/// Preparing them once saves the per-frame currency re-verification and turns
+/// the static array re-reads into map lookups.
 ///
 /// LIFETIME. Standing, UI thread only: the registry keeps one cache
 /// per rig and re-serves it across triggers while its pins (program,
@@ -897,7 +896,7 @@ struct RigExecBurstSampleCache {
     /// like `overrides`), the admitted ones by path (the layer every frame
     /// reads through), and per override number whether one stands on a hop
     /// of its walk. `readFlags` is `overrideFlags` or `upstreamFlags`: the
-    /// bindings read the long way, which the site lists cover.
+    /// bindings read the long way.
     std::vector<RigExecUpstreamValue> upstream;
     std::vector<RigExecUpstreamValue> upstreamAdmitted;
     std::map<SdfPath, VtValue> upstreamLayer;
@@ -905,15 +904,6 @@ struct RigExecBurstSampleCache {
     std::vector<char> readFlags;
     bool placeable = false;
     bool usable = false;
-    /// Per-table indices of structs with any varying-or-overridden field,
-    /// in table order, so the cached sampler visits in emission order.
-    /// avarBindings needs none: it holds the varying ones only.
-    std::vector<size_t> ladderSites;
-    std::vector<size_t> spaceSwitchSites;
-    std::vector<size_t> solverSites;
-    std::vector<size_t> constraintSites;
-    std::vector<size_t> weightSites;
-    std::vector<size_t> interpolatorSites;
     /// Static samples by route, filled lazily as frames serve them.
     /// Partitioned because one path can be sampled both stage-direct and
     /// through the resolved inputs at different values (an override
@@ -935,11 +925,11 @@ struct RigExecBurstSampleCache {
 };
 
 /// Prepares \p cache for one burst over \p program: the prologue-decline
-/// checks, the override placement, and the per-table visit sets. Pure in
-/// \p program and \p overrides: verification (pins, compiled rig) is the
-/// caller's, passed in ready. Answers false, having left \p cache
-/// unusable, when no frame of the burst could sample: a prologue decline
-/// or unplaceable overrides. \p error, when given, says which.
+/// checks and the override placement. Pure in \p program and \p overrides:
+/// verification (pins, compiled rig) is the caller's, passed in ready.
+/// Answers false, having left \p cache unusable, when no frame of the burst
+/// could sample: a prologue decline or unplaceable overrides. \p error, when
+/// given, says which.
 bool
 RigExecBuildBurstSampleCache(const RigExecBakedProgram &program,
                              const RigExecChainSampleBindings &bindings,
@@ -959,9 +949,9 @@ RigExecBuildBurstSampleCache(const RigExecBakedProgram &program,
                              std::string *error = nullptr);
 
 /// Samples exactly as RigExecSampleFrameInputsWithChainBindings, but
-/// through \p cache: no currency re-verification, binding tables visited
-/// through the prepared site lists, and time-invariant reads served from
-/// the static maps. The vectors are elementwise identical to the plain
+/// through \p cache: no currency re-verification, and the time-invariant
+/// reads that the plain sampler's shared table does not hold served from the
+/// static maps. The vectors are elementwise identical to the plain
 /// pinned sampler's (same paths in the same order, same values, same
 /// flags) plus the burst-route marks the cached digest reads.
 ///

@@ -377,9 +377,9 @@ RigExecImagingRegistry::BuildWarmWork(const SdfPath &rig, UsdTimeCode time,
     }
     const RigExecRigEvaluator &evaluator = session->bridge->GetEvaluator();
     // The cached route, when the burst prepared one for this rig's
-    // program: prepared pins, visit sets, and compiled rig signature, with static
-    // reads and digests served from the burst maps. Anything else takes
-    // the plain per-frame route below, which re-derives everything.
+    // program: prepared pins, override placement, and compiled rig signature,
+    // with static reads and digests served from the burst maps. Anything else
+    // takes the plain per-frame route below, which re-derives everything.
     const std::vector<RigExecValueOverride> overrides =
         session->bridge->GetInteractiveOverrides();
     const RigExecBakedProgram *program = evaluator.GetBakedProgram();
