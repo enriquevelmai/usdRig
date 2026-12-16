@@ -630,6 +630,31 @@ def TestDeleteWeakerCurve():
            "the spline is cleared and no value is authored in its place")
 
 
+def TestDeleteReferencedCurve():
+    """Keys that come through a reference, on a prim the stage's own layers
+    say nothing about: the editor draws the channel as it is left."""
+    points = ((1001.0, 0.0), (1024.0, 5.0), (1048.0, 2.0))
+    asset = _Stage(points)
+    stage = Usd.Stage.CreateInMemory()
+    stage.DefinePrim("/Scope").GetReferences().AddReference(
+        asset.GetRootLayer().identifier, "/Scope")
+    stage.SetEditTarget(
+        stage.GetEditTargetForLocalLayer(stage.GetSessionLayer()))
+    attr = stage.GetAttributeAtPath("/Scope/Ctrl.tx")
+    _Check(attr.HasSpline(), "the reference brings the curve")
+    host = _Host(stage, _Refs("tx"), frame=1010.0)
+    model = host.model()
+    model.RefreshCurves()
+    held = attr.Get(1010.0)
+    model.SelectKeys([("Ctrl.tx", time) for time, _ in points])
+    _Check(model.DeleteSelectedKeys() is True, "every key deletes")
+    _Check(not attr.HasSpline() and _Close(attr.Get(1024.0), held),
+           "tx holds the value it had on the current frame")
+    _Check(model.AnimatedIndices() == [] and host.notices == [],
+           "the editor draws no keys and has nothing to explain: %s %s"
+           % (model.AnimatedIndices(), host.notices))
+
+
 def TestDeleteLayerOrder():
     """Deleting every key holds the value only from a layer stronger than
     the one with the keys, sublayers included; from a weaker one it
@@ -701,6 +726,7 @@ def main():
         ("tangent break/unify", TestTangentBreakUnify),
         ("host takeover", TestHostTakeover),
         ("delete a weaker curve", TestDeleteWeakerCurve),
+        ("delete a referenced curve", TestDeleteReferencedCurve),
         ("delete across layer order", TestDeleteLayerOrder),
     ]
     for name, fn in groups:

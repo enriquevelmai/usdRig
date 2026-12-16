@@ -299,10 +299,10 @@ class GraphEditorModel(object):
         What is CACHED afterwards is what the attribute now RESOLVES to,
         not the spline handed in. Since an empty spline clears the edit
         target's opinion instead of authoring an empty curve, the two
-        stopped being the same thing: delete a root-animated curve's
-        last key with the session layer as the edit target and the root
-        layer's spline reappears, so caching the empty spline would draw
-        a curve with no keys while the viewport kept animating it. The
+        stopped being the same thing: delete the last key of a session
+        override and the root layer's spline reappears, so caching the
+        empty spline would draw a curve with no keys while the viewport
+        kept animating it. The
         ObjectsChanged notice that would otherwise correct this is
         discarded, correctly, because the gesture still holds _gesture.
 
@@ -890,7 +890,7 @@ class GraphEditorModel(object):
         Returns True only when the edit target actually CHANGED -- when
         the recorder produced an Edit and it went on the undo stack.
         A command can run through cleanly and change nothing: deleting
-        keys that a weaker layer owns clears an opinion the edit target
+        keys that a stronger layer owns clears an opinion the edit target
         never held. Reporting that as success would clear the selection
         and offer a Ctrl+Z for an edit that is not there.
         """
@@ -931,6 +931,9 @@ class GraphEditorModel(object):
             self.PruneSelection()
             raise
         refusal = self._finishEdit(token, changed)
+        # WriteSpline read each curve inside the change block, where a
+        # prim's first spec in this layer stack does not resolve yet.
+        self.RefreshSplines()
         self._afterHook()
         self._syncWidgets()
         self._canvasUpdate()
