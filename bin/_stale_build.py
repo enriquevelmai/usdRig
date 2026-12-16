@@ -9,10 +9,20 @@ Usage: python bin/_stale_build.py <checkout> <build dir>
 import os
 import sys
 
-_SOURCES = (".cpp", ".h", ".hpp", ".glsl", ".usda", ".fbs", ".cmake")
+_SOURCES = (
+    ".cpp",
+    ".h",
+    ".hpp",
+    ".glsl",
+    ".usda",
+    ".fbs",
+    ".cmake",
+    "CMakeLists.txt",
+)
 _LIBRARIES = (".dll", ".so", ".dylib", ".pyd")
-# Where the build puts libraries: its root, and usdNoodles' extensions.
-_LIBRARY_FOLDERS = ("", os.path.join("python", "UsdNoodles", "native"))
+# usdNoodles is built into extensions of its own, in a folder of their own.
+_NOODLES = os.path.join("plugin", "usdNoodles", "native")
+_NOODLES_LIBRARIES = os.path.join("python", "UsdNoodles", "native")
 
 
 def _newest(entries):
@@ -47,24 +57,30 @@ def _files(root, suffixes, recurse):
 
 
 def stale_source(checkout, build):
-    """The newest source when it is newer than every built library, else None;
-    "" when there is no built library to compare with."""
+    """The newest source that is newer than the libraries built from it, else
+    None; "" when there is no built library to compare with."""
     if not os.path.isdir(build):
         return ""
-    built, _ = _newest(
-        library
-        for folder in _LIBRARY_FOLDERS
-        for library in _files(os.path.join(build, folder), _LIBRARIES, False)
-    )
+    built, _ = _newest(_files(build, _LIBRARIES, False))
     if not built:
         return ""
+    extensions = os.path.join(build, _NOODLES_LIBRARIES)
+    noodles_built, _ = _newest(_files(extensions, _LIBRARIES, False))
+    noodles = os.path.join(checkout, _NOODLES) + os.sep
     sources = list(_files(checkout, ("CMakeLists.txt",), False))
     for folder in ("libs", "plugin", "cmake"):
-        path = os.path.join(checkout, folder)
-        if os.path.isdir(path):
-            sources.extend(_files(path, _SOURCES, True))
-    changed, path = _newest(sources)
-    return path if changed > built else None
+        sources.extend(_files(os.path.join(checkout, folder), _SOURCES, True))
+    own, rest = [], []
+    for entry in sources:
+        # An edited build script need not relink the extensions.
+        mine = entry.path.startswith(noodles) and entry.name != "CMakeLists.txt"
+        (own if mine else rest).append(entry)
+    stale = []
+    for group, library in ((rest, built), (own, noodles_built or built)):
+        changed, path = _newest(group)
+        if changed > library:
+            stale.append((changed, path))
+    return max(stale)[1] if stale else None
 
 
 def main(argv):

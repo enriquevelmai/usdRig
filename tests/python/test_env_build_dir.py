@@ -330,6 +330,14 @@ def _TestStale():
         Write("build/python/UsdNoodles/native/_noodlesCore.pyd", 400)
         _Check(_stale_build.stale_source(rig, build) is None,
                "stale: usdNoodles' extension was built after its C++")
+        os.utime(source, (300, 300))
+        _Check(_stale_build.stale_source(rig, build) == source,
+               "stale: a newer extension does not hide the engine's source")
+        os.utime(source, (100, 100))
+        script = Write("plugin/usdNoodles/native/CMakeLists.txt", 500)
+        _Check(_stale_build.stale_source(rig, build) == script,
+               "stale: usdNoodles' build script is newer")
+        os.utime(script, (100, 100))
         _Check(os.path.exists(source), "stale: the sources are only read")
 
         class _Gone:
