@@ -821,6 +821,26 @@ TestAFirstPoseOnTwoKindsOfChannelBumpsTheStamp(const std::string &examplesDir)
         }
     };
     RunCase(c);
+    // A rest channel in the same change reads through a query the bake
+    // resolved on the weaker layer, which a bump does not resolve again.
+    const auto rest = [rootCtl](const UsdStageRefPtr &stage) {
+        UsdEditContext session(stage, stage->GetSessionLayer());
+        CHECK(Attr(stage, rootCtl, "rest:tx").Set(0.75));
+    };
+    c.name = "first values of both and of a rest channel";
+    c.setup = [rootCtl](const UsdStageRefPtr &stage) {
+        ConnectClampToSettings(stage);
+        CHECK(Attr(stage, rootCtl, "rest:tx").Set(0.25));
+    };
+    c.edit = [channel, source, rest](const UsdStageRefPtr &stage) {
+        SdfChangeBlock block;
+        channel(stage);
+        source(stage);
+        rest(stage);
+    };
+    c.expect = RigExecNoticeDisposition::Stale;
+    c.expectWhole = false;
+    RunCase(c);
 }
 
 } // namespace

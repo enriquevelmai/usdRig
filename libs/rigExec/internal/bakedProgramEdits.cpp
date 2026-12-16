@@ -974,6 +974,30 @@ _DryRunAvarsBesideOthers(const RigExecBakedProgramImpl &B,
            !_IsInvalidatedBy(B, notice, taken);
 }
 
+// _DryRunAvarsBesideOthers where a stamp bump is all the rest will get. A
+// bump reads every leaf again through the query the bake resolved, so a
+// source-backed input whose value may now come from another spec needs the
+// router or a rebuild.
+bool
+_DryRunAvarsBesideABump(const RigExecBakedProgramImpl &B,
+                        const UsdNotice::ObjectsChanged &notice,
+                        std::vector<_AvarPatch> *patches)
+{
+    std::set<SdfPath> taken;
+    if (!_DryRunAvarsBesideOthers(B, notice, patches, &taken))
+        return false;
+    const auto refreshed = [&](const SdfPath &path) {
+        return taken.count(path) || !B.sourceBackedPaths.count(path);
+    };
+    for (const SdfPath &path : notice.GetResyncedPaths())
+        if (!refreshed(path))
+            return false;
+    for (const SdfPath &path : notice.GetChangedInfoOnlyPaths())
+        if (!refreshed(path))
+            return false;
+    return true;
+}
+
 // The two halves of a mixed notice, decided without writing anything.
 bool
 _DryRunMixedEdits(const RigExecBakedProgramImpl &B,
@@ -1071,8 +1095,7 @@ bool
 RigExecBakedProgram::DryRunAvarValuesBesideOthers(
     const UsdNotice::ObjectsChanged &notice) const
 {
-    std::set<SdfPath> taken;
-    return _DryRunAvarsBesideOthers(*_impl, notice, nullptr, &taken);
+    return _DryRunAvarsBesideABump(*_impl, notice, nullptr);
 }
 
 bool
@@ -1080,8 +1103,7 @@ RigExecBakedProgram::ApplyAvarValuesBesideOthers(
     const UsdNotice::ObjectsChanged &notice)
 {
     std::vector<_AvarPatch> patches;
-    std::set<SdfPath> taken;
-    if (!_DryRunAvarsBesideOthers(*_impl, notice, &patches, &taken)) {
+    if (!_DryRunAvarsBesideABump(*_impl, notice, &patches)) {
         return false;
     }
     _ApplyAvarPatches(_impl.get(), patches);

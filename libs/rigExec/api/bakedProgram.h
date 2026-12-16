@@ -395,7 +395,8 @@ public:
     /// but holds something the router cannot place -- a stored pose gives a
     /// first value to a standard channel and to a custom one in one change.
     /// The caller still owes the rest a stamp bump. False, having changed
-    /// nothing, when the notice names no patchable avar.
+    /// nothing, when the notice names no patchable avar, or a source-backed
+    /// input, whose query a bump does not resolve again.
     bool ApplyAvarValuesBesideOthers(const UsdNotice::ObjectsChanged &notice);
 
     /// The read-only half of ApplyAvarValuesBesideOthers.
