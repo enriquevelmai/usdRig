@@ -82,6 +82,31 @@ RigExecRetainedFrameState::RetainedCost() const
             {{entries, sizeof(*entries) + entries->size() * sizeof(int32_t)},
              nullptr});
     }
+    // Buffers the frames usually share with each other and not through a
+    // table: the sparse layouts, the external inputs' arrays and the windowed
+    // operations' packets, each of which rides the window of several frames.
+    std::vector<RigExecSharedBytes> buffers;
+    for (const auto *rows : {&inputs.layoutLeaves, &inputs.revisionLeaves}) {
+        for (const std::vector<VtValue> &row : *rows) {
+            for (const VtValue &value : row) {
+                RigExecNoteSharedArray(value, &buffers);
+            }
+        }
+    }
+    for (const RigExecWindowRing &ring : inputs.windowRings) {
+        for (const RigExecWindowPacketPtr &packet : ring) {
+            if (packet) {
+                buffers.push_back(
+                    {packet.get(),
+                     sizeof(*packet) +
+                         packet->scalars.size() * sizeof(RigExecReal) +
+                         packet->points.size() * sizeof(float)});
+            }
+        }
+    }
+    for (const RigExecSharedBytes &buffer : buffers) {
+        cost.tables.push_back({buffer, nullptr});
+    }
     return cost;
 }
 
@@ -221,6 +246,16 @@ RigExecRetainedSourcesBytes(const RigExecRetainedFrameState &state)
     for (const RigExecUpstreamValue &value : state.inputs.upstream) {
         total += value.path.GetString().size() + _ArrayBytes(value.value);
     }
+    // The leaves' and the rings' entries; their buffers are RetainedCost's.
+    const auto rowBytes = [&total](const auto &rows) {
+        for (const auto &row : rows) {
+            total += sizeof(row) + row.size() * sizeof(row[0]);
+        }
+    };
+    rowBytes(state.inputs.layoutLeaves);
+    rowBytes(state.inputs.layoutSourcePaths);
+    rowBytes(state.inputs.revisionLeaves);
+    rowBytes(state.inputs.windowRings);
     return total;
 }
 
@@ -520,6 +555,23 @@ RigExecCaptureRetainedState(RigExecFrameInputs inputs,
         values = std::move(kept);
         state.sharesStatics = true;
     }
+    // What only the worker reads: reuse compares the samples, the layouts,
+    // the rings and the external inputs the digest folds.
+    state.inputs.derivedLeaves = {};
+    state.inputs.stageSeeds = RigExecStageFrameSeeds();
+    state.inputs.overrides = {};
+    state.inputs.overridePaths = {};
+    std::vector<std::vector<VtValue>> compared;
+    for (const auto &[row, key] : state.inputs.varyingRevisionLeaves) {
+        std::vector<std::vector<VtValue>> &rows = state.inputs.revisionLeaves;
+        if (row >= rows.size() || key >= rows[row].size()) {
+            continue;
+        }
+        compared.resize(std::max(compared.size(), size_t(row) + 1));
+        compared[row].resize(std::max(compared[row].size(), size_t(key) + 1));
+        compared[row][key] = std::move(rows[row][key]);
+    }
+    state.inputs.revisionLeaves = std::move(compared);
     state.overrides = overrides;
     state.compiledRigSignature = compiledRigSignature;
     state.clusterCount = clusterCount;

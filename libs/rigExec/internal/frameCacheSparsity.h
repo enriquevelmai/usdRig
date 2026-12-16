@@ -93,9 +93,9 @@ void RigExecNoteSharedArray(const VtValue &value,
                             std::vector<RigExecSharedBytes> *arrays);
 
 /// Accounted bytes of the source snapshot: each sample's entry plus its
-/// value payload (array payloads and scalar sizes), and nothing for what
-/// the frames of one program state share (RetainedCost lists it). An estimate the cap holds
-/// monotonically, not a heap measure.
+/// value payload (array payloads and scalar sizes), the entries of its leaves
+/// and rings, and nothing for what frames share (RetainedCost lists it). An
+/// estimate the cap holds monotonically, not a heap measure.
 size_t RigExecRetainedSourcesBytes(const RigExecRetainedFrameState &state);
 
 /// Whether two source samples are the same value: presence and hasValue
@@ -146,7 +146,7 @@ RigExecFullEvalProvenance(const RigExecProgramView &program, RigExecTicks time);
 /// inputs (moved in by a caller done with them) and standing overrides, plus
 /// the compiled rig, the compiled rig constant digest, and the cluster count
 /// the plan checks. The samples that copy the static table are dropped for
-/// its list of them.
+/// its list of them, and so is all that reuse does not compare.
 /// Retains sampled inputs only; evaluation uses the normal frozen workspace.
 RigExecRetainedFrameState
 RigExecCaptureRetainedState(RigExecFrameInputs inputs,

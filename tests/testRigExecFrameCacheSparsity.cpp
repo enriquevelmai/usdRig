@@ -647,6 +647,68 @@ TestRetainedBytesShareTheStaticTable()
           expected + 1000 * sizeof(GfVec3f));
 }
 
+// A retained frame drops what only a worker reads and is charged for the
+// rest. The buffers that frames share (a sparse layout, an external input's
+// array, a window's packet) are charged once between them, and reuse still
+// compares each.
+void
+TestRetainedFrameKeepsWhatReuseCompares()
+{
+    const auto program = MakeDiamond(false);
+    RigExecOutputAffectedIndex index;
+    index.Build(program, 7);
+    const VtVec3fArray layout(500, GfVec3f(1.0f));
+    const VtFloatArray external(300, 0.5f);
+    auto packet = std::make_shared<RigExecWindowPacket>();
+    packet->points.assign(900, 1.0f);
+
+    RigExecFrameInputs inputs =
+        MakeInputs(RigExecTicksOfTimeCodes(1), {{"/Ctl/A", 1.0}});
+    inputs.layoutLeaves = {{VtValue(layout)}};
+    inputs.layoutSourcePaths = {{SdfPath("/Rig/Geo.offsets")}};
+    inputs.revisionLeaves = {{VtValue(VtVec3fArray(4000, GfVec3f(2.0f)))},
+                             {VtValue(1.0f), VtValue(external)}};
+    inputs.varyingRevisionLeaves = {{1u, 1u}};
+    inputs.derivedLeaves = {{VtValue(VtVec3fArray(4000, GfVec3f(3.0f)))}};
+    inputs.stageSeeds.xformBase.assign(100, GfMatrix4d(1.0));
+    inputs.windowRings = {{packet, nullptr}};
+
+    auto retained = std::make_shared<RigExecRetainedFrameState>(
+        RigExecCaptureRetainedState(inputs, {}, 7, index.ClusterCount(), 0));
+    CHECK(retained->inputs.derivedLeaves.empty());
+    CHECK(retained->inputs.stageSeeds.xformBase.empty());
+    CHECK(retained->inputs.revisionLeaves.size() == 2 &&
+          retained->inputs.revisionLeaves[0].empty() &&
+          retained->inputs.revisionLeaves[1][0].IsEmpty());
+
+    const size_t sharedBytes = 500 * sizeof(GfVec3f) + 300 * sizeof(float) +
+                               sizeof(RigExecWindowPacket) +
+                               900 * sizeof(float);
+    const RigExecSharedFrame pose =
+        rigExecTest::ShareHandPose(MakePose(1.0, 4));
+    const size_t frameBytes =
+        RigExecFrameBytes(*pose) + retained->RetainedBytes();
+    RigExecFrameCache cache;
+    for (const uint64_t digest : {1, 2}) {
+        CHECK(cache.Publish({7, digest}, RigExecTicksOfTimeCodes(1), pose,
+                            retained->RetainedCost(), retained));
+        CHECK(cache.Stats().sharedBytes == sharedBytes);
+        CHECK(cache.Stats().bytes == digest * frameBytes + sharedBytes);
+    }
+
+    CHECK(RigExecCanReuseRetainedPose(index, *retained, 7, inputs, {}));
+    RigExecFrameInputs moved = inputs;
+    moved.revisionLeaves[1][1] = VtValue(VtFloatArray(300, 0.75f));
+    CHECK(!RigExecCanReuseRetainedPose(index, *retained, 7, moved, {}));
+    moved = inputs;
+    moved.layoutLeaves[0][0] = VtValue(VtVec3fArray(500, GfVec3f(4.0f)));
+    CHECK(RigExecChangedControls(*retained, moved, {}) ==
+          std::vector<RigExecControlId>{"/Rig/Geo.offsets"});
+    moved = inputs;
+    moved.windowRings[0][0] = nullptr;
+    CHECK(!RigExecCanReuseRetainedPose(index, *retained, 7, moved, {}));
+}
+
 // A frame whose vector lists its static marks keeps and is charged for its
 // own samples alone, and still compares every sample it was captured with: a
 // constant edited, overridden, keyed, gone or added since is a changed
@@ -1620,6 +1682,7 @@ main()
     TestRecomposedVersionSeedsSparseReuse();
     TestRetainedBytesUnchangedByTheOrder();
     TestRetainedBytesShareTheStaticTable();
+    TestRetainedFrameKeepsWhatReuseCompares();
     TestRetainedFrameSharesItsConstants();
     TestSharedTablesChargeOnceWhileHeld();
     // The shared cone table.

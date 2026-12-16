@@ -131,6 +131,10 @@ if /i "%~1"=="--deform" (
     goto :collect
 )
 if /i "%~1"=="--cache-mb" (
+    if "%~2"=="" (
+        echo ERROR: --cache-mb needs the number of MB.
+        exit /b 1
+    )
     set "RIGEXEC_FRAME_CACHE_MB=%~2"
     shift
     shift
