@@ -35,10 +35,18 @@ _ANIMATION = ["Graph Editor", "Animation Layers", "Shape Editor",
               "Volume Weight Editor"]
 
 
+class _EmptySelection(QtCore.QObject):
+    signalPrimSelectionChanged = QtCore.Signal(object, object)
+
+
 class _EmptyModel(QtCore.QObject):
     signalStageReplaced = QtCore.Signal()
     currentFrameChanged = QtCore.Signal()
     stage = None
+
+    def __init__(self):
+        super().__init__()
+        self.selection = _EmptySelection()
 
 
 def _labels(menu):
