@@ -187,6 +187,9 @@ struct RigExecBakedClusterSet {
     {
         if (_sparseWidth) {
             std::vector<std::pair<size_t, uint64_t>> merged;
+            merged.reserve(_sparse.size() + (other._sparseWidth
+                                                 ? other._sparse.size()
+                                                 : other.words.size()));
             auto at = _sparse.begin();
             const auto append = [&](size_t w, uint64_t value) {
                 while (at != _sparse.end() && at->first < w)
