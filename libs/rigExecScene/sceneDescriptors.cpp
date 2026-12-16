@@ -2,8 +2,10 @@
 #include "usdSceneAccess.h"
 #include "rigExec/internal/moverGraph.h"
 #include "rigExec/api/moverRegistry.h"
+#include "rigExec/api/parallel.h"
 #include "rigExecSchema/schemaTokens.h"
 #include "pxr/base/vt/types.h"
+#include "pxr/base/work/loops.h"
 #include "pxr/usd/usd/schemaRegistry.h"
 #include "pxr/usd/usdGeom/pointBased.h"
 #include "pxr/usd/usdGeom/xformable.h"
@@ -222,6 +224,87 @@ Input(const RigExecSceneDescriptors &scene, const SdfPath &path,
     result.state = RigExecSceneInputState::Cycle;
     return result;
 }
+/// One prim's facts as the capture reads them, before they are filed.
+struct PrimCapture {
+    RigExecSceneNodeDescriptor node;
+    /// One per node.attributes and node.relationships entry, in order.
+    std::vector<RigExecSceneAttributeDescriptor> attributes;
+    std::vector<RigExecSceneRelationshipDescriptor> relationships;
+    bool captured = false;
+    std::string error;
+};
+void
+CapturePrim(const RigExecSceneAccess &source, const RigExecUsdSceneAccess *usd,
+            const SdfPath &path, const std::vector<UsdTimeCode> &identities,
+            PrimCapture *capture)
+{
+    RigExecSceneNodeDescriptor &node = capture->node;
+    if (!source.Prim(path, &node.fact)) {
+        capture->error = "scene prim unavailable: " + path.GetString();
+        return;
+    }
+    node.domain = Domain(node.fact.type);
+    node.attributes = source.Attributes(path);
+    node.relationships = source.Relationships(path);
+    const auto schemaType =
+        UsdSchemaRegistry::GetTypeFromSchemaTypeName(node.fact.type);
+    node.transformProvider = node.domain == RigExecSceneDomain::Provider ||
+                             schemaType.IsA<UsdGeomXformable>();
+    node.pointBased = schemaType.IsA<UsdGeomPointBased>();
+    capture->attributes.reserve(node.attributes.size());
+    for (const auto &property : node.attributes) {
+        RigExecSceneAttributeDescriptor attr;
+        const auto attribute =
+            usd ? usd->BindAttribute(property) : UsdAttribute();
+        const UsdAttributeQuery query =
+            attribute ? UsdAttributeQuery(attribute) : UsdAttributeQuery();
+        if (!(usd ? usd->Attribute(query, &attr.fact)
+                  : source.Attribute(property, &attr.fact)) ||
+            !Phase(attr.fact.metadata, &attr.readPhase, &capture->error,
+                   property))
+            return;
+        attr.inputs.reserve(identities.size());
+        for (const auto time : identities) {
+            RigExecSceneInput input;
+            if (node.fact.active &&
+                !(usd ? usd->Resolve(query, time, &input.raw)
+                      : source.Resolve(property, time, &input.raw))) {
+                capture->error = "scene attribute identity unavailable: " +
+                                 property.GetString();
+                return;
+            }
+            input.rawBlocked = usd ? usd->ValueBlocked(query, attr.fact, time)
+                                   : source.ValueBlocked(property, time);
+            attr.inputs.push_back(std::move(input));
+        }
+        capture->attributes.push_back(std::move(attr));
+    }
+    capture->relationships.reserve(node.relationships.size());
+    for (const auto &property : node.relationships) {
+        RigExecSceneRelationshipDescriptor rel;
+        if (!source.Relationship(property, &rel.fact) ||
+            !Phase(rel.fact.metadata, &rel.readPhase, &capture->error,
+                   property))
+            return;
+        capture->relationships.push_back(std::move(rel));
+    }
+    capture->captured = true;
+}
+/// \p body once per index below \p count, spread over the pool when
+/// \p parallel. A body writes only what its own index owns.
+template <class Body>
+void
+ForEachIndex(size_t count, bool parallel, const Body &body)
+{
+    const auto range = [&body](size_t begin, size_t end) {
+        for (size_t i = begin; i < end; ++i)
+            body(i);
+    };
+    if (parallel && count > 1)
+        WorkParallelForN(count, range);
+    else
+        range(0, count);
+}
 } // namespace
 bool
 RigExecCaptureSceneDescriptors(const RigExecSceneAccess &source,
@@ -244,51 +327,29 @@ RigExecCaptureSceneDescriptors(const RigExecSceneAccess &source,
     for (const auto time : identities)
         if (!source.HasIdentity(time))
             return Fail(error, "scene capture identity unavailable");
-    for (const auto &path : source.Prims(SdfPath::AbsoluteRootPath())) {
-        RigExecSceneNodeDescriptor node;
-        if (!source.Prim(path, &node.fact))
-            return Fail(error, "scene prim unavailable: " + path.GetString());
-        node.domain = Domain(node.fact.type);
-        node.attributes = source.Attributes(path);
-        node.relationships = source.Relationships(path);
-        const auto schemaType =
-            UsdSchemaRegistry::GetTypeFromSchemaTypeName(node.fact.type);
-        node.transformProvider = node.domain == RigExecSceneDomain::Provider ||
-                                 schemaType.IsA<UsdGeomXformable>();
-        node.pointBased = schemaType.IsA<UsdGeomPointBased>();
-        for (const auto &property : node.attributes) {
-            RigExecSceneAttributeDescriptor attr;
-            const auto attribute =
-                usd ? usd->BindAttribute(property) : UsdAttribute();
-            const UsdAttributeQuery query =
-                attribute ? UsdAttributeQuery(attribute) : UsdAttributeQuery();
-            if (!(usd ? usd->Attribute(query, &attr.fact)
-                      : source.Attribute(property, &attr.fact)) ||
-                !Phase(attr.fact.metadata, &attr.readPhase, error, property))
-                return false;
-            for (const auto time : identities) {
-                RigExecSceneInput input;
-                if (node.fact.active &&
-                    !(usd ? usd->Resolve(query, time, &input.raw)
-                          : source.Resolve(property, time, &input.raw)))
-                    return Fail(error,
-                                "scene attribute identity unavailable: " +
-                                    property.GetString());
-                input.rawBlocked =
-                    usd ? usd->ValueBlocked(query, attr.fact, time)
-                        : source.ValueBlocked(property, time);
-                attr.inputs.push_back(std::move(input));
-            }
-            scene.attributes.emplace(property, std::move(attr));
-        }
-        for (const auto &property : node.relationships) {
-            RigExecSceneRelationshipDescriptor rel;
-            if (!source.Relationship(property, &rel.fact) ||
-                !Phase(rel.fact.metadata, &rel.readPhase, error, property))
-                return false;
-            scene.relationships.emplace(property, std::move(rel));
-        }
-        scene.nodes.emplace(path, std::move(node));
+    // Prims are in path order and each one's properties sort right after it,
+    // so every row is appended where it belongs. Only the prim's own facts
+    // are read here, which a USD stage answers on any thread.
+    const SdfPathVector prims = source.Prims(SdfPath::AbsoluteRootPath());
+    const bool parallel = usd && RigExecParallelEvaluationEnabled();
+    std::vector<PrimCapture> captures(prims.size());
+    ForEachIndex(prims.size(), parallel, [&](size_t i) {
+        CapturePrim(source, usd, prims[i], identities, &captures[i]);
+    });
+    for (size_t i = 0; i < prims.size(); ++i) {
+        PrimCapture &capture = captures[i];
+        if (!capture.captured)
+            return capture.error.empty() ? false : Fail(error, capture.error);
+        for (size_t k = 0; k < capture.attributes.size(); ++k)
+            scene.attributes.emplace_hint(scene.attributes.end(),
+                                          capture.node.attributes[k],
+                                          std::move(capture.attributes[k]));
+        for (size_t k = 0; k < capture.relationships.size(); ++k)
+            scene.relationships.emplace_hint(
+                scene.relationships.end(), capture.node.relationships[k],
+                std::move(capture.relationships[k]));
+        scene.nodes.emplace_hint(scene.nodes.end(), prims[i],
+                                 std::move(capture.node));
     }
     // Primvar names translation publishes to: an animated map's authored
     // rigExec:primvarName or its prim name, a projector's authored shader
@@ -363,9 +424,21 @@ RigExecCaptureSceneDescriptors(const RigExecSceneAccess &source,
                  scene.relationships.count(target)));
         }
     }
+    // Every input is resolved from the raw rows before any of them is
+    // replaced: a resolution reads the rows of the attributes it walks.
+    std::vector<std::pair<const SdfPath *, RigExecSceneAttributeDescriptor *>>
+        attributes;
+    attributes.reserve(scene.attributes.size());
     for (auto &[path, attr] : scene.attributes)
+        attributes.emplace_back(&path, &attr);
+    std::vector<std::vector<RigExecSceneInput>> resolved(attributes.size());
+    ForEachIndex(attributes.size(), parallel, [&](size_t k) {
+        resolved[k].reserve(identities.size());
         for (size_t i = 0; i < identities.size(); ++i)
-            attr.inputs[i] = Input(scene, path, i);
+            resolved[k].push_back(Input(scene, *attributes[k].first, i));
+    });
+    for (size_t k = 0; k < attributes.size(); ++k)
+        attributes[k].second->inputs = std::move(resolved[k]);
     for (const auto &[path, node] : scene.nodes) {
         if (node.stackOrdinal < 0 || !node.fact.active)
             continue;
