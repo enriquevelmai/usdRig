@@ -111,7 +111,7 @@ in usdRig history.
 | 77 | 2026-12-02 | version 76 with version 72's IK/FK match presentation: `OpGraph.control_frames` and the IkFkMatchPresent op nodes in a float32 file |
 | 80 | 2026-12-15 | driven switches: a Bool input's connected operand may have double candidates (`double_candidates`), and `File.scalar_primvar_chains` may name a prim's `rigExec:visible`; **the only version a reader opens** |
 
-Versions 6 and 11–16 never appeared on `main`. Files written before version 80
+Versions 6, 11–16, 78 and 79 never appeared on `main`. Files written before version 80
 are outside every current reader: bake them again.
 
 ## Mover plugin API history (retired)
