@@ -1,4 +1,5 @@
 #include "providerProgram.h"
+#include "rigExec/api/parallel.h"
 #include "rigExecGraph/providerArithmetic.h"
 #include "rigExecMath/affineFrameKernel.h"
 #include "rigExecMath/avarScale.h"
@@ -11,6 +12,7 @@
 #include "pxr/base/tf/hash.h"
 #include "pxr/base/vt/array.h"
 #include "pxr/base/vt/types.h"
+#include "pxr/base/work/loops.h"
 #include "pxr/usd/usdGeom/xformOp.h"
 #include <algorithm>
 #include <cmath>
@@ -306,14 +308,26 @@ RigExecBuildProviderProgram(const RigExecSceneDescriptors &scene,
             used.push_back(&entry);
     std::vector<std::pair<std::string, _Key>> keys;
     keys.reserve(used.size() * 2 + providerPaths.size() * 9);
+    keys.resize(used.size() * 2);
+    // Spelling a path the first time is most of a key's cost, and each key
+    // is its own.
+    const auto spell = [&](size_t begin, size_t end) {
+        for (size_t i = begin; i < end; ++i) {
+            const SdfPath &path = used[i]->first;
+            keys[2 * i] = {RigExecProviderRawKey(path),
+                           _Key{path, TfToken(), _KeyKind::Raw}};
+            keys[2 * i + 1] = {RigExecProviderAttributeKey(path),
+                               _Key{path, TfToken(), _KeyKind::Value}};
+        }
+    };
+    if (RigExecParallelEvaluationEnabled())
+        WorkParallelForN(used.size(), spell);
+    else
+        spell(0, used.size());
     std::unordered_map<SdfPath, RigExecValueId, SdfPath::Hash> routed;
     const auto &C = *_computationTokens;
     for (const auto *entry : used) {
         const auto &[path, attr] = *entry;
-        keys.emplace_back(RigExecProviderRawKey(path),
-                          _Key{path, TfToken(), _KeyKind::Raw});
-        keys.emplace_back(RigExecProviderAttributeKey(path),
-                          _Key{path, TfToken(), _KeyKind::Value});
         if (attr.readPhase != "base" && attr.fact.connections.size() == 1) {
             const auto input =
                 scene.attributes.find(attr.fact.connections.front());
