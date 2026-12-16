@@ -23,8 +23,11 @@ re-evaluation.
 - **Edit a mover parameter** and the strip shows affected frames as dirty
   while the edit is in progress. Once the edit settles, warming samples
   the changed inputs and refills those frames automatically.
-- **During playback** warming gets out of the way: the sweep skips frames
-  the playhead already passed.
+- **During playback** warming runs ahead of the playhead: with every frame
+  played, usdview hands the workers the next missing frames they can have
+  ready in time. The sweep of the rest of the range pauses, and its jobs the
+  playhead already passed are dropped. The first pass over a range plays from
+  the cache after its first frames, when the workers keep up with it.
 
 The usdview integration paces playback with a Qt timer rather than sleeping on
 the UI thread. This leaves time for each requested frame to paint while keeping
@@ -60,7 +63,7 @@ the stage's playback rate and frame step. Deactivation restores usdview's timer.
   and no farther; `RIGEXEC_FRAME_CACHE_MB` moves the cap.
 - **CPU:** background workers at below-normal priority: two, or four on a
   machine with 16 or more hardware threads. They run hot while the UI is idle
-  and yield while it is busy.
+  and during a first pass of playback, and yield while the UI is busy.
 - **Memory, per worker:** each worker that has run a job for a rig keeps its
   own copy of the rig's evaluated state, outside the cache's cap: about 1 GB
   on the heaviest character measured.
@@ -103,6 +106,17 @@ is read when a rig activates and stands until it deactivates.
   frame cache.
 - The cache is **in memory only** — there is no on-disk persistence, so
   restarting the session starts cold.
+
+## Warming ahead of playback
+
+A host calls `OnPlaybackAdvanced` after `SetTime` for each frame it plays. For
+each rig the call keeps at most two jobs per worker in flight, and samples
+their inputs for half the idle sweep's time (4 ms). It leaves alone the frames nearest the
+playhead: a job started for one of them would still run when it is played, and
+the frame would be evaluated twice. That lead is two frames per worker, and
+grows by one for each frame a job is late by, so a rig the workers take long to
+evaluate gets its frames farther ahead. It starts again when the playhead jumps
+back. A frame that is not ready evaluates live, as without warming.
 
 ## Implementation
 

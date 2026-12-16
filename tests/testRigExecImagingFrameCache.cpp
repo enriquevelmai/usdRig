@@ -44,6 +44,9 @@
 //   * CURSOR. A set warm range replaces the default sweep: closest-first
 //     from the playhead (ties prefer the future), visited frames skipped
 //     without sampling; a refusal rig never counts visited.
+//   * PLAYBACK. A playing host warms the frames ahead of the playhead that
+//     the pool can have ready, at most two jobs per worker; late jobs of
+//     its own push the lead out, an edit's do not.
 //   * STREAKS. Non-publish streaks toward un-warmable-after-3: declines
 //     and skips count; publishes, generation pushes, and evictions
 //     clear; generation fences never count.
@@ -3259,6 +3262,143 @@ TestWarmRangeCursorSkipsVisited()
     CHECK(RigExecImaging_WarmRangeForStage(stageCacheId, "/Nope", nullptr, 0) ==
           -1);
     UsdUtilsStageCache::Get().Erase(stageId);
+    registry->ClearFrameCache(rig);
+    registry->Deactivate();
+}
+
+// PLAYBACK. A playing host hands over the frames of the warm range ahead of
+// the playhead, far enough for a job to finish first, and farther once the
+// playhead overtakes one; nothing behind it, nothing without a range.
+void
+TestPlaybackWarmsAhead()
+{
+    std::printf("progress: TestPlaybackWarmsAhead\n");
+    std::fflush(stdout);
+    SetEnv("RIGEXEC_FRAME_CACHE", "on");
+    UsdStageRefPtr stage = MakeTinyRig();
+    const SdfPath rig("/Asset/Rig");
+    const RigExecImagingRegistry::Ptr registry =
+        RigExecImagingRegistry::ForStage(stage, /* create = */ true);
+    CHECK(registry);
+    if (!registry) {
+        return;
+    }
+    CHECK(registry->OnPlaybackAdvanced(_TestKernel) == 0);
+    std::vector<std::string> errors;
+    CHECK(registry->Activate(stage, rig, UsdTimeCode(10.0), &errors));
+    const bool readsOn =
+        RigExecFrameCacheModeFromEnvironment() != RigExecFrameCacheMode::Off;
+    if (!readsOn || !RigExecBackgroundWarmingEnabled()) {
+        registry->Deactivate();
+        return;
+    }
+    CHECK(registry->OnPlaybackAdvanced(_TestKernel) == 0);
+    std::vector<double> range;
+    for (int frame = 1; frame <= 60; ++frame) {
+        range.push_back(double(frame));
+    }
+    CHECK(registry->SetWarmRange(rig, range));
+    const size_t savedInvocations = registry->GetWarmSamplingMaxInvocations();
+    const double savedMs = registry->GetWarmSamplingMaxMs();
+    registry->SetWarmSamplingBudget(1, 1.0e6);
+    const auto framesIn = [&](RigExecWarmFrameState state) {
+        const std::vector<RigExecWarmFrameState> states =
+            registry->GetFrameStates(rig, range);
+        std::vector<double> found;
+        for (size_t i = 0; i < states.size(); ++i) {
+            if (states[i] == state && range[i] != 10.0) {
+                found.push_back(range[i]);
+            }
+        }
+        return found;
+    };
+    // One frame, past the ones the pool could not have ready in time; the
+    // next call at the same playhead goes on from it.
+    CHECK(registry->OnPlaybackAdvanced(_TestKernel) == 1);
+    registry->WaitUntilBackgroundIdle();
+    const std::vector<double> first = framesIn(RigExecWarmFrameState::Cached);
+    CHECK(first.size() == 1);
+    CHECK(registry->OnPlaybackAdvanced(_TestKernel) == 1);
+    registry->WaitUntilBackgroundIdle();
+    const std::vector<double> second = framesIn(RigExecWarmFrameState::Cached);
+    CHECK(second.size() == 2);
+    if (first.size() == 1 && second.size() == 2) {
+        CHECK(first[0] >=
+              11.0 + 2.0 * kRigExecBackgroundSchedulerDefaultWorkers);
+        CHECK(first[0] <= 11.0 + 2.0 * kRigExecBackgroundSchedulerMaxWorkers);
+        CHECK(second[0] == first[0] && second[1] == first[0] + 1.0);
+        const double lead = first[0] - 10.0;
+
+        // A job held past its frame: from there the lead is one longer.
+        registry->ClearFrameCache(rig);
+        CHECK(registry->SetWarmRange(rig, range));
+        _PublishGate gate;
+        CHECK(registry->OnPlaybackAdvanced(_GatedKernel(&gate)) == 1);
+        const std::vector<double> held =
+            framesIn(RigExecWarmFrameState::Warming);
+        CHECK(held.size() == 1 && held[0] == first[0]);
+        // Running, not queued: the playhead sheds the queued ones it passes.
+        CHECK(_WaitFor([&gate] { return gate.entered.load() > 0; }, 10000));
+        CHECK(registry->SetTime(UsdTimeCode(first[0])));
+        CHECK(registry->OnPlaybackAdvanced(_TestKernel) == 1);
+        _ReleaseGate(&gate);
+        registry->WaitUntilBackgroundIdle();
+        const std::vector<double> late =
+            framesIn(RigExecWarmFrameState::Cached);
+        CHECK(!late.empty() && late.back() == first[0] + lead + 1.0);
+
+        // Back at the first playhead the lead starts again, and without a
+        // budget to stop it a call fills the pool and no more.
+        registry->ClearFrameCache(rig);
+        CHECK(registry->SetWarmRange(rig, range));
+        CHECK(registry->SetTime(UsdTimeCode(10.0)));
+        registry->SetWarmSamplingBudget(1000, 1.0e6);
+        const size_t jobs = size_t(first[0] - 11.0);
+        _PublishGate full;
+        CHECK(registry->OnPlaybackAdvanced(_GatedKernel(&full)) == jobs);
+        const std::vector<double> running =
+            framesIn(RigExecWarmFrameState::Warming);
+        CHECK(running.size() == jobs && running[0] == first[0]);
+        CHECK(registry->OnPlaybackAdvanced(_TestKernel) == 0);
+        _ReleaseGate(&full);
+        registry->WaitUntilBackgroundIdle();
+
+        // A frame whose jobs keep declining gives its place to the next.
+        registry->ClearFrameCache(rig);
+        CHECK(registry->SetWarmRange(rig, range));
+        registry->SetWarmSamplingBudget(1, 1.0e6);
+        const RigExecFrozenStepRunner declining =
+            [](const RigExecFrozenEvalContext &, const RigExecFrameInputs &,
+               RigExecFrozenArena &, RigExecRigPose *) { return false; };
+        for (size_t i = 0; i < kRigExecWarmUnwarmableAfter; ++i) {
+            CHECK(registry->OnPlaybackAdvanced(declining) == 1);
+            registry->WaitUntilBackgroundIdle();
+        }
+        CHECK(registry->OnPlaybackAdvanced(_TestKernel) == 1);
+        registry->WaitUntilBackgroundIdle();
+        const std::vector<double> next =
+            framesIn(RigExecWarmFrameState::Cached);
+        CHECK(next.size() == 1 && next[0] == first[0] + 1.0);
+
+        // The neighbors an edit left behind the playhead are not late frames.
+        registry->ClearFrameCache(rig);
+        CHECK(registry->SetWarmRange(rig, range));
+        registry->SetWarmSamplingBudget(3, 1.0e6);
+        _PublishGate edit;
+        CHECK(registry->OnEditCommitted(_GatedKernel(&edit)) == 3);
+        registry->SetWarmSamplingBudget(1, 1.0e6);
+        CHECK(registry->SetTime(UsdTimeCode(12.0)));
+        CHECK(registry->OnPlaybackAdvanced(_TestKernel) == 1);
+        _ReleaseGate(&edit);
+        registry->WaitUntilBackgroundIdle();
+        const std::vector<double> after =
+            framesIn(RigExecWarmFrameState::Cached);
+        CHECK(!after.empty() && after.back() == first[0] + 2.0);
+    }
+    // Nothing is left ahead of the last frame.
+    CHECK(registry->SetTime(UsdTimeCode(60.0)));
+    CHECK(registry->OnPlaybackAdvanced(_TestKernel) == 0);
+    registry->SetWarmSamplingBudget(savedInvocations, savedMs);
     registry->ClearFrameCache(rig);
     registry->Deactivate();
 }
@@ -7395,6 +7535,7 @@ main(int argc, char **argv)
     TestFrameStatesEvictionRetires();
     TestSamplingBudgetShapesTriggers();
     TestWarmRangeCursorSkipsVisited();
+    TestPlaybackWarmsAhead();
     TestConnectedSpaceRigWarmsRange();
     TestAffineProvidersAndExternalMoversWarmFrozen();
     TestWarmFrameStreaks();

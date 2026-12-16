@@ -10,14 +10,14 @@
 // order is scrub neighbors (+-1..N of the playhead) first, then the
 // nearest-frame-first sweep of the surrounding range.
 // Warming is triggered by edit-commit (drag release / value commit), not by
-// idle detection, with an idle signal as a secondary trigger. There are no
-// timers inside the scheduler: both triggers are explicit calls from the
-// imaging/registry layer. Any new edit bumps the rig's generation and cancels
-// its in-flight jobs: queued jobs are purged promptly, a job checks its
-// generation before it runs, and the frozen worker rechecks again before it
-// publishes -- a mismatch at any fence drops the result. A dropped job frees
-// its inputs promptly; the frame it would have warmed simply evaluates live
-// when asked.
+// idle detection, with an idle or played-frame signal as a secondary trigger.
+// There are no timers inside the scheduler: both triggers are explicit calls
+// from the imaging/registry layer. Any new edit bumps the rig's generation and
+// cancels its in-flight jobs: queued jobs are purged promptly, a job checks
+// its generation before it runs, and the frozen worker rechecks again before
+// it publishes -- a mismatch at any fence drops the result. A dropped job
+// frees its inputs promptly; the frame it would have warmed simply evaluates
+// live when asked.
 // Switches: RIGEXEC_FRAME_CACHE={on,off,warm-off}, default on,
 // where off means no cache reads, no warming, and warm-off keeps cache reads
 // while disabling background fill; RIGEXEC_ENABLE_PARALLEL_EVAL=0 likewise
@@ -600,10 +600,10 @@ public:
         RigExecWarmSamplingBudget budget = RigExecWarmSamplingBudget());
 
     /// The secondary warming trigger: call from the frame loop when the UI is
-    /// idle. Enqueues \p sweepTimes in order as Sweep -- neighbors belong to
-    /// the commit trigger -- with the same skipping, factory, cap, staleness,
-    /// budget, and gate rules as OnEditCommitted. Returns how many jobs were
-    /// enqueued.
+    /// idle, or for each frame played with the frames ahead. Enqueues \p
+    /// sweepTimes in order as Sweep -- neighbors belong to the commit trigger
+    /// -- with the same skipping, factory, cap, staleness, budget, and gate
+    /// rules as OnEditCommitted. Returns how many jobs were enqueued.
     size_t
     OnIdle(const SdfPath &rig, UsdTimeCode playhead,
            RigExecFrameGeneration generation,

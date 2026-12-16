@@ -282,6 +282,17 @@ public:
     /// frame on this thread without changing the published viewport.
     size_t OnIdle(RigExecFrozenStepRunner runner = RigExecFrozenStepRunner());
 
+    /// The warming trigger of a playing host: call after SetTime for each
+    /// frame played. Per rig, enqueues the missing frames of the explicit warm
+    /// range ahead of the playhead, from the nearest one the workers can have
+    /// ready by the time it is played (farther ahead once they were late),
+    /// sampling under half the idle budget and keeping at most two jobs per
+    /// worker in flight. Nothing is evaluated on this thread and no frame
+    /// waits for a worker: one played before its job is done evaluates live.
+    /// Returns how many jobs were enqueued.
+    size_t OnPlaybackAdvanced(
+        RigExecFrozenStepRunner runner = RigExecFrozenStepRunner());
+
     /// Frames on demand (frameTable.h, docs/specs/frames-on-demand.md).
     /// Turns the frames Hydra readers asked for at a time offset into
     /// frame-table entries, at most \p maxFrames per call, nearest the
@@ -424,7 +435,8 @@ public:
     RigExecWarmSkipReason GetLastWarmSkipReason(const SdfPath &rig);
     std::string GetLastWarmSkipDetail(const SdfPath &rig);
 
-    /// Per-trigger sampling budget shared by both triggers (per rig): max
+    /// Per-trigger sampling budget shared by the triggers (per rig;
+    /// OnPlaybackAdvanced takes half the milliseconds): max
     /// factory invocations (default 16 -- one neighbor band: a commit warms
     /// neighbors now, the sweep follows on idle ticks) and a millisecond
     /// stop measured after burst prep (default 8 ms -- cached-route
@@ -900,6 +912,14 @@ private:
         uint64_t fallbackSerial = ~uint64_t(0);
         std::set<double> fallbackDeclined;
         size_t fallbackAttempts = 0;
+        // How many frames ahead of a playing playhead jobs are handed over:
+        // grows while the playhead overtakes them, and starts again when it
+        // jumps back or warming idles (_PlaybackTimes). With it, the playhead
+        // it was last counted at and the first frame handed over since it
+        // started.
+        size_t playbackLead = 0;
+        UsdTimeCode playbackPlayhead = UsdTimeCode::EarliestTime();
+        double playbackFirst = 0.0;
         // The session's compiled rig chain bindings, refreshed with the
         // snapshot and verified per burst (a constant edited mid-compiled rig
         // moves no digest, so the pins are re-read, not trusted -- once,
@@ -1040,6 +1060,27 @@ private:
     /// held.
     std::vector<UsdTimeCode> _CursorSweepTimes(const RigSession &session,
                                                UsdTimeCode playhead);
+
+    /// The frames OnPlaybackAdvanced hands over, in playing order; updates
+    /// the session's lead. Call with _mutex held.
+    std::vector<UsdTimeCode> _PlaybackTimes(RigSession *session,
+                                            UsdTimeCode playhead) const;
+
+    /// What a sweep trigger works on, read once under _mutex: it samples
+    /// with the mutex released.
+    struct _WarmTrigger {
+        // Held across the trigger: a Deactivate in between stops the
+        // context's pool, and the last holder is what destroys it.
+        std::shared_ptr<RigExecBackgroundScheduler> scheduler;
+        std::vector<SdfPath> rigs;
+        UsdTimeCode playhead;
+    };
+    /// False with nothing to warm: no rig, or no numeric playhead.
+    bool _BeginWarmTrigger(_WarmTrigger *trigger);
+    /// Enqueues every rig's sweep: the frames ahead of the playhead while
+    /// \p playing, else those around it. Returns the jobs enqueued.
+    size_t _EnqueueSweeps(const _WarmTrigger &trigger,
+                          const RigExecFrozenStepRunner &runner, bool playing);
 
     RigExecBurstSampleCache *_PrepareWarmBurst(RigSession *session);
     /// The session's chain pins, taken from its bridge -- the bindings the
@@ -1431,6 +1472,11 @@ RIGEXEC_IMAGING_C_API int RigExecImaging_SetOnionSkinForStage(
 /// call from the frame loop when the UI is idle. Returns 0 on success,
 /// non-zero when nothing is active.
 RIGEXEC_IMAGING_C_API int RigExecImaging_OnIdleForStage(long long stageCacheId);
+/// The warming trigger of a playing host (see
+/// RigExecImagingRegistry::OnPlaybackAdvanced): call after SetTime for each
+/// frame played. Returns 0 on success, non-zero when nothing is active.
+RIGEXEC_IMAGING_C_API int
+RigExecImaging_OnPlaybackAdvancedForStage(long long stageCacheId);
 /// Per-phase viewport profile totals to a text file, then cleared. Needs
 /// RIGEXEC_IMAGING_PROFILE set when the rig was activated.
 RIGEXEC_IMAGING_C_API int

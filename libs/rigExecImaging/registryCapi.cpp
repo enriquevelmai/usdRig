@@ -444,6 +444,17 @@ RigExecImaging_OnIdleForStage(long long stageCacheId)
 }
 
 int
+RigExecImaging_OnPlaybackAdvancedForStage(long long stageCacheId)
+{
+    const RegistryPtr context = _ForStage(stageCacheId);
+    if (!context || !context->IsActive()) {
+        return 1;
+    }
+    context->OnPlaybackAdvanced();
+    return 0;
+}
+
+int
 RigExecImaging_ServiceFrameDemandForStage(long long stageCacheId)
 {
     const RegistryPtr context = _ForStage(stageCacheId);

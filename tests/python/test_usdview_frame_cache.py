@@ -31,6 +31,7 @@ class _Library:
         self.ranges = []
         self.commits = 0
         self.idles = 0
+        self.played = 0
         self.states = {}
         self.stateQueries = 0
         self.cacheIds = set()
@@ -76,6 +77,11 @@ class _Library:
     def RigExecImaging_OnIdleForStage(self, cacheId):
         self._note(cacheId)
         self.idles += 1
+        return 0
+
+    def RigExecImaging_OnPlaybackAdvancedForStage(self, cacheId):
+        self._note(cacheId)
+        self.played += 1
         return 0
 
     def RigExecImaging_SetWeightOverlayForStage(self, cacheId, path):
@@ -354,6 +360,23 @@ def TestPlaybackPausesAndResumesIdle():
         _Stop(container)
 
 
+def TestPlayedFramesWarmAhead():
+    container, stage = _Container()
+    try:
+        container._OnFrameChanged(Usd.TimeCode(2))
+        assert (container._lib.played, container._lib.idles) == (0, 1)
+        container._api.dataModel.playing = True
+        container._OnFrameChanged(Usd.TimeCode(3))
+        container._OnFrameChanged(Usd.TimeCode(4))
+        assert (container._lib.played, container._lib.idles) == (2, 1)
+        # An edit while playing still commits first.
+        container._warmingCommitPending = True
+        container._OnFrameChanged(Usd.TimeCode(1))
+        assert (container._lib.commits, container._lib.played) == (1, 2)
+    finally:
+        _Stop(container)
+
+
 def TestNonAuthoringActionsWakeCache():
     container, stage = _Container()
     try:
@@ -397,6 +420,7 @@ def main():
              TestNativeAttemptProgressKeepsDriverAwake,
              TestStripFollowsRangeAndRootEdits,
              TestPlaybackPausesAndResumesIdle,
+             TestPlayedFramesWarmAhead,
              TestNonAuthoringActionsWakeCache]
     for test in tests:
         test()

@@ -74,6 +74,10 @@ class _ScopedLibrary(object):
         self.calls.append(("OnIdleForStage", cacheId))
         return 0
 
+    def RigExecImaging_OnPlaybackAdvancedForStage(self, cacheId):
+        self.calls.append(("OnPlaybackAdvancedForStage", cacheId))
+        return 0
+
     def RigExecImaging_OnEditCommittedForStage(self, cacheId):
         self.calls.append(("OnEditCommittedForStage", cacheId))
         return 0
@@ -232,8 +236,10 @@ def TestForStageRouting():
 
         a.OnEditCommitted()
         a.OnIdle()
-        _Check(lib.calls[-2:] == [("OnEditCommittedForStage", a.CacheId()),
-                                  ("OnIdleForStage", a.CacheId())],
+        a.OnPlaybackAdvanced()
+        _Check(lib.calls[-3:] == [("OnEditCommittedForStage", a.CacheId()),
+                                  ("OnIdleForStage", a.CacheId()),
+                                  ("OnPlaybackAdvancedForStage", a.CacheId())],
                "warming triggers reach A only")
 
         # Warming: present optional feature, reached by its legacy name.

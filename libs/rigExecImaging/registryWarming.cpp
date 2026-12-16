@@ -1,10 +1,12 @@
 // RigExec imaging warming: the background-warming triggers and their
 // budgets. OnEditCommitted and OnIdle resolve each session's standing burst
 // route, build the sweep (retired frames prepended ahead of the cursor
-// sweep) and enqueue through the scheduler with the sampling stop; OnIdle
-// serves frames on demand first and falls back to one live-evaluator fill
-// once the workers have drained. The rewarm queue, the per-frame fallback,
-// the cursor sweep and the skip/budget accessors live here.
+// sweep) and enqueue through the scheduler with the sampling stop;
+// OnPlaybackAdvanced hands over the frames a playing playhead is about to
+// reach; OnIdle serves frames on demand first and falls back to one
+// live-evaluator fill once the workers have drained. The rewarm queue, the
+// per-frame fallback, the cursor sweep and the skip/budget accessors live
+// here.
 #include "registry.h"
 
 #include "rigExecPlayback/backgroundScheduler.h"
@@ -286,39 +288,104 @@ RigExecImagingRegistry::_CursorSweepTimes(const RigSession &session,
     return times;
 }
 
+std::vector<UsdTimeCode>
+RigExecImagingRegistry::_PlaybackTimes(RigSession *session,
+                                       UsdTimeCode playhead) const
+{
+    std::vector<UsdTimeCode> times;
+    if (!session->warmRangeActive || !session->bridge || !_scheduler ||
+        !_warmIndex) {
+        return times;
+    }
+    // A running job and the next one for every worker. While the pool keeps
+    // up with playback a job is done within as many frames as there are
+    // workers, so a lead of as many frames as jobs leaves room for a slow one.
+    constexpr size_t kJobsPerWorker = 2;
+    const size_t jobs = kJobsPerWorker * size_t(_scheduler->GetWorkerCount());
+    if (session->playbackLead == 0 || playhead < session->playbackPlayhead) {
+        session->playbackLead = jobs;
+        session->playbackFirst = std::numeric_limits<double>::infinity();
+    }
+    session->playbackPlayhead = playhead;
+    // A frame nearer than the lead could still be warming when the playhead
+    // gets there, which evaluates it a second time. Every frame a job handed
+    // over here is late by says the pool needs one more; one behind the first
+    // of them is an edit's or an idle sweep's.
+    const std::vector<UsdTimeCode> inFlight =
+        _scheduler->InFlightTimes(session->rigPath);
+    const auto handedOver = std::lower_bound(
+        inFlight.begin(), inFlight.end(), UsdTimeCode(session->playbackFirst));
+    if (handedOver != inFlight.end() && *handedOver <= playhead) {
+        ++session->playbackLead;
+    }
+    if (inFlight.size() >= jobs) {
+        return times;
+    }
+    std::vector<double> ahead;
+    for (const double time : _WarmWindow(*session, playhead)) {
+        if (time > playhead.GetValue()) {
+            ahead.push_back(time);
+        }
+    }
+    if (ahead.size() <= session->playbackLead) {
+        return times;
+    }
+    ahead.erase(ahead.begin(),
+                ahead.begin() + std::ptrdiff_t(session->playbackLead));
+    const std::vector<RigExecWarmFrameState> states = _warmIndex->States(
+        session->rigPath, ahead,
+        _scheduler->CurrentGeneration(session->rigPath),
+        RigExecFrameCacheCompiledRigSignature(session->bridge->GetEvaluator()));
+    const size_t room = jobs - inFlight.size();
+    for (size_t i = 0; i < ahead.size() && times.size() < room; ++i) {
+        if (states[i] != RigExecWarmFrameState::Cached &&
+            states[i] != RigExecWarmFrameState::Warming &&
+            !_warmIndex->IsUnwarmable(session->rigPath, ahead[i])) {
+            times.emplace_back(ahead[i]);
+        }
+    }
+    if (!times.empty()) {
+        session->playbackFirst =
+            std::min(session->playbackFirst, times.front().GetValue());
+    }
+    return times;
+}
+
+bool
+RigExecImagingRegistry::_BeginWarmTrigger(_WarmTrigger *trigger)
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (_sessions.empty() || !_scheduler) {
+        return false;
+    }
+    trigger->scheduler = _scheduler;
+    for (const RigSession &session : _sessions) {
+        if (!session.playback) {
+            trigger->rigs.push_back(session.rigPath);
+        }
+    }
+    trigger->playhead = _lastTime;
+    return !trigger->rigs.empty() && trigger->playhead.IsNumeric() &&
+           std::isfinite(trigger->playhead.GetValue());
+}
+
 size_t
 RigExecImagingRegistry::OnEditCommitted(RigExecFrozenStepRunner runner)
 {
     // Snapshot the rigs and the playhead under a short lock; the triggers
     // below sample outside it (their factories re-resolve each session, so
     // a Deactivate mid-trigger only skips frames, never dangles).
-    std::vector<SdfPath> rigs;
-    UsdTimeCode playhead;
-    // Held across the unlocked trigger below: a Deactivate in between stops
-    // the context's pool, and the last holder is what destroys it.
-    std::shared_ptr<RigExecBackgroundScheduler> scheduler;
-    {
-        std::lock_guard<std::mutex> lock(_mutex);
-        if (_sessions.empty() || !_scheduler) {
-            return 0;
-        }
-        scheduler = _scheduler;
-        for (const RigSession &session : _sessions) {
-            if (!session.playback) {
-                rigs.push_back(session.rigPath);
-            }
-        }
-        playhead = _lastTime;
-    }
-    if (rigs.empty() || playhead.IsDefault() ||
-        !std::isfinite(playhead.GetValue())) {
+    _WarmTrigger trigger;
+    if (!_BeginWarmTrigger(&trigger)) {
         return 0;
     }
+    RigExecBackgroundScheduler *const scheduler = trigger.scheduler.get();
+    const UsdTimeCode playhead = trigger.playhead;
     // The runner passes through unresolved: BuildWarmWork reads
     // production-ness off the null before resolving it to the production
     // runner itself.
     size_t enqueued = 0;
-    for (const SdfPath &rig : rigs) {
+    for (const SdfPath &rig : trigger.rigs) {
         const RigExecFrameGeneration generation =
             scheduler->CurrentGeneration(rig);
         // The session's standing burst: rebuilt when its pins moved,
@@ -452,38 +519,17 @@ RigExecImagingRegistry::_WarmOneFallbackFrame(RigSession *session,
 }
 
 size_t
-RigExecImagingRegistry::OnIdle(RigExecFrozenStepRunner runner)
+RigExecImagingRegistry::_EnqueueSweeps(const _WarmTrigger &trigger,
+                                       const RigExecFrozenStepRunner &runner,
+                                       bool playing)
 {
-    // Frames on demand first: cached frames become entries, the rest join
-    // the rewarm lane the sweep below enqueues before anything else.
-    ServiceFrameDemand(8, /* allowFallback = */ true);
-    std::vector<SdfPath> rigs;
-    UsdTimeCode playhead;
-    // Held across the unlocked trigger below: a Deactivate in between stops
-    // the context's pool, and the last holder is what destroys it.
-    std::shared_ptr<RigExecBackgroundScheduler> scheduler;
-    {
-        std::lock_guard<std::mutex> lock(_mutex);
-        if (_sessions.empty() || !_scheduler) {
-            return 0;
-        }
-        scheduler = _scheduler;
-        for (const RigSession &session : _sessions) {
-            if (!session.playback) {
-                rigs.push_back(session.rigPath);
-            }
-        }
-        playhead = _lastTime;
-    }
-    if (rigs.empty() || playhead.IsDefault() ||
-        !std::isfinite(playhead.GetValue())) {
-        return 0;
-    }
+    RigExecBackgroundScheduler *const scheduler = trigger.scheduler.get();
+    const UsdTimeCode playhead = trigger.playhead;
     // The runner passes through unresolved: BuildWarmWork reads
     // production-ness off the null before resolving it to the production
     // runner itself.
     size_t enqueued = 0;
-    for (const SdfPath &rig : rigs) {
+    for (const SdfPath &rig : trigger.rigs) {
         const RigExecFrameGeneration generation =
             scheduler->CurrentGeneration(rig);
         // The standing burst, as in OnEditCommitted: cached route when
@@ -499,18 +545,28 @@ RigExecImagingRegistry::OnIdle(RigExecFrozenStepRunner runner)
             for (RigSession &session : _sessions) {
                 if (session.rigPath == rig && !session.playback &&
                     session.bridge) {
+                    if (playing) {
+                        sweepTimes = _PlaybackTimes(&session, playhead);
+                        if (sweepTimes.empty()) {
+                            break;
+                        }
+                    }
                     burst = _PrepareWarmBurst(&session);
                     useCachedRoute = burst && burst->usable;
                     allowPlainRoute =
                         burst && !burst->usable &&
                         (session.burstOverrun || session.burstUpstreamVaries ||
                          (session.burstDeclined && session.upstream));
-                    sweepTimes = _CursorSweepTimes(session, playhead);
-                    // Retired frames first here too: without-Qt the idle
-                    // tick is the only recurring driver.
-                    _PrependPendingRewarm(&session, playhead, &sweepTimes);
+                    if (!playing) {
+                        session.playbackLead = 0;
+                        sweepTimes = _CursorSweepTimes(session, playhead);
+                        // Retired frames first here too: without-Qt the idle
+                        // tick is the only recurring driver.
+                        _PrependPendingRewarm(&session, playhead, &sweepTimes);
+                    }
                     budget.maxFactoryInvocations = _warmSamplingMaxInvocations;
-                    budget.maxMs = _warmSamplingMaxMs;
+                    // A played frame has its own drawing to do as well.
+                    budget.maxMs = _warmSamplingMaxMs * (playing ? 0.5 : 1.0);
                     // Stamped after prep: the stop bounds factory sampling,
                     // not the burst prep above (frozen refresh + rebuild),
                     // which runs outside the factory budget under its own
@@ -533,12 +589,27 @@ RigExecImagingRegistry::OnIdle(RigExecFrozenStepRunner runner)
             scheduler->OnIdle(rig, playhead, generation, std::move(sweepTimes),
                               std::move(factory), budget);
     }
+    return enqueued;
+}
+
+size_t
+RigExecImagingRegistry::OnIdle(RigExecFrozenStepRunner runner)
+{
+    // Frames on demand first: cached frames become entries, the rest join
+    // the rewarm lane the sweep below enqueues before anything else.
+    ServiceFrameDemand(8, /* allowFallback = */ true);
+    _WarmTrigger trigger;
+    if (!_BeginWarmTrigger(&trigger)) {
+        return 0;
+    }
+    const size_t enqueued =
+        _EnqueueSweeps(trigger, runner, /* playing = */ false);
     // Workers remain the preferred route. If they made no progress and
     // have drained, fill one outstanding frame through the live evaluator.
     // This covers dynamic rigs and operations whose inputs cannot freeze,
     // without maintaining another operation allowlist. Never run during a
     // preview, when warming is disabled, or for an injected test runner.
-    const auto background = scheduler->Stats();
+    const auto background = trigger.scheduler->Stats();
     if (!runner && enqueued == 0 && background.queuedDepth == 0 &&
         background.running == 0 && RigExecParallelEvaluationEnabled()) {
         std::lock_guard<std::mutex> lock(_mutex);
@@ -551,13 +622,23 @@ RigExecImagingRegistry::OnIdle(RigExecFrozenStepRunner runner)
                         session.bridge->GetFrameCacheMode(), true)) {
                     continue;
                 }
-                if (_WarmOneFallbackFrame(&session, playhead)) {
+                if (_WarmOneFallbackFrame(&session, trigger.playhead)) {
                     break;
                 }
             }
         }
     }
     return enqueued;
+}
+
+size_t
+RigExecImagingRegistry::OnPlaybackAdvanced(RigExecFrozenStepRunner runner)
+{
+    _WarmTrigger trigger;
+    if (!RigExecBackgroundWarmingEnabled() || !_BeginWarmTrigger(&trigger)) {
+        return 0;
+    }
+    return _EnqueueSweeps(trigger, runner, /* playing = */ true);
 }
 
 size_t

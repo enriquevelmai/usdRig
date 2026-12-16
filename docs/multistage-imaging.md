@@ -195,6 +195,7 @@ Every name below carries the `RigExecImaging_` prefix.
 | `int SetTimeForStage(long long id, double frame)` | |
 | `int OnEditCommittedForStage(long long id)` | the primary warming trigger |
 | `int OnIdleForStage(long long id)` | the secondary warming trigger |
+| `int OnPlaybackAdvancedForStage(long long id)` | the warming trigger of a playing host, after `SetTimeForStage` for each frame played |
 | `int ServiceFrameDemandForStage(long long id)` | frames on demand: the entries added, -1 when inactive |
 | `int HasFrameDemandForStage(long long id)` | 1 while demand waits, 0 when none, -1 when inactive |
 | `int WriteProfileSummaryForStage(long long id, const char *path)` | |

@@ -969,6 +969,7 @@ TestMultiStage(const std::string &examplesDir)
         // A's triggers, warm range and clear leave B alone.
         CHECK(RigExecImaging_OnEditCommittedForStage(a->id) == 0);
         CHECK(RigExecImaging_OnIdleForStage(a->id) == 0);
+        CHECK(RigExecImaging_OnPlaybackAdvancedForStage(a->id) == 0);
         const double range[3] = {1030.0, 1031.0, 1032.0};
         CHECK(RigExecImaging_WarmRangeForStage(a->id, kTurretRig, range, 3) ==
               0);
@@ -1048,6 +1049,7 @@ TestMultiStage(const std::string &examplesDir)
     CHECK(_ContextOf(a->stage)->MutableSchedulerProfiler() == nullptr);
     CHECK(_ContextOf(b->stage)->MutableSchedulerProfiler() != nullptr);
     CHECK(RigExecImaging_OnIdleForStage(a->id) == 1);
+    CHECK(RigExecImaging_OnPlaybackAdvancedForStage(a->id) == 1);
     CHECK(RigExecImaging_OnEditCommittedForStage(a->id) == 1);
     CHECK(RigExecImaging_IsActiveForStage(b->id) == 1);
     CHECK(RigExecImaging_IsActiveForStage(c->id) == 1);
