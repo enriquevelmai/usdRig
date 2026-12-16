@@ -83,8 +83,7 @@ A member that is taken can still fail to translate, and its chain then
 runs on the CPU for that frame: a layered skin whose mask meets a mover
 envelope that is not full strength, since a program entry holds one
 envelope; a delta mush with `frameTransport = corner`, whose per-corner
-angle weights no vertex frame holds, or with a `computationToTarget` other
-than the identity; and any member the CPU op itself would refuse, which the
+angle weights no vertex frame holds; and any member the CPU op itself would refuse, which the
 op then reports. The stats print a `GPUSTATS refused` line for it, with the
 mover and the reason.
 
@@ -270,14 +269,16 @@ device (lavapipe), with one compute queue.
   wrote. The layout lists the passes in order, and the runner dispatches
   that list, swapping two point buffers, with the points that entered the
   mush bound to every pass: today `iterations` smoothing passes, the first
-  reading the program's output, then one reconstruct pass. Its
+  reading the program's output, then one reconstruct pass, between two that
+  carry the points where the mush has a computation space. Its
   tables are uploaded once per layout: the smoothing table as rows of
   neighbours and weights, with a pinned vertex's row empty; per vertex the
   step times its smooth weight and the reciprocal of its weight sum; the
   terms of its posed normal as rows of vertex triples, so the normal is
   gathered by the vertex and never scattered into its neighbours; the
   vertex whose edge gives its tangent; the rest detail already projected on
-  the rest frame, with the displacement applied; and the envelope. The
+  the rest frame; and the envelope. The displacement, and an envelope that is
+  one weight everywhere, are frame floats. The
   reconstruct pass builds the posed frame with the CPU kernel's guards, a
   normal or a tangent that does not normalise and an edge collapsed onto
   the normal, and a vertex that fails one, or whose result is not finite,

@@ -45,8 +45,8 @@ detail restoration. `frameTransport = triangle` keeps the vertex frame but sums
 its normal over the triangle at each face corner, which in a quad leaves out
 the opposite vertex, and takes its edge from the vertex's first corner in
 face order: the same mesh with its faces listed in another order restores
-its detail on other tangents, so a mesh matched against Maya keeps the face
-order it was exported with.
+its detail on other tangents, so a mesh matched against another application
+keeps the face order it was exported with.
 `smoothWeights` participates inside every smoothing iteration, separate from
 the final envelope. Explicit `edges` preserve loose edges, `onlySmooth`
 disables detail restoration, and `displacement` scales restored detail.
@@ -63,10 +63,10 @@ unconstrained. Nonzero values need a uniform average, `smoothing = simple`
 or `rest` with `distanceWeight = 0`: `lengthWeighted` steps are not held, and
 a `distanceWeight` is unverified, so under either the mover fails.
 
-To match Maya's deltaMush, author `smoothing = rest` with
-`frameTransport = triangle`, and `inputs:step` at 0.9 times Maya's
-`smoothingStep`: Maya's default 0.5 is `inputs:step = 0.45`. Maya's
-`inwardConstraint` and `outwardConstraint` carry over as they are.
+Other delta mush deformers scale their smoothing step by 0.9. To match one,
+author `smoothing = rest` with `frameTransport = triangle`, and `inputs:step`
+at 0.9 times its step: 0.5 there is `inputs:step = 0.45`. Inward and outward
+constraints carry over as they are.
 
 `computationToTarget`, optionally followed by the `rigExec:frame` provider,
 keeps smoothing in the original object's coordinate space under nonuniform
@@ -74,15 +74,14 @@ scale. Saved rest points stay in that computation space.
 
 `.rigexec` exports carry these settings and the mesh's handedness.
 
-With `RIGEXEC_GPU_DEFORM=readback`, a mush that ends a chain of skins and
-blend shapes runs on the GPU device after them, as float smoothing passes
-and one pass that restores the detail (`docs/specs/gpu-device.md`). With
-`shader` the same chain runs there too and its points are read back, since
-Storm draws one pass per point. Animating `displacement` or the mover's
-envelope weight rebuilds nothing there. A mush with `frameTransport = corner`,
-constraints under `frameTransport = vertex`, more than 1000 iterations, a
-`computationToTarget` other than the identity or a `rigExec:frame` provider
-stays on the CPU.
+With `RIGEXEC_GPU_DEFORM=readback`, a mush that ends a chain of skins,
+layered skins, blend shapes and soft modifications runs on the GPU device
+after them, as float smoothing passes and one pass that restores the detail
+(`docs/specs/gpu-device.md`). With `shader` the same chain runs there too
+and its points are read back, since Storm draws one pass per point.
+Animating `displacement` or the mover's envelope weight rebuilds nothing
+there. A mush with `frameTransport = corner`, constraints under
+`frameTransport = vertex` or more than 1000 iterations stays on the CPU.
 
 ## Wiring
 

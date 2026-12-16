@@ -1,6 +1,6 @@
 ---
 title: Soft modification
-summary: A handle that moves, turns and scales a round patch of a surface about its own pivot, as Maya's softMod does, from a sphere weight and three matrix movers.
+summary: A handle that moves, turns and scales a round patch of a surface about its own pivot, from a sphere weight and three matrix movers.
 order: 37
 ---
 
@@ -20,9 +20,9 @@ q' = c + w t + (q - c) S_w R_w        S_w = 1 + w (S - 1)
 ```
 
 where `R_w` turns by the fraction `w` of the handle's angle about its axis.
-This is Maya's softMod: over recorded cases with every channel, a moved base,
-another radius and other centres, the nodes below agree with it to a
-thousandth of a unit on points that move up to 86 units.
+This is the law of the deformer animators know by this name: over recorded cases
+with every channel, a moved base, another radius and other centres, the nodes
+below agree with it to a thousandth of a unit on points that move up to 86 units.
 
 ## Why three movers
 
@@ -56,7 +56,7 @@ A handle that only translates, or only turns, needs its one mover.
    `inputs:falloffMin` is 0 and `inputs:falloffMax` is the radius.
    `rigExec:falloffProfile` is `curve` and `rigExec:falloffCurve` holds two
    knots, 0 at 0 and 1 at 1, each with a slope of one half, which is
-   `0.5 t + 1.5 t^2 - t^3`, the ramp Maya's softMod starts with. The profile
+   `0.5 t + 1.5 t^2 - t^3`, the usual ramp of a soft modification. The profile
    is baked to a table of 257 samples; `inputs:falloffSamples` takes a longer
    one. `inputs:strength` is the envelope.
 5. **The movers.** Three matrix movers with the same weight object, each
@@ -66,7 +66,7 @@ A handle that only translates, or only turns, needs its one mover.
 
 ## After a skin
 
-Maya measures the falloff on the points the soft modification is given. After a
+The falloff is measured on the points the soft modification is given. After a
 skin those are the skinned points, so `rigExec:weightTarget` names the skin
 mover as its `rigExecReadPhase`:
 
@@ -96,13 +96,11 @@ bin\launch_usdview.bat docs\examples\soft_modification.usda
 
 ## What it does not cover
 
-- A softMod's surface falloff mode, its falloff around a selection, and its
-  per-axis falloff switches, which also keep the axes they turn off from
-  moving.
-- A softMod whose `bindPreMatrix` is not the inverse of the handle's parent
-  matrix. Maya takes a point to the base with the one and back with the other,
-  so a mismatch shifts every point inside the radius and leaves a step at its
-  edge.
+- A falloff measured along the surface or around a selection, and switches that
+  leave an axis out of the falloff.
+- An imported soft modification whose bind matrix is not the inverse of its
+  handle's parent matrix. Such a setup shifts every point inside the radius and
+  leaves a step at its edge.
 
 ## See also
 

@@ -92,6 +92,9 @@ inline constexpr int RigExecGpuRadialFloats = 27;
 /// falloffMin, the falloff's span or 0 for a hard step, invert, strength.
 inline constexpr int RigExecGpuSphereFloats = 25;
 
+/// Floats a frame holds for the delta mush that ends its chain.
+constexpr uint32_t kRigExecGpuDeformMushFloats = 28;
+
 /// What a compiled rig fixes for one chain.
 ///
 /// Op entries, kind by kind (a, b, c, d):
@@ -114,9 +117,6 @@ inline constexpr int RigExecGpuSphereFloats = 25;
 ///  - SphereWeight: a = staticF offset of c falloff samples; fewer than two
 ///    is a linear falloff. frame = [enable, sphere(25)].
 /// Row starts are absolute entry indices into the b and c tables.
-/// Floats a frame holds for the delta mush that ends its chain.
-constexpr uint32_t kRigExecGpuDeformMushFloats = 28;
-
 struct RigExecGpuDeformLayout {
     uint32_t pointCount = 0;
     std::vector<int32_t> ops;

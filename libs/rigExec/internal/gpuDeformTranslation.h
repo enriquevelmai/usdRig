@@ -7,7 +7,8 @@
 // into a shared layout and reused while every op's static key holds; each
 // frame then copies only matrices, palettes, sample scales and control-point
 // deltas. A delta mush that ends the chain is translated to the passes that
-// follow the program (rigExecMath/gpuDeltaMushProgram.h), all of it layout.
+// follow the program (rigExecMath/gpuDeltaMushProgram.h), whose displacement,
+// constant envelope and computation space are frame floats.
 #ifndef RIGEXEC_GPU_DEFORM_TRANSLATION_H
 #define RIGEXEC_GPU_DEFORM_TRANSLATION_H
 
