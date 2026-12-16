@@ -25,6 +25,10 @@ default `../usd-install` (or the path supplied through `USD_INSTALL_DIR`).
   `primOrigin` inherited from the control prim so picking a guide selects its
   control.
 
+- In usdview a selected control's guide is drawn opaque while it is selected,
+  whatever opacity the rig gives it
+  (`RigExecImaging_SetShownGuidesForStage`).
+
 ### Locked interpretations (flagged as assumptions)
 
 - `circle` and `box` are the planar shapes (normal +Y, drawn in the local XZ

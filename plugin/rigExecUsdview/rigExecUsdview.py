@@ -189,6 +189,7 @@ class RigExecUsdviewContainer(PluginContainer):
         self._timeline = None
         self._rigPaths = []
         self._cachedStage = None
+        self._shownGuides = set()
         self._stageNoticeKey = None
         self._activating = False
         self._undoStack = None
@@ -1548,10 +1549,12 @@ class RigExecUsdviewContainer(PluginContainer):
         if imaging is None or not imaging.Has("SetShownGuides"):
             return
         dataModel = self._api.dataModel
-        # With nothing selected usdview selects the pseudo-root.
-        imaging.SetShownGuides(
-            [path for path in dataModel.selection.getPrimPaths()
-             if path.IsPrimPath()])
+        controls = {prim.GetPath() for prim in dataModel.selection.getPrims()
+                    if prim.GetTypeName() == "RigExecControl"}
+        if controls == self._shownGuides:
+            return
+        self._shownGuides = controls
+        imaging.SetShownGuides(sorted(controls))
         # usdview keeps the bounds it computed while a control was hidden,
         # and frames the selection from them.
         clearCaches = getattr(dataModel, "_clearCaches", None)
@@ -1575,6 +1578,7 @@ class RigExecUsdviewContainer(PluginContainer):
                     stage.GetSessionLayer()))
         self._ObserveStage(stage)
         self._ActivateCurrentStage()
+        self._shownGuides = set()
         self._ShowSelectedGuides()
         # After activation, so the first gizmo target is resolved
         # against a stage the evaluator has already published.
