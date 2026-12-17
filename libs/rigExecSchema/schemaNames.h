@@ -166,6 +166,7 @@ inline constexpr const char *const RigExecSmoothMover = "RigExecSmoothMover";
 inline constexpr const char *const RigExecSpaceSwitch = "RigExecSpaceSwitch";
 inline constexpr const char *const RigExecSphereWeight = "RigExecSphereWeight";
 inline constexpr const char *const RigExecSplineIk = "RigExecSplineIk";
+inline constexpr const char *const RigExecSpringIk = "RigExecSpringIk";
 inline constexpr const char *const RigExecStaticWeight = "RigExecStaticWeight";
 inline constexpr const char *const RigExecSurfaceBindingMover =
     "RigExecSurfaceBindingMover";
@@ -296,6 +297,7 @@ inline constexpr const char *const inputsAxisMask = "inputs:axisMask";
 inline constexpr const char *const inputsBendCompliance =
     "inputs:bendCompliance";
 inline constexpr const char *const inputsBendStiffness = "inputs:bendStiffness";
+inline constexpr const char *const inputsBendWeights = "inputs:bendWeights";
 inline constexpr const char *const inputsBias = "inputs:bias";
 inline constexpr const char *const inputsBulge = "inputs:bulge";
 inline constexpr const char *const inputsBulgeMax = "inputs:bulgeMax";
@@ -368,6 +370,7 @@ inline constexpr const char *const inputsMask = "inputs:mask";
 inline constexpr const char *const inputsMax = "inputs:max";
 inline constexpr const char *const inputsMaxDisplacement =
     "inputs:maxDisplacement";
+inline constexpr const char *const inputsMaxReach = "inputs:maxReach";
 inline constexpr const char *const inputsMaxStrength = "inputs:maxStrength";
 inline constexpr const char *const inputsMidFollowWeight =
     "inputs:midFollowWeight";

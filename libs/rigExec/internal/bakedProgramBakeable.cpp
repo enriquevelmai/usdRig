@@ -101,6 +101,7 @@ _IsBakedSolverType(const TfToken &type)
 {
     return type == SchemaType::RigExecFkChain ||
            type == SchemaType::RigExecTwoBoneIk ||
+           type == SchemaType::RigExecSpringIk ||
            type == SchemaType::RigExecBlendPointFrames ||
            type == SchemaType::RigExecSplineIk ||
            type == SchemaType::RigExecTwistDistribution ||

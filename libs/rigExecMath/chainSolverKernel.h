@@ -1,5 +1,6 @@
-// The FK chain and the analytic two-bone IK over four-point frames, shared by
-// the native (Gf) path, the runtime (Rr) and the solver ops. Header-only.
+// The FK chain, the analytic two-bone IK and the spring IK over four-point
+// frames, shared by the native (Gf) path, the runtime (Rr) and the solver
+// ops. Header-only.
 //
 // Host types come from RigExecDualQuatMath<Point, Double>. Frames, chain
 // elements and IK parameters are duck-typed: a frame has `points` (four
@@ -32,6 +33,91 @@ namespace chainSolverDetail {
 constexpr uint32_t kFrameValid = 1u << 0;
 constexpr uint32_t kFrameDegenerate = 1u << 1;
 constexpr uint32_t kFrameReflected = 1u << 2;
+
+/// The spring IK tries its fraction at this many even steps to bracket the
+/// first one that reaches, then halves the bracket until it holds no other
+/// fraction.
+constexpr int kSpringIkSamples = 32;
+/// A spring IK chain of up to this many bones is solved without the heap.
+constexpr size_t kSpringIkHeldBones = 8;
+
+/// \p count values of a solve's working state: in place up to \p Inline of
+/// them and on the heap past that.
+template <class T, size_t Inline> class Held {
+public:
+    explicit Held(size_t count, const T &value = T()) : _size(count)
+    {
+        if (count > Inline) {
+            _more.assign(count, value);
+            _data = _more.data();
+        } else {
+            _held.fill(value);
+            _data = _held.data();
+        }
+    }
+    Held(const Held &) = delete;
+    Held &operator=(const Held &) = delete;
+
+    T &operator[](size_t i)
+    {
+        return _data[i];
+    }
+    const T &operator[](size_t i) const
+    {
+        return _data[i];
+    }
+    T *begin()
+    {
+        return _data;
+    }
+    T *end()
+    {
+        return _data + _size;
+    }
+    T *data()
+    {
+        return _data;
+    }
+    const T *data() const
+    {
+        return _data;
+    }
+    size_t size() const
+    {
+        return _size;
+    }
+
+private:
+    std::array<T, Inline> _held;
+    std::vector<T> _more;
+    T *_data;
+    size_t _size;
+};
+/// Two fractions whose reaches differ by less than this are as near a goal
+/// neither reaches; the solve is in RigExecScratch, so this is its rounding
+/// and not kRigExecLengthEpsilon.
+constexpr RigExecScratch kSpringIkReachEpsilon = 1e-12;
+
+/// The fraction in [\p low, \p high] with the least \p miss, the first of
+/// those as near, by thirds. \p rate bounds how much the miss changes per
+/// unit of fraction: where what is left of the range cannot change it by
+/// kSpringIkReachEpsilon the lower end stands.
+template <class Miss>
+RigExecScratch
+SpringIkNearest(RigExecScratch low, RigExecScratch high, RigExecScratch rate,
+                const Miss &miss)
+{
+    while ((high - low) * rate > kSpringIkReachEpsilon) {
+        const RigExecScratch third = (high - low) / RigExecScratch(3.0);
+        if (!(low + third > low && high - third < high))
+            break;
+        if (miss(high - third) + kSpringIkReachEpsilon < miss(low + third))
+            low += third;
+        else
+            high -= third;
+    }
+    return low;
+}
 
 template <class Double>
 RigExecReal
@@ -152,6 +238,49 @@ NarrowFrame(const ScratchPoints &points)
         f.points[i] = Narrow<Double>(points[i]);
     f.flags = kFrameValid;
     return f;
+}
+
+/// The handles of \p count solved \p frames measured in \p space, which
+/// the chain's lengths were taken in: each keeps its direction and takes
+/// the length \p space gives it.
+template <class F, class M>
+void
+SpaceHandles(const M &space, F *frames, size_t count)
+{
+    for (size_t f = 0; space != M(1.0) && f < count; ++f) {
+        for (size_t a = 1; a < 4; ++a) {
+            const auto handle = frames[f].points[a];
+            const RigExecReal length = handle.GetLength();
+            if (length < kRigExecLengthEpsilon)
+                continue;
+            const auto direction = handle / length;
+            const RigExecReal factor =
+                space.TransformDir(direction).GetLength();
+            frames[f].points[a] = direction * (length * factor);
+        }
+    }
+}
+
+/// The unit part of \p candidate across the unit \p along; of the world
+/// axis least along it when \p candidate has none.
+inline ScratchVec
+UnitAcross(const ScratchVec &along, const ScratchVec &candidate)
+{
+    ScratchVec across = candidate - along * RrDot(along, candidate);
+    if (across.GetLength() < kRigExecLengthEpsilon) {
+        const ScratchVec axes[3] = {ScratchVec(1.0, 0.0, 0.0),
+                                    ScratchVec(0.0, 1.0, 0.0),
+                                    ScratchVec(0.0, 0.0, 1.0)};
+        RigExecScratch best = 2.0;
+        for (const ScratchVec &axis : axes) {
+            const RigExecScratch align = std::abs(RrDot(axis, along));
+            if (align < best) {
+                best = align;
+                across = axis - along * RrDot(along, axis);
+            }
+        }
+    }
+    return across.GetNormalized();
 }
 
 } // namespace chainSolverDetail
@@ -372,22 +501,8 @@ RigExecSolveTwoBoneIkKernel(const F &rootFrame, const F &effectorFrame,
     if (poleDir.GetLength() > kRigExecLengthEpsilon) {
         bendUp = poleDir.GetNormalized();
     } else {
-        V candidate = Widen(rest[0][2]);
-        candidate -= aim * RrDot(aim, candidate);
-        if (candidate.GetLength() < kRigExecLengthEpsilon) {
-            const V axes[3] = {V(1.0, 0.0, 0.0), V(0.0, 1.0, 0.0),
-                               V(0.0, 0.0, 1.0)};
-            S best = 2.0;
-            for (const V &axis : axes) {
-                const S align = std::abs(RrDot(axis, aim));
-                if (align < best) {
-                    best = align;
-                    candidate = axis - aim * RrDot(aim, axis);
-                }
-            }
-        }
-        bendUp = Rotate(candidate.GetNormalized(), aim,
-                        S(params.preferredBendRadians));
+        bendUp = Rotate(chainSolverDetail::UnitAcross(aim, Widen(rest[0][2])),
+                        aim, S(params.preferredBendRadians));
     }
     if (params.twistRadians != 0.0 && std::isfinite(params.twistRadians))
         bendUp = Rotate(bendUp, aim, S(params.twistRadians));
@@ -415,25 +530,316 @@ RigExecSolveTwoBoneIkKernel(const F &rootFrame, const F &effectorFrame,
     std::array<F, 3> out;
     out[0] = chainSolverDetail::NarrowFrame<F, Double>(upper);
     out[1] = chainSolverDetail::NarrowFrame<F, Double>(lower);
-    if (params.space != decltype(params.space)(1.0)) {
-        for (size_t f = 0; f < 2; ++f) {
-            for (size_t a = 1; a < 4; ++a) {
-                const Double handle = out[f].points[a];
-                const RigExecReal length = handle.GetLength();
-                if (length < kRigExecLengthEpsilon)
-                    continue;
-                const Double direction = handle / length;
-                const RigExecReal factor =
-                    params.space.TransformDir(direction).GetLength();
-                out[f].points[a] = direction * (length * factor);
-            }
-        }
-    }
+    chainSolverDetail::SpaceHandles(params.space, out.data(), 2);
 
     F end = effectorFrame;
     end.points[0] = chainSolverDetail::Narrow<Double>(endPos);
     out[2] = end;
     return out;
+}
+
+/// The spring IK's rest lengths measured in \p space, as
+/// RigExecTwoBoneIkLengthsKernel measures a two-bone chain's: each bone's
+/// length there over its own, into \p factors for the \p jointCount - 1
+/// bones of \p restPoints.
+template <class Double, class M>
+void
+RigExecSpringIkSpaceFactorsKernel(const std::array<Double, 4> *restPoints,
+                                  size_t jointCount, const M &space,
+                                  RigExecReal *factors)
+{
+    for (size_t i = 0; i + 1 < jointCount; ++i) {
+        const RigExecReal raw =
+            (restPoints[i + 1][0] - restPoints[i][0]).GetLength();
+        const RigExecReal spaced = (space.Transform(restPoints[i + 1][0]) -
+                                    space.Transform(restPoints[i][0]))
+                                       .GetLength();
+        factors[i] =
+            raw > kRigExecLengthEpsilon ? spaced / raw : RigExecReal(1.0);
+    }
+}
+
+/// Spring IK: a planar chain of three bones or more, as its root, inner and
+/// end frames into \p out (\p jointCount of them, the rests in \p rest). The
+/// chain keeps the plane it has at rest, carried onto the plane of the root,
+/// the goal and the pole, and each joint keeps its rest orientation, turned
+/// about that plane's normal. With no \p poleFrame, or one on the root's
+/// line to the goal, the plane is the root rest's own.
+///
+/// The inner joints' bends (the angle between the bones a joint joins, to
+/// the side it has at rest) move together from their rest values r towards
+/// a limit, straight when the goal is farther from the root than the rest
+/// end and folded when it is nearer:
+///     bend_j = r_j + f * w_j * (limit - r_j),
+/// held in [0, pi], at the first f that puts the end at the goal's
+/// distance. \p weights holds one w per inner joint, in chain order; a
+/// negative or non-finite one is 0, which holds its joint at rest, and
+/// fewer than the inner joints share the bend evenly. f runs from 0 until
+/// every weighted joint is at its limit, so only the weights' ratios count.
+/// The limit changes side at the rest reach: the bends are continuous
+/// there and their rate against the goal's distance is not.
+///
+/// The end's distance need not move one way with f, so a goal no f reaches
+/// takes the f that comes nearest. The goal's distance is held within
+/// \p maxReach (in [0, 1]) times the summed bone lengths, which are
+/// measured in \p space. A joint straight at rest bends against the joint
+/// before it, the first inner one towards the pole. \p twistRadians turns
+/// the plane about the root's line to the goal, as the two-bone IK's
+/// twist. The end copies the effector at the solved end position. Fewer than
+/// four joints, a coincident goal with a degenerate root aim, or a rest chain
+/// without length, return the inputs flagged degenerate.
+template <class Double, class F, class M, class W>
+void
+RigExecSolveSpringIkKernel(const F &rootFrame, const F &effectorFrame,
+                           const F *poleFrame,
+                           const std::array<Double, 4> *rest, size_t jointCount,
+                           const M &space, const W *weights, size_t weightCount,
+                           RigExecReal maxReach, F *out,
+                           RigExecReal twistRadians = RigExecReal(0.0))
+{
+    using S = RigExecScratch;
+    using V = chainSolverDetail::ScratchVec;
+    using chainSolverDetail::Rotate;
+    using chainSolverDetail::UnitAcross;
+    using chainSolverDetail::Widen;
+    const S pi = std::acos(-S(1.0));
+    const V root = Widen(rootFrame.points[0]);
+    const V goal = Widen(effectorFrame.points[0]);
+    const auto failed = [&] {
+        for (size_t i = 0; i < jointCount; ++i) {
+            out[i] = i + 1 < jointCount ? rootFrame : effectorFrame;
+            out[i].flags |= chainSolverDetail::kFrameDegenerate;
+        }
+    };
+    if (jointCount < 4)
+        return failed();
+    const size_t boneCount = jointCount - 1, innerCount = jointCount - 2;
+    constexpr size_t inPlace = chainSolverDetail::kSpringIkHeldBones;
+    using Scalars = chainSolverDetail::Held<S, inPlace>;
+
+    // The rest chain: its line, the side its first inner joint is on, and
+    // each bone's angle from that line. A chain along its own line takes
+    // its side from the root rest's own axis, as the two-bone IK does.
+    chainSolverDetail::Held<V, inPlace> bones(boneCount);
+    for (size_t i = 0; i < boneCount; ++i)
+        bones[i] = Widen(rest[i + 1][0]) - Widen(rest[i][0]);
+    V restAim = Widen(rest[boneCount][0]) - Widen(rest[0][0]);
+    if (restAim.GetLength() < kRigExecLengthEpsilon)
+        restAim = bones[0];
+    if (restAim.GetLength() < kRigExecLengthEpsilon)
+        return failed();
+    restAim.Normalize();
+    V restSide = bones[0];
+    for (const V &candidate : {bones[0] + bones[1], Widen(rest[0][2])}) {
+        if ((restSide - restAim * RrDot(restAim, restSide)).GetLength() >=
+            kRigExecLengthEpsilon)
+            break;
+        restSide = candidate;
+    }
+    const V restUp = UnitAcross(restAim, restSide);
+    const V restNormal = RrCross(restAim, restUp);
+    // The solve is in the rest plane, so a bone's length is its length
+    // there: what a rest chain leaves the plane by rides along unsolved.
+    chainSolverDetail::Held<RigExecReal, inPlace> factors(boneCount);
+    RigExecSpringIkSpaceFactorsKernel(rest, jointCount, space, factors.data());
+    Scalars restAngles(boneCount), lengths(boneCount);
+    S chain = 0.0;
+    for (size_t i = 0; i < boneCount; ++i) {
+        const S along = RrDot(bones[i], restAim);
+        const S up = RrDot(bones[i], restUp);
+        restAngles[i] = std::atan2(up, along);
+        lengths[i] = std::max(std::hypot(along, up) * S(factors[i]),
+                              S(kRigExecMinLength));
+        chain += lengths[i];
+    }
+    Scalars restBends(innerCount), sides(innerCount);
+    for (size_t j = 0; j < innerCount; ++j) {
+        const S turn = restAngles[j + 1] - restAngles[j];
+        const S wrapped = std::atan2(std::sin(turn), std::cos(turn));
+        restBends[j] = std::abs(wrapped);
+        sides[j] = wrapped > 0 ? S(1.0) : wrapped < 0 ? S(-1.0) : S(0.0);
+        if (sides[j] == 0)
+            sides[j] = j ? -sides[j - 1] : S(-1.0);
+    }
+
+    // The end of the chain, from its first bone, for its inner bends.
+    const auto chainEnd = [&](const Scalars &bends, S *x, S *y) {
+        S angle = 0.0;
+        *x = lengths[0];
+        *y = 0.0;
+        for (size_t j = 0; j < innerCount; ++j) {
+            angle += sides[j] * bends[j];
+            *x += lengths[j + 1] * std::cos(angle);
+            *y += lengths[j + 1] * std::sin(angle);
+        }
+    };
+    const auto chainReach = [&](const Scalars &bends) {
+        S x = 0, y = 0;
+        chainEnd(bends, &x, &y);
+        return std::sqrt(x * x + y * y);
+    };
+
+    const V toGoal = goal - root;
+    const S dist = toGoal.GetLength();
+    V aim;
+    if (dist > kRigExecLengthEpsilon) {
+        aim = toGoal / dist;
+    } else {
+        const V rootAim = Widen(rootFrame.points[1]);
+        if (rootAim.GetLength() < kRigExecLengthEpsilon)
+            return failed();
+        aim = rootAim.GetNormalized();
+    }
+    const S held = S(maxReach);
+    const S reach = std::min(
+        dist, (std::isfinite(held) ? std::min(std::max(held, S(0.0)), S(1.0))
+                                   : S(1.0)) *
+                  chain);
+    // f ends where the last weighted joint comes to its limit, and at 1
+    // when they all have by then.
+    Scalars shares(innerCount, S(1.0));
+    S last = 1.0;
+    for (size_t j = 0; j < innerCount && weightCount >= innerCount; ++j) {
+        const S w = S(weights[j]);
+        shares[j] = std::isfinite(w) && w > 0 ? w : S(0.0);
+        if (shares[j] > 0)
+            last = std::max(last, S(1.0) / shares[j]);
+    }
+    const bool straighten = reach > chainReach(restBends);
+    const S limit = straighten ? S(0.0) : pi;
+    Scalars bends(innerCount);
+    const auto reachAt = [&](S f) {
+        for (size_t j = 0; j < innerCount; ++j)
+            bends[j] = std::min(
+                std::max(restBends[j] + f * shares[j] * (limit - restBends[j]),
+                         S(0.0)),
+                pi);
+        return chainReach(bends);
+    };
+    // The chain's reach need not move one way with f (a joint can pass its
+    // limit and the end come back), so halving the whole of it could settle
+    // on a later crossing or on none. Even steps of f, and each f a joint
+    // comes to its limit at, bracket the first crossing instead.
+    constexpr int steps = chainSolverDetail::kSpringIkSamples;
+    chainSolverDetail::Held<S, size_t(steps) + 1 + inPlace> samples(
+        size_t(steps) + 1 + innerCount, last);
+    for (int k = 0; k < steps; ++k)
+        samples[size_t(k)] = last * S(k) / S(steps);
+    for (size_t j = 0; j < innerCount; ++j)
+        if (shares[j] > 0)
+            samples[size_t(steps) + 1 + j] = S(1.0) / shares[j];
+    std::sort(samples.begin(), samples.end());
+    const auto before = [&](S f) { return (reachAt(f) < reach) == straighten; };
+    S low = 0.0, high = 0.0;
+    size_t nearest = 0;
+    S least = std::abs(reachAt(samples[0]) - reach);
+    bool crossed = false;
+    for (size_t k = 1; k < samples.size() && !crossed; ++k) {
+        const S sampled = reachAt(samples[k]);
+        if ((sampled < reach) == straighten) {
+            const S miss = std::abs(sampled - reach);
+            if (miss + chainSolverDetail::kSpringIkReachEpsilon < least) {
+                // A later sample has to be nearer by more than rounding.
+                least = miss;
+                nearest = k;
+            }
+            continue;
+        }
+        low = samples[k - 1];
+        high = samples[k];
+        crossed = true;
+    }
+    if (crossed) {
+        for (;;) {
+            const S mid = S(0.5) * (low + high);
+            if (mid == low || mid == high)
+                break;
+            if (before(mid))
+                low = mid;
+            else
+                high = mid;
+        }
+    } else {
+        // No f reaches: the nearest one, so the chain comes to rest where
+        // its last reachable goal left it. That is the nearest sample, the
+        // first where several are as near, unless an f between the samples
+        // either side of it is nearer still.
+        const auto miss = [&](S f) { return std::abs(reachAt(f) - reach); };
+        // A bend that turns by an angle moves the end by no more than that
+        // angle times the chain.
+        S rate = 0.0;
+        for (size_t j = 0; j < innerCount; ++j)
+            rate += shares[j] * std::abs(limit - restBends[j]) * chain;
+        low = chainSolverDetail::SpringIkNearest(
+            samples[nearest > 0 ? nearest - 1 : 0],
+            samples[std::min(nearest + 1, samples.size() - 1)], rate, miss);
+        if (!(miss(low) + chainSolverDetail::kSpringIkReachEpsilon <
+              miss(samples[nearest])))
+            low = samples[nearest];
+    }
+    reachAt(low);
+    S endX = 0, endY = 0;
+    chainEnd(bends, &endX, &endY);
+    const S lean = std::atan2(endY, endX);
+
+    // The rest plane carried onto the root, goal and pole, then each bone
+    // turned in it from its rest angle to its solved one.
+    V poleSide = poleFrame ? Widen(poleFrame->points[0]) - root : V(0.0);
+    if ((poleSide - aim * RrDot(aim, poleSide)).GetLength() <
+        kRigExecLengthEpsilon)
+        poleSide = Widen(rest[0][2]);
+    V up = UnitAcross(aim, poleSide);
+    if (twistRadians != 0.0 && std::isfinite(twistRadians))
+        up = Rotate(up, aim, S(twistRadians));
+    const V normal = RrCross(aim, up);
+    const auto carried = [&](const V &v, S turn) {
+        return Rotate(aim * RrDot(v, restAim) + up * RrDot(v, restUp) +
+                          normal * RrDot(v, restNormal),
+                      normal, turn);
+    };
+    V origin = root;
+    S bent = 0.0;
+    for (size_t i = 0; i < boneCount; ++i) {
+        if (i)
+            bent += sides[i - 1] * bends[i - 1];
+        const S turn = bent - lean - restAngles[i];
+        chainSolverDetail::ScratchPoints points;
+        points[0] = origin;
+        for (size_t a = 1; a < 4; ++a)
+            points[a] = carried(Widen(rest[i][a]), turn);
+        out[i] = chainSolverDetail::NarrowFrame<F, Double>(points);
+        if (RrDot(RrCross(points[1], points[2]), points[3]) < 0)
+            out[i].flags |= chainSolverDetail::kFrameReflected;
+        origin += carried(bones[i], turn) * S(factors[i]);
+    }
+    chainSolverDetail::SpaceHandles(space, out, boneCount);
+    out[boneCount] = effectorFrame;
+    out[boneCount].points[0] = chainSolverDetail::Narrow<Double>(origin);
+}
+
+/// The spring IK as its node shares the bend: by \p weights when they are
+/// one per inner joint, else by \p bias on a three-bone chain and evenly
+/// on a longer one.
+template <class Double, class F, class M, class W>
+void
+RigExecSolveSpringIkKernel(const F &rootFrame, const F &effectorFrame,
+                           const F *poleFrame,
+                           const std::array<Double, 4> *rest, size_t jointCount,
+                           const M &space, const W *weights, size_t weightCount,
+                           RigExecReal bias, RigExecReal maxReach,
+                           RigExecReal twistRadians, F *out)
+{
+    if (jointCount >= 4 && weightCount == jointCount - 2)
+        return RigExecSolveSpringIkKernel(
+            rootFrame, effectorFrame, poleFrame, rest, jointCount, space,
+            weights, weightCount, maxReach, out, twistRadians);
+    const RigExecScratch b = RigExecScratch(bias);
+    const RigExecScratch share =
+        std::isfinite(b) ? std::min(std::max(b, 0.0), 1.0) : 0.5;
+    const RigExecScratch shared[2] = {1.0 + share, 2.0 - share};
+    RigExecSolveSpringIkKernel(
+        rootFrame, effectorFrame, poleFrame, rest, jointCount, space, shared,
+        size_t(jointCount == 4 ? 2 : 0), maxReach, out, twistRadians);
 }
 
 } // namespace rigExec

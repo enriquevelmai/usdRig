@@ -290,6 +290,19 @@ RrLookUpSolver(const RrProgram *program, const eval::OpLookup &lookup,
             s.limbTwist ? p.ReadSolver(lookup.object, RrSolverLimbTwist).f32
                         : 0.0f,
             value, error);
+    case Read::SpringBias:
+        return _RrSolverScalar(
+            type,
+            s.springBias ? p.ReadSolver(lookup.object, RrSolverSpringBias).f32
+                         : 0.5f,
+            value, error);
+    case Read::SpringMaxReach:
+        return _RrSolverScalar(
+            type,
+            s.springMaxReach
+                ? p.ReadSolver(lookup.object, RrSolverSpringMaxReach).f32
+                : 1.0f,
+            value, error);
     case Read::JointRests: {
         if (!_RrSolverType<rigExecRig::PointLandmarks>(type, true) ||
             lookup.object >= scratch.solvers.size())

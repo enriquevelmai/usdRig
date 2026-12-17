@@ -173,6 +173,7 @@ TF_DEFINE_PRIVATE_TOKENS(
     ((rigExecUpPolicy, SchemaAttrText::rigExecUpPolicy))
     ((rigExecValues, SchemaAttrText::rigExecValues))
     ((rigExecVolumeWeights, SchemaAttrText::rigExecVolumeWeights))
+    ((inputsBendWeights, SchemaAttrText::inputsBendWeights))
     ((rigExecWeightObject, SchemaAttrText::rigExecWeightObject))
     ((rigExecWeightTarget, SchemaAttrText::rigExecWeightTarget))
     ((rigExecWorldUpObject, SchemaAttrText::rigExecWorldUpObject))
@@ -1685,6 +1686,7 @@ RigExecRigEvaluator::_ComputeStructureDigest(unsigned segments,
         const TfToken &kWeights = _scalarTokens->rigExecWeights;
         const TfToken &kSampleCount = _tokens->rigExecSampleCount;
         const TfToken &kVolumeWeights = _tokens->rigExecVolumeWeights;
+        const TfToken &kBendWeights = _tokens->inputsBendWeights;
         for (const UsdPrim &solver : UsdPrimRange(rig)) {
             SdfPathVector joints;
             if (const UsdRelationship rel =
@@ -1882,6 +1884,12 @@ RigExecRigEvaluator::_ComputeStructureDigest(unsigned segments,
                 }
                 digest += std::to_string(w.size()) + "/" +
                           std::to_string(wa ? wa.GetNumTimeSamples() : 0) + ",";
+            } else if (stype == SchemaTypeName::RigExecSpringIk) {
+                // A static array like the Spline IK's: a sample added to it
+                // re-runs the check that refuses one.
+                noteValueNamed(solver, kBendWeights);
+                const UsdAttribute wa = solver.GetAttribute(kBendWeights);
+                digest += std::to_string(wa ? wa.GetNumTimeSamples() : 0) + ",";
             } else if (stype == SchemaTypeName::RigExecSkeleton2d) {
                 // Bone hierarchy, tips and uniform RigExecBone2dAPI settings
                 // compile into the record.

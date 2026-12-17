@@ -343,6 +343,12 @@ SolveInputs(const B &b, const B::Solver &s, RigExecPointFrameArray *blends)
             input.bone2dSelectors.push_back(rd(selector));
         break;
     }
+    case RigExecSolverKind::SpringIk:
+        input.ikSpace = rd(s.ikSpace);
+        input.springBias = rd(s.springBias);
+        input.springMaxReach = rd(s.springMaxReach);
+        input.limbTwist = rd(s.limbTwist);
+        break;
     }
     for (const auto &selector : s.jointGroupSelectors)
         input.jointGroupSelectors.push_back(rd(selector));
@@ -3713,6 +3719,7 @@ main(int argc, char **argv)
           "Solve/RigExecRibbon",
           "Solve/RigExecSplineIk",
           "Solve/RigExecSkeleton2d",
+          "Solve/RigExecSpringIk",
           "Derived/SurfaceProjector",
           "Derived/ShaderDials",
           "Derived/",

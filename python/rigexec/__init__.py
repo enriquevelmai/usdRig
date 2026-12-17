@@ -123,6 +123,7 @@ BlendPointFrames = _native.BlendPointFrames
 TwistDistribution = _native.TwistDistribution
 Ribbon = _native.Ribbon
 SplineIk = _native.SplineIk
+SpringIk = _native.SpringIk
 
 Constraint = _native.Constraint
 SourceConstraint = _native.SourceConstraint
@@ -176,7 +177,7 @@ __all__ = [
     "Builder", "SchemaPrim", "schema", "ControlAPI", "MoverAPI",
     "Rig", "Pose", "PointFrame",
     "Handle", "Mover", "Control", "Joint", "Solver", "FkChain", "TwoBoneIk",
-    "BlendPointFrames", "TwistDistribution", "Ribbon", "SplineIk",
+    "BlendPointFrames", "TwistDistribution", "Ribbon", "SplineIk", "SpringIk",
     "Constraint", "SourceConstraint", "AimConstraint", "PositionConstraint",
     "RotationConstraint", "ScaleConstraint", "ParentConstraint",
     "SingleChainIkConstraint", "HarmonicsConstraint",
@@ -329,6 +330,7 @@ _CONCRETE_SCHEMA_NAMES = (
     "WrinkleMover",
     "SphereWeight",
     "SplineIk",
+    "SpringIk",
     "StaticWeight",
     "SurfaceMover",
     "TwistDistribution",

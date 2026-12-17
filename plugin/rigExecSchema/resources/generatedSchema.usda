@@ -827,6 +827,111 @@ class RigExecTwoBoneIk "RigExecTwoBoneIk" (
     )
 }
 
+class RigExecSpringIk "RigExecSpringIk" (
+    customData = {
+        string userDocBrief = """Planar IK with a pole over a chain of three bones or more,
+    whose inner joints share the bend, each opening or closing from its rest
+    angle."""
+    }
+)
+{
+    float3[] extent (
+        customData = {
+            string userDocBrief = """Extent is a three dimensional range measuring the geometric
+        extent of the authored gprim in its own local space (i.e."""
+        }
+    )
+    color3f guide:displayColor = (0.3, 0.6, 1)
+    float guide:displayOpacity = 0.5
+    double guide:radius = 1 (
+        customData = {
+            string userDocBrief = """Radius of the sphere and cone drawn at each aggregate
+        element: the exact counterpart of RigExecJoint's guide:radius,
+        including the rule that zero or negative draws no guides at all,
+        which is how a solver's diagnostics are turned off."""
+        }
+    )
+    float[] inputs:bendWeights = [] (
+        customData = {
+            string userDocBrief = """One weight per inner joint, in chain order: how fast each
+        goes from its rest angle towards straight or folded, as the two
+        weights inputs:bias stands for."""
+        }
+    )
+    float inputs:bias = 0.5 (
+        customData = {
+            string userDocBrief = """How the two inner joints of a three-bone chain share the
+        bend, in [0, 1], when inputs:bendWeights does not say."""
+        }
+    )
+    float inputs:maxReach = 1 (
+        customData = {
+            string userDocBrief = """The farthest the chain's end goes from its root, as a
+        fraction of the summed rest bone lengths, in [0, 1]."""
+        }
+    )
+    float inputs:twist = 0 (
+        customData = {
+            string userDocBrief = """Degrees the chain's plane turns about the root-to-goal
+        line, from the plane the pole gives it: RigExecTwoBoneIk's
+        inputs:twist."""
+        }
+    )
+    rel proxyPrim (
+        customData = {
+            string userDocBrief = '''The proxyPrim relationship allows us to link a
+        prim whose purpose is "render" to its (single target)
+        purpose="proxy" prim.'''
+        }
+    )
+    uniform token purpose = "guide" (
+        allowedTokens = ["default", "render", "proxy", "guide"]
+        customData = {
+            string userDocBrief = """Render purpose, overriding UsdGeomImageable's `default`
+        fallback: joint and solver guides are DIAGNOSTICS, drawn when a
+        viewer asks for guides."""
+        }
+    )
+    rel rigExec:effectorControl
+    rel rigExec:joints (
+        customData = {
+            string userDocBrief = """The joints [root, inner..., end] this solve measures and
+        poses, four or more, in chain order."""
+        }
+    )
+    rel rigExec:poleControl
+    rel rigExec:rootControl
+    rel rigExec:space (
+        customData = {
+            string userDocBrief = """The prim whose movement away from its rest defines the
+        space this chain is measured in -- normally a TRS master."""
+        }
+    )
+    matrix4d rigExec:spaceMatrix = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) ) (
+        customData = {
+            string userDocBrief = """The space the chain's rest bone lengths are carried into
+        before they are compared with the posed goal, as
+        RigExecTwoBoneIk's rigExec:spaceMatrix: an explicit extra factor,
+        composed after rigExec:space's rest-to-posed map."""
+        }
+    )
+    token visibility = "inherited" (
+        allowedTokens = ["inherited", "invisible"]
+        customData = {
+            string userDocBrief = '''Visibility is meant to be the simplest form of "pruning"
+        visibility that is supported by most applications.'''
+        }
+    )
+    uniform token[] xformOpOrder (
+        customData = {
+            string userDocBrief = """Encodes the sequence of transformation operations in the
+        order in which they should be pushed onto a transform stack while
+        visiting a UsdStage's prims in a graph traversal that will effect
+        the desired positioning for this prim and its descendant prims."""
+        }
+    )
+}
+
 class RigExecBlendPointFrames "RigExecBlendPointFrames" (
     customData = {
         string userDocBrief = "IK/FK or general frame blend of two aggregate providers."

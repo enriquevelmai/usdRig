@@ -44,7 +44,8 @@ Domain(const TfToken &type)
         name == SchemaTypeName::RigExecBlendPointFrames ||
         name == SchemaTypeName::RigExecTwistDistribution ||
         name == SchemaTypeName::RigExecRibbon ||
-        name == SchemaTypeName::RigExecSplineIk)
+        name == SchemaTypeName::RigExecSplineIk ||
+        name == SchemaTypeName::RigExecSpringIk)
         return RigExecSceneDomain::Solver;
     if (name == SchemaTypeName::RigExecSkeleton2d)
         return RigExecSceneDomain::Solver;

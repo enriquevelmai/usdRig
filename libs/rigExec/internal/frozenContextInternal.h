@@ -115,6 +115,8 @@ _VisitSolverInputs(Obj &solver, Fn &&fn)
     fn(solver.lowerScale);
     fn(solver.softDistance);
     fn(solver.limbTwist);
+    fn(solver.springBias);
+    fn(solver.springMaxReach);
     fn(solver.blendWeight);
     fn(solver.preserveVolume);
     fn(solver.midFollowWeight);

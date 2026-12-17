@@ -528,12 +528,12 @@ inline constexpr uint8_t RigExecWireConstraintRadialBlend =
 inline constexpr uint8_t RigExecWireConstraintPreserveJointOrientation =
     uint8_t(fb::ConstraintFlags::PreserveJointOrientation);
 
-inline constexpr uint32_t RigExecFormatVersion = 77;
+inline constexpr uint32_t RigExecFormatVersion = 78;
 
 /// Fields every Solver row carries before its kind-specific inputs, in
 /// registration order: the bake numbers them (serialize.cpp), the runtime
 /// reads them by RrSolverField (store.h), and computedCapture places them.
-inline constexpr size_t RigExecWireSolverFixedFieldCount = 19;
+inline constexpr size_t RigExecWireSolverFixedFieldCount = 21;
 
 /// The mover attributes format 21 adds to revision op \p op (DeltaMush,
 /// Lattice or SurfaceProject), in the order the assembly reads them, with

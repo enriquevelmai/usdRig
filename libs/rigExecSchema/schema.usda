@@ -832,6 +832,108 @@ class RigExecTwoBoneIk "RigExecTwoBoneIk" (
     float guide:displayOpacity = 0.5
 }
 
+class RigExecSpringIk "RigExecSpringIk" (
+    inherits = </Boundable>
+    customData = {
+        dictionary extraPlugInfo = {
+            string nodeGraphIcon = "icons/spring_ik.png"
+        }
+        string className = "SpringIk"
+    }
+    doc = """Planar IK with a pole over a chain of three bones or more,
+    whose inner joints share the bend, each opening or closing from its rest
+    angle. It does not stretch or soften the chain. Publishes
+    computePointFrameArray of [root, inner..., end] frames."""
+)
+{
+    uniform token purpose = "guide" (
+        doc = """Render purpose, overriding UsdGeomImageable's `default`
+        fallback: joint and solver guides are DIAGNOSTICS, drawn when a
+        viewer asks for guides.
+
+        This is the stock attribute rather than a RigExec-specific token so
+        that the bounds and the drawing cannot disagree: UsdGeomBBoxCache
+        classifies a prim's extent by this exact attribute, and the results
+        scene index stamps the same resolved value onto the guide it
+        synthesizes. A control keeps the inherited `default` -- it is the
+        rig's interaction surface, not a diagnostic -- and authoring
+        `guide` on one moves both its drawing and its bounds together."""
+    )
+
+    rel rigExec:rootControl
+    rel rigExec:effectorControl
+    rel rigExec:poleControl
+    float inputs:bias = 0.5 (
+        doc = """How the two inner joints of a three-bone chain share the
+        bend, in [0, 1], when inputs:bendWeights does not say. Each
+        joint's angle goes from its rest angle towards straight (the goal
+        farther from the root than at rest) or folded (nearer) by its own
+        weight, 1 + inputs:bias for the first inner joint and 2 - inputs:bias
+        for the second: zero moves the second twice as fast as the first,
+        one the first twice as fast as the second. Both go by one fraction
+        of their weights, the first that puts the end at the goal's
+        distance; a goal no fraction reaches takes the nearest."""
+    )
+    float inputs:maxReach = 1 (
+        doc = """The farthest the chain's end goes from its root, as a
+        fraction of the summed rest bone lengths, in [0, 1]. A goal past it
+        is solved at that distance along the root-to-goal line. Below the
+        rest chain's own reach it holds the chain short of its rest pose."""
+    )
+    float[] inputs:bendWeights = [] (
+        doc = """One weight per inner joint, in chain order: how fast each
+        goes from its rest angle towards straight or folded, as the two
+        weights inputs:bias stands for. Only their ratios count; zero or a
+        negative weight holds its joint at its rest angle. One weight per
+        inner joint wins over inputs:bias. Any other count, the empty
+        fallback included, leaves a three-bone chain to inputs:bias and
+        shares a longer chain's bend evenly. Read once when the rig
+        compiles: it does not animate and takes no connection."""
+    )
+    float inputs:twist = 0 (
+        doc = """Degrees the chain's plane turns about the root-to-goal
+        line, from the plane the pole gives it: RigExecTwoBoneIk's
+        inputs:twist."""
+    )
+    rel rigExec:joints (
+        doc = """The joints [root, inner..., end] this solve measures and
+        poses, four or more, in chain order. Position is the element index;
+        the bone lengths, the rest angles and the side each inner joint
+        bends to are measured from their rest frames."""
+    )
+    rel rigExec:space (
+        doc = """The prim whose movement away from its rest defines the
+        space this chain is measured in -- normally a TRS master. A
+        relationship rather than a connection to `posed:space`, for the
+        reason RigExecTwoBoneIk's rigExec:space gives.
+
+        The space used is rest-inverse-times-posed, so a master sitting
+        at its rest contributes identity and a rig that names nothing is
+        unchanged."""
+    )
+    matrix4d rigExec:spaceMatrix = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) ) (
+        doc = """The space the chain's rest bone lengths are carried into
+        before they are compared with the posed goal, as
+        RigExecTwoBoneIk's rigExec:spaceMatrix: an explicit extra factor,
+        composed after rigExec:space's rest-to-posed map. inputs:maxReach
+        is a fraction of the lengths measured there. Identity, the
+        fallback, measures the rests as authored."""
+    )
+    double guide:radius = 1.0 (
+        doc = """Radius of the sphere and cone drawn at each aggregate
+        element: the exact counterpart of RigExecJoint's guide:radius,
+        including the rule that zero or negative draws no guides at all,
+        which is how a solver's diagnostics are turned off.
+
+        Without it the elements draw at Hydra's fallback radius of 1.0,
+        which is proportionate on an asset authored at tens of units and
+        several times the size of the whole character on one authored at
+        one unit."""
+    )
+    color3f guide:displayColor = (0.3, 0.6, 1.0)
+    float guide:displayOpacity = 0.5
+}
+
 class RigExecBlendPointFrames "RigExecBlendPointFrames" (
     inherits = </Boundable>
     customData = {

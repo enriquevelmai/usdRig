@@ -94,7 +94,9 @@ enum RrSolverField : int {
     RrSolverLowerScale = 16,
     RrSolverSoftDistance = 17,
     RrSolverLimbTwist = 18,
-    RrSolverFieldCount = 19,
+    RrSolverSpringBias = 19,
+    RrSolverSpringMaxReach = 20,
+    RrSolverFieldCount = 21,
 };
 static_assert(
     size_t(RrSolverFieldCount) == RigExecWireSolverFixedFieldCount,

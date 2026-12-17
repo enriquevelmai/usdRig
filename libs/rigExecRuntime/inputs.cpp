@@ -1787,6 +1787,10 @@ _RrSolverField(const RigExecWireSolver &s, int field)
         return s.softDistance.get();
     case RrSolverLimbTwist:
         return s.limbTwist.get();
+    case RrSolverSpringBias:
+        return s.springBias.get();
+    case RrSolverSpringMaxReach:
+        return s.springMaxReach.get();
     default:
         return s.ikSpace.get();
     }

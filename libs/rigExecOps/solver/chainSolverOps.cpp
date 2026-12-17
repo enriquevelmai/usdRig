@@ -42,6 +42,18 @@ RIGEXEC_DEFINE_PORT_HANDLE(TwoBoneIkSoftDistance)
 RIGEXEC_DEFINE_PORT_HANDLE(TwoBoneIkTwist)
 RIGEXEC_DEFINE_PORT_HANDLE(TwoBoneIkOut)
 
+RIGEXEC_DEFINE_OP_HANDLE(SpringIk)
+RIGEXEC_DEFINE_PORT_HANDLE(SpringIkRoot)
+RIGEXEC_DEFINE_PORT_HANDLE(SpringIkEffector)
+RIGEXEC_DEFINE_PORT_HANDLE(SpringIkPole)
+RIGEXEC_DEFINE_PORT_HANDLE(SpringIkRests)
+RIGEXEC_DEFINE_PORT_HANDLE(SpringIkSpace)
+RIGEXEC_DEFINE_PORT_HANDLE(SpringIkBias)
+RIGEXEC_DEFINE_PORT_HANDLE(SpringIkBendWeights)
+RIGEXEC_DEFINE_PORT_HANDLE(SpringIkTwist)
+RIGEXEC_DEFINE_PORT_HANDLE(SpringIkMaxReach)
+RIGEXEC_DEFINE_PORT_HANDLE(SpringIkOut)
+
 RIGEXEC_DEFINE_OP_HANDLE(FkJointGroups)
 RIGEXEC_DEFINE_PORT_HANDLE(FkJointGroupsIn)
 RIGEXEC_DEFINE_PORT_HANDLE(FkJointGroupsSelectors)
@@ -251,6 +263,48 @@ RunTwoBoneIk(const RigExecOpBatch &batch, size_t *failed, std::string *error)
         batch, failed, [&](size_t k) { return TwoBoneIkOne(batch, k, error); });
 }
 
+bool
+CheckSpringIk(const rigExec::RigExecOpCheck &check, std::string *error)
+{
+    if (CheckElements(check, SpringIkRests()) < 4)
+        return Fail(error, "SpringIk", "needs four joint rests or more");
+    return true;
+}
+
+bool
+SpringIkOne(const RigExecOpBatch &batch, size_t k, std::string *error)
+{
+    const RigExecOpIo io = rigExec::RigExecBatchInstance(batch, k);
+    const Landmarks &restList = *In<Landmarks>(io, SpringIkRests());
+    if (restList.Size() < 4)
+        return Fail(error, "SpringIk", "needs four joint rests or more");
+    const auto *weights =
+        In<RigExecArray<rigExec::RigExecReal>>(io, SpringIkBendWeights());
+    PointFrameArray &out = Out<PointFrameArray>(io, SpringIkOut());
+    out.frames.Resize(restList.Size());
+    rigExec::RigExecSolveSpringIkKernel(
+        *In<PointFrame>(io, SpringIkRoot()),
+        *In<PointFrame>(io, SpringIkEffector()),
+        In<PointFrame>(io, SpringIkPole()), restList.Data(), restList.Size(),
+        InOr(io, SpringIkSpace(), Mat4r(1.0)),
+        weights ? weights->Data() : nullptr, weights ? weights->Size() : 0,
+        rigExec::RigExecReal(InOr(io, SpringIkBias(), 0.5f)),
+        rigExec::RigExecReal(InOr(io, SpringIkMaxReach(), 1.0f)),
+        rigExec::RigExecReal(InOr(io, SpringIkTwist(), 0.0f)) *
+            rigExec::RigExecScratchAcos(-rigExec::RigExecReal(1.0)) /
+            rigExec::RigExecReal(180.0),
+        out.frames.Data());
+    out.rests = restList;
+    return true;
+}
+
+bool
+RunSpringIk(const RigExecOpBatch &batch, size_t *failed, std::string *error)
+{
+    return EachInstance(batch, failed,
+                        [&](size_t k) { return SpringIkOne(batch, k, error); });
+}
+
 /// FkJointGroups' groups and members, from the payload columns; false when
 /// a group's members are not in the member list.
 bool
@@ -366,10 +420,13 @@ constexpr rigExec::RigExecSchemaInfo kFkSchema =
     authoring::HandAuthored(types::RigExecFkChain);
 constexpr rigExec::RigExecSchemaInfo kIkSchema =
     authoring::HandAuthored(types::RigExecTwoBoneIk);
+constexpr rigExec::RigExecSchemaInfo kSpringSchema =
+    authoring::HandAuthored(types::RigExecSpringIk);
 
 const rigExec::RigExecReal kZeroD = 0.0;
 const rigExec::RigExecReal kOneD = 1.0;
 const float kZeroF = 0.0f;
+const float kHalfF = 0.5f;
 const float kOneF = 1.0f;
 const rigExec::RigExecPropertyInfo kIkSpace =
     authoring::Relationship(names::rigExecSpace);
@@ -401,6 +458,10 @@ const rigExec::RigExecPropertyInfo kIkTwist =
 const rigExec::RigExecPropertyInfo kIkCalibration = authoring::WithType(
     authoring::Uniform(names::rigExecScaleCalibration, &kZeroD),
     authoring::kRealAuthored);
+const rigExec::RigExecPropertyInfo kSpringBias =
+    authoring::Property(names::inputsBias, &kHalfF);
+const rigExec::RigExecPropertyInfo kSpringMaxReach =
+    authoring::Property(names::inputsMaxReach, &kOneF);
 
 const rigExec::RigExecPortDesc kFkPorts[] = {
     {&FkChainControls(), &rigExecRig::PointFrameArrayType(), kRigExecPortInput,
@@ -453,6 +514,28 @@ const rigExec::RigExecPortDesc kIkPorts[] = {
     {&TwoBoneIkOut(), &rigExecRig::PointFrameArrayType(), kRigExecPortOutput,
      "out", rigExec::RigExecOutputBound::Fixed, nullptr, nullptr,
      rigExec::kRigExecInvalidIndex, 3},
+};
+
+const rigExec::RigExecPortDesc kSpringPorts[] = {
+    {&SpringIkRoot(), &rigExecRig::PointFrameType(), kRigExecPortInput, "root"},
+    {&SpringIkEffector(), &rigExecRig::PointFrameType(), kRigExecPortInput,
+     "effector"},
+    {&SpringIkPole(), &rigExecRig::PointFrameType(), kOptional, "pole"},
+    {&SpringIkRests(), &rigExecRig::PointLandmarksList(), kRigExecPortInput,
+     "rests"},
+    Authored({&SpringIkSpace(), &rigExecStd::Mat4rType(), kOptional, "space"},
+             kIkSpace),
+    Authored({&SpringIkBias(), &rigExecStd::FloatType(), kOptional, "bias"},
+             kSpringBias),
+    {&SpringIkBendWeights(), &rigExecStd::RealArray(), kOptional,
+     "bendWeights"},
+    Authored({&SpringIkTwist(), &rigExecStd::FloatType(), kOptional, "twist"},
+             kIkTwist),
+    Authored(
+        {&SpringIkMaxReach(), &rigExecStd::FloatType(), kOptional, "maxReach"},
+        kSpringMaxReach),
+    {&SpringIkOut(), &rigExecRig::PointFrameArrayType(), kRigExecPortOutput,
+     "out", rigExec::RigExecOutputBound::Input, &SpringIkRests()},
 };
 
 const rigExec::RigExecPortDesc kGroupPorts[] = {
@@ -583,6 +666,19 @@ const rigExec::RigExecOpDesc kIk = [] {
     return d;
 }();
 
+const rigExec::RigExecOpDesc kSpring = [] {
+    rigExec::RigExecOpDesc d;
+    d.nameSpace = "rig";
+    d.name = "SpringIk";
+    d.schema = &kSpringSchema;
+    d.ports = kSpringPorts;
+    d.portCount = std::size(kSpringPorts);
+    d.runBatch = &RunSpringIk;
+    d.validate = &CheckSpringIk;
+    d.capabilities = rigExec::kRigExecOpBakeable;
+    return d;
+}();
+
 } // namespace
 
 void
@@ -590,6 +686,7 @@ RegisterChainSolverOps(rigExec::RigExecOpRegistrar &registrar)
 {
     registrar.Add(FkChain(), kFk);
     registrar.Add(TwoBoneIk(), kIk);
+    registrar.Add(SpringIk(), kSpring);
     registrar.Add(FkJointGroups(), kGroups);
 }
 

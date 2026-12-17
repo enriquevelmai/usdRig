@@ -2899,6 +2899,7 @@ TestFrozenSolverOpsMatchLive(const std::string &examplesDir)
     for (const char *name :
          {"03_IkFkBlendClamp.usda", "05_TwistRibbonSpine.usda", "ArmRig.usda",
           "../tests/fixtures/skeleton2d/nested_chain.usda",
+          "../docs/examples/spring_ik.usda",
           // Kept in the pull-request example sample: the only spline IK.
           "biped/Biped.usda"}) {
         UsdStageRefPtr stage = UsdStage::Open(examplesDir + "/" + name);
@@ -2993,7 +2994,7 @@ TestFrozenSolverOpsMatchLive(const std::string &examplesDir)
     for (const char *kind :
          {"RigExecFkChain", "RigExecTwoBoneIk", "RigExecBlendPointFrames",
           "RigExecTwistDistribution", "RigExecRibbon", "RigExecSplineIk",
-          "RigExecSkeleton2d"})
+          "RigExecSkeleton2d", "RigExecSpringIk"})
         if (!kinds.count(kind)) {
             std::printf("FAIL frozen solvers: no example ran a %s\n", kind);
             ++failures;
