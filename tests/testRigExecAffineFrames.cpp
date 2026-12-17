@@ -1,6 +1,7 @@
 #include "rigExec/api/rigEvaluator.h"
 #include "rigExecMath/affineFrameKernel.h"
 #include "rigExec/api/gfDualQuat.h"
+#include "rigExecGraph/providerInputs.h"
 #include "rigExecMath/affineMath.h"
 #include "rigExecRrDoubleDualQuat.h"
 #include "pxr/base/plug/registry.h"
@@ -465,6 +466,55 @@ Case()
     CHECK(before == after);
     Runtime(stage);
 }
+// The class of every input of every expression is that of the member its
+// field names, read off a block of inputs made for the question.
+template <class Math>
+void
+InputClasses()
+{
+    using C = eval::spaces::AffineInputClass;
+    size_t seen = 0;
+    for (uint32_t kind = 0; kind <= RigExecAffineFrameTypeCount; ++kind) {
+        const uint32_t attributes =
+            kind < RigExecAffineFrameTypeCount
+                ? RigExecAffineFrameTypes[kind].attributeCount
+                : 0;
+        for (size_t p = 0; p < attributes + 4; ++p) {
+            C expected = C::Frame;
+            RigExecAffineFrameInputsT<Math> in;
+            if (p < attributes)
+                RigExecVisitAffineField(
+                    in, RigExecAffineFrameTypes[kind].attributes[p].field,
+                    [&](auto &value) {
+                        using T = std::decay_t<decltype(value)>;
+                        const std::pair<bool, C> classes[] = {
+                            {std::is_same_v<T, typename Math::Mat4>, C::Matrix},
+                            {std::is_same_v<T, typename Math::Vec3d>,
+                             C::Vector},
+                            {std::is_same_v<T, typename Math::Vec3i>,
+                             C::IntVector},
+                            {std::is_same_v<T, RigExecReal>, C::Double},
+                            {std::is_same_v<T, bool>, C::Bool},
+                            {std::is_same_v<T, int>, C::Int},
+                            {std::is_same_v<T, std::string>, C::Text},
+                            {std::is_same_v<T, std::vector<int>>, C::IntItems},
+                            {std::is_same_v<T, std::vector<RigExecReal>>,
+                             C::DoubleItems},
+                            {std::is_same_v<T,
+                                            std::vector<typename Math::Mat4>>,
+                             C::MatrixItems}};
+                        for (const auto &[same, c] : classes)
+                            if (same)
+                                expected = c;
+                    });
+            CHECK(eval::spaces::AffineFrameInputClass<Math>(kind, p) ==
+                  expected);
+            seen += expected != C::Frame;
+        }
+    }
+    CHECK(seen > RigExecAffineFrameTypeCount);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -472,6 +522,7 @@ main(int argc, char **argv)
         CHECK(argc == 2);
         PlugRegistry::GetInstance().RegisterPlugins(argv[1]);
         KernelParity();
+        InputClasses<RrAffineMath>();
         Case();
         // Standalone numerical entry point uses no stage or Exec context.
         RigExecAffineFrameInputs in;

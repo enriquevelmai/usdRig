@@ -16,6 +16,7 @@
 #include "rigExecStdTypes/stdTypes.h"
 #include "pxr/base/tf/diagnostic.h"
 #include "pxr/base/tf/getenv.h"
+#include "pxr/base/tf/hash.h"
 #include "pxr/base/tf/staticTokens.h"
 #include "pxr/usd/sdf/types.h"
 #include "pxr/usd/usd/resolveInfo.h"
@@ -23,6 +24,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
+#include <set>
 #include <string_view>
 #include <unordered_map>
 
@@ -343,6 +346,148 @@ _ProviderLive(const RigExecBakedProgramImpl &B, _ProviderLiveness *out,
         }
     }
     return true;
+}
+
+// What makes two producers one: an op's kind, owner, parameters and inputs,
+// or a frame input's slot and version.
+struct _ProducerKey {
+    SdfPath owner;
+    std::vector<uint64_t> words;
+    std::vector<TfToken> names;
+    bool operator==(const _ProducerKey &other) const
+    {
+        return owner == other.owner && words == other.words &&
+               names == other.names;
+    }
+    struct Hash {
+        size_t operator()(const _ProducerKey &key) const
+        {
+            size_t hash = SdfPath::Hash()(key.owner);
+            for (const uint64_t word : key.words)
+                hash = TfHash::Combine(hash, word);
+            return hash;
+        }
+    };
+};
+
+// Points every reader of an expression at the first op that computes it, so
+// the prune drops the others. The consumer contexts clone an expression
+// before the frame versions they read are selected; where those turn out the
+// same, so do the clones. A value with a second writer, an invalid op and an
+// op that reads a later one keep their own.
+void
+_MergeProviderValues(RigExecBakedProgramImpl *program)
+{
+    auto &B = *program;
+    auto &p = B.providerProgram;
+    const size_t values = p.valueKeys.size();
+    std::vector<uint32_t> writers(values, 0);
+    const auto written = [&](RigExecValueId v) {
+        if (v < values)
+            ++writers[size_t(v)];
+    };
+    for (const auto &op : p.ops)
+        written(op.output);
+    for (const auto &leaf : p.sampled)
+        written(leaf.value);
+    for (const auto &input : p.externalInputs)
+        written(input.value);
+    for (const auto &input : p.routedInputs)
+        written(input.value);
+    for (const auto &input : B.providerFrameInputs)
+        written(input.value);
+    for (const auto &step : B.steps)
+        for (const auto &range : step.writes)
+            if (range.domain == RigExecBakedSlotDomain::SpaceValue)
+                for (uint32_t id = range.begin; id < range.end; ++id)
+                    written(id);
+    std::vector<RigExecValueId> first(values);
+    std::iota(first.begin(), first.end(), RigExecValueId(0));
+    const auto value = [&](RigExecValueId v) {
+        return v < values ? first[size_t(v)] : v;
+    };
+    std::unordered_map<_ProducerKey, RigExecValueId, _ProducerKey::Hash> seen;
+    bool merged = false;
+    const auto produce = [&](RigExecValueId output, _ProducerKey &&key) {
+        if (output >= values || writers[size_t(output)] != 1)
+            return;
+        const auto found = seen.emplace(std::move(key), output);
+        if (!found.second) {
+            first[size_t(output)] = found.first->second;
+            merged = true;
+        }
+    };
+    for (const auto &input : B.providerFrameInputs)
+        produce(input.value, {SdfPath(),
+                              {uint64_t(input.slot), uint64_t(input.base),
+                               uint64_t(input.version)},
+                              {}});
+    for (size_t i = 0; i < p.ops.size(); ++i) {
+        const auto &op = p.ops[i];
+        if (!RigExecProviderOpStructurallyValid(p, uint32_t(i), nullptr))
+            continue;
+        _ProducerKey key{op.owner,
+                         {uint64_t(op.kind), uint64_t(op.scaleAvars),
+                          uint64_t(op.affineKind), uint64_t(op.affineTargets),
+                          uint64_t(op.inputs.size())},
+                         {}};
+        for (const auto id : op.inputs)
+            key.words.push_back(value(id));
+        for (const auto &xform : op.xforms) {
+            key.names.push_back(xform.name);
+            key.words.push_back(value(xform.raw));
+            key.words.push_back(uint64_t(xform.type));
+        }
+        produce(op.output, std::move(key));
+    }
+    if (!merged)
+        return;
+    for (auto &op : p.ops) {
+        for (auto &id : op.inputs)
+            id = value(id);
+        for (auto &xform : op.xforms)
+            xform.raw = value(xform.raw);
+    }
+    for (auto &descriptor : p.descriptors) {
+        for (auto &id : descriptor.reads)
+            id = value(id);
+        std::sort(descriptor.reads.begin(), descriptor.reads.end());
+        descriptor.reads.erase(
+            std::unique(descriptor.reads.begin(), descriptor.reads.end()),
+            descriptor.reads.end());
+    }
+    for (auto &refresh : B.providerRefreshes) {
+        refresh.baseValue = value(refresh.baseValue);
+        refresh.currentValue = value(refresh.currentValue);
+    }
+    for (auto &ladder : B.ladders)
+        for (int &id : ladder.spaceValues)
+            if (id >= 0)
+                id = int(value(RigExecValueId(id)));
+    for (auto &read : B.crossDomainReads)
+        if (read.spaceValue >= 0)
+            read.spaceValue = int(value(RigExecValueId(read.spaceValue)));
+    // A step that reads a merged value declares the one it merged into,
+    // once.
+    for (auto &step : B.steps) {
+        std::vector<RigExecBakedSlotRange> rewritten;
+        std::set<uint32_t> declared;
+        bool moved = false;
+        for (const auto &range : step.reads) {
+            if (range.domain != RigExecBakedSlotDomain::SpaceValue) {
+                rewritten.push_back(range);
+                continue;
+            }
+            for (uint32_t id = range.begin; id < range.end; ++id) {
+                const uint32_t to = uint32_t(value(id));
+                moved = moved || to != id;
+                if (declared.insert(to).second)
+                    rewritten.push_back(RigExecBakedOne(range.domain, int(to)));
+            }
+        }
+        if (moved)
+            step.reads = std::move(rewritten);
+    }
 }
 
 // The one function that rewrites provider ids. Drops the producers and the
@@ -1305,6 +1450,7 @@ RigExecBakedPruneProviderProgram(RigExecBakedProgramImpl *program,
                 "the provider tables are not parallel to the provider program";
         return false;
     }
+    _MergeProviderValues(&B);
     _ProviderLiveness live;
     if (!_ProviderLive(B, &live, error))
         return false;

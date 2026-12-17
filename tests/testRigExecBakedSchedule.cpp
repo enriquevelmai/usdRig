@@ -78,6 +78,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace rigExec;
@@ -7720,7 +7721,9 @@ struct PruneKnobs {
 /// program lost exactly the steps it counts, its judge
 /// (RIGEXEC_VERIFY_PROVIDER_PRUNE) found nothing, it kept no diagnostic root
 /// besides the routed inputs, and each SpaceExpression step it kept writes a
-/// value some step, ladder, cross-domain read or refresh reads.
+/// value some step, ladder, cross-domain read or refresh reads. The contexts
+/// that read one frame version share it and what they compute from it: no
+/// two ops are one op on the same inputs, as some are without the pruning.
 void
 TestPruningKeepsEveryValue(const std::string &examplesDir)
 {
@@ -7793,6 +7796,27 @@ TestPruningKeepsEveryValue(const std::string &examplesDir)
     CHECK(P.GetProviderProgram().routedInputs.size() ==
           U.GetProviderProgram().routedInputs.size());
     CHECK(P.opGraph->cycles == U.opGraph->cycles);
+    const auto repeated = [](const RigExecBakedProgramImpl &B) {
+        std::set<std::tuple<int, bool, uint32_t>> frames;
+        for (const auto &input : B.providerFrameInputs) {
+            frames.insert({input.slot, input.base, input.version});
+        }
+        size_t count = B.providerFrameInputs.size() - frames.size();
+        std::set<std::tuple<int, SdfPath, bool, uint32_t, uint32_t,
+                            std::vector<rigExec::RigExecValueId>>>
+            seen;
+        for (const auto &op : B.GetProviderProgram().ops) {
+            if (op.xforms.empty() &&
+                !seen.insert({int(op.kind), op.owner, op.scaleAvars,
+                              op.affineKind, op.affineTargets, op.inputs})
+                     .second) {
+                ++count;
+            }
+        }
+        return count;
+    };
+    CHECK(repeated(U) > 0);
+    CHECK(repeated(P) == 0);
     // Every written SpaceValue of a kept step has a reader or is a root.
     std::vector<char> read(P.GetProviderProgram().valueKeys.size(), 0);
     const auto mark = [&read](int64_t id) {
