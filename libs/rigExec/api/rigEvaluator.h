@@ -301,7 +301,8 @@ enum class RigExecNoticeDisposition {
     /// A value edit the capture index missed and the program could not
     /// route: the program is still right about its structure and its stamp
     /// was bumped, so the next generation runs everything once. Retire
-    /// affected clusters and re-resolve.
+    /// affected clusters and re-resolve. Avars the bake captured that the
+    /// same notice gives a value are patched with it.
     StampBumped,
     /// Value edits routed without a stamp bump (RigExecBakedProgram::
     /// ApplyValueEdits): the per-frame inputs they reached re-run their
@@ -754,7 +755,8 @@ public:
     /// patchable avar default values, Stale when it hits the capture
     /// index, Edited (plus the property paths the program reads, in
     /// \p patchedPaths) when every value it carries can be routed,
-    /// StampBumped for any other value edit, None when no program stands.
+    /// StampBumped for any other value edit, and for one whose only captured
+    /// paths are patchable avars, None when no program stands.
     /// The notice handler branches on this same classification, so the
     /// query and the mutation can never disagree.
     RigExecNoticeDisposition ClassifyNoticeDisposition(

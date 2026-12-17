@@ -957,12 +957,13 @@ _DryRunAvarPatches(const RigExecBakedProgramImpl &B,
     return true;
 }
 
-// The two halves of a mixed notice, decided without writing anything.
+// The patches of a notice that names patchable avars beside other edits,
+// none of which the bake captured. Writes nothing.
 bool
-_DryRunMixedEdits(const RigExecBakedProgramImpl &B,
-                  const UsdNotice::ObjectsChanged &notice,
-                  std::vector<_AvarPatch> *patches, std::set<SdfPath> *taken,
-                  std::vector<SdfPath> *read)
+_DryRunAvarsBesideOthers(const RigExecBakedProgramImpl &B,
+                         const UsdNotice::ObjectsChanged &notice,
+                         std::vector<_AvarPatch> *patches,
+                         std::set<SdfPath> *taken)
 {
     bool any = false;
     for (const SdfPath &path : notice.GetResyncedPaths())
@@ -970,8 +971,59 @@ _DryRunMixedEdits(const RigExecBakedProgramImpl &B,
     for (const SdfPath &path : notice.GetChangedInfoOnlyPaths())
         any = any || B.patchableAvars.count(path) > 0;
     return any && _DryRunAvarPatches(B, notice, patches, taken) &&
-           !_IsInvalidatedBy(B, notice, taken) &&
+           !_IsInvalidatedBy(B, notice, taken);
+}
+
+// _DryRunAvarsBesideOthers where a stamp bump is all the rest will get. A
+// bump reads every leaf again through the query the bake resolved, so a
+// source-backed input whose value may now come from another spec needs the
+// router or a rebuild.
+bool
+_DryRunAvarsBesideABump(const RigExecBakedProgramImpl &B,
+                        const UsdNotice::ObjectsChanged &notice,
+                        std::vector<_AvarPatch> *patches)
+{
+    std::set<SdfPath> taken;
+    if (!_DryRunAvarsBesideOthers(B, notice, patches, &taken))
+        return false;
+    const auto refreshed = [&](const SdfPath &path) {
+        return taken.count(path) || !B.sourceBackedPaths.count(path);
+    };
+    for (const SdfPath &path : notice.GetResyncedPaths())
+        if (!refreshed(path))
+            return false;
+    for (const SdfPath &path : notice.GetChangedInfoOnlyPaths())
+        if (!refreshed(path))
+            return false;
+    return true;
+}
+
+// The two halves of a mixed notice, decided without writing anything.
+bool
+_DryRunMixedEdits(const RigExecBakedProgramImpl &B,
+                  const UsdNotice::ObjectsChanged &notice,
+                  std::vector<_AvarPatch> *patches, std::set<SdfPath> *taken,
+                  std::vector<SdfPath> *read)
+{
+    return _DryRunAvarsBesideOthers(B, notice, patches, taken) &&
            _RouteValueEdits(B, notice, nullptr, read, nullptr, taken);
+}
+
+// Writes decided patches, and has every other leaf whose read reaches a
+// patched avar (a shader dial, a mover input connected to it) re-read it.
+void
+_ApplyAvarPatches(RigExecBakedProgramImpl *B,
+                  const std::vector<_AvarPatch> &patches)
+{
+    for (const _AvarPatch &patch : patches) {
+        RigExecProgramAvarPatch(B, patch.binding, patch.value, patch.animated);
+        const auto found = B->leafByPath.find(patch.path);
+        if (found != B->leafByPath.end()) {
+            for (const uint32_t id : found->second) {
+                RigExecBakedMarkLeaf(B, id);
+            }
+        }
+    }
 }
 
 } // namespace
@@ -1003,17 +1055,7 @@ RigExecBakedProgram::ApplyAvarValueEdits(
     if (!_DryRunAvarPatches(B, notice, &patches)) {
         return false;
     }
-    for (const _AvarPatch &patch : patches) {
-        RigExecProgramAvarPatch(&B, patch.binding, patch.value, patch.animated);
-        // Every other leaf whose read reaches the avar (a shader dial, a
-        // mover input connected to it) re-reads it too.
-        const auto found = B.leafByPath.find(patch.path);
-        if (found != B.leafByPath.end()) {
-            for (const uint32_t id : found->second) {
-                RigExecBakedMarkLeaf(&B, id);
-            }
-        }
-    }
+    _ApplyAvarPatches(&B, patches);
     return true;
 }
 
@@ -1045,15 +1087,26 @@ RigExecBakedProgram::ApplyMixedValueEdits(
         !_ApplyValueEdits(B, notice, &taken)) {
         return false;
     }
-    for (const _AvarPatch &patch : patches) {
-        RigExecProgramAvarPatch(&B, patch.binding, patch.value, patch.animated);
-        const auto found = B.leafByPath.find(patch.path);
-        if (found != B.leafByPath.end()) {
-            for (const uint32_t id : found->second) {
-                RigExecBakedMarkLeaf(&B, id);
-            }
-        }
+    _ApplyAvarPatches(&B, patches);
+    return true;
+}
+
+bool
+RigExecBakedProgram::DryRunAvarValuesBesideOthers(
+    const UsdNotice::ObjectsChanged &notice) const
+{
+    return _DryRunAvarsBesideABump(*_impl, notice, nullptr);
+}
+
+bool
+RigExecBakedProgram::ApplyAvarValuesBesideOthers(
+    const UsdNotice::ObjectsChanged &notice)
+{
+    std::vector<_AvarPatch> patches;
+    if (!_DryRunAvarsBesideABump(*_impl, notice, &patches)) {
+        return false;
     }
+    _ApplyAvarPatches(_impl.get(), patches);
     return true;
 }
 
