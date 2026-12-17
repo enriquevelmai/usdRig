@@ -46,6 +46,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <tuple>
 
 namespace rigExec {
@@ -1602,7 +1603,7 @@ HdContainerDataSourceHandle
 _BuildControlGuidePrim(const RigExecPublishedPrim &published,
                        const _ControlGuideShape &templateShape,
                        const HdContainerDataSourceHandle &parentDataSource,
-                       const GfMatrix4d &assetRootWorld)
+                       const GfMatrix4d &assetRootWorld, float opacity = -1.0f)
 {
     _ControlGuideShape custom;
     if (published.controlGuideShape == _controlGuideTokens->custom) {
@@ -1698,7 +1699,8 @@ _BuildControlGuidePrim(const RigExecPublishedPrim &published,
         _BuildGuideStylePrimvars(published, shape.points,
                                  shape.primType == HdPrimTypeTokens->basisCurves
                                      ? published.controlGuideWireWidth
-                                     : 0.0));
+                                     : 0.0,
+                                 VtVec3fArray(), TfToken(), opacity));
 
     if (shape.primType == HdPrimTypeTokens->basisCurves &&
         published.controlGuideWireWidth > 0.0) {
@@ -2716,7 +2718,10 @@ RigExecResultsSceneIndex::_GetPrim(const SdfPath &primPath,
             if (const RigExecImagingSnapshotConstPtr snapshot =
                     _CurrentSnapshot()) {
                 const auto it = snapshot->prims.find(primPath.GetParentPath());
-                if (it != snapshot->prims.end() && it->second.hasControlGuide) {
+                const bool shown =
+                    it != snapshot->prims.end() && _GuideShown(it->first);
+                if (it != snapshot->prims.end() && it->second.hasControlGuide &&
+                    (shown || !it->second.controlGuideHidden)) {
                     if (const _ControlGuideShape *shape =
                             _FindControlGuideShape(
                                 it->second.controlGuideShape,
@@ -2729,7 +2734,8 @@ RigExecResultsSceneIndex::_GetPrim(const SdfPath &primPath,
                                 it->second.assetRoot.IsEmpty()
                                     ? snapshot->assetRoot
                                     : it->second.assetRoot,
-                                *snapshot));
+                                *snapshot),
+                            shown ? 1.0f : -1.0f);
                         return prim;
                     }
                 }
@@ -2858,6 +2864,7 @@ RigExecResultsSceneIndex::GetChildPrimPaths(const SdfPath &primPath) const
     // shape/drawMode pair this version can actually build, so a traversal
     // never finds a child GetPrim would refuse to serve.
     if (it->second.hasControlGuide &&
+        (!it->second.controlGuideHidden || _GuideShown(primPath)) &&
         _FindControlGuideShape(it->second.controlGuideShape,
                                it->second.controlGuideDrawMode)) {
         append(primPath.AppendChild(_controlGuideName));
@@ -2959,6 +2966,7 @@ RigExecResultsSceneIndex::_DesiredControlGuideType(const SdfPath &path) const
     }
     const auto it = snapshot->prims.find(path);
     if (it == snapshot->prims.end() || !it->second.hasControlGuide ||
+        (it->second.controlGuideHidden && !_GuideShown(path)) ||
         !_GetInputSceneIndex()->GetPrim(path).dataSource) {
         return TfToken();
     }
@@ -3914,6 +3922,62 @@ RigExecResultsSceneIndex::SetStore(std::shared_ptr<RigExecSnapshotStore> store)
         dirtied.push_back({path, change});
     }
     NotifyGenerationPublished(dirtied);
+}
+
+void
+RigExecResultsSceneIndex::SetShownGuides(const SdfPathSet &controls)
+{
+    std::vector<SdfPath> changed;
+    {
+        std::lock_guard<std::mutex> lock(_shownGuidesMutex);
+        std::set_symmetric_difference(_shownGuides.begin(), _shownGuides.end(),
+                                      controls.begin(), controls.end(),
+                                      std::back_inserter(changed));
+        if (changed.empty()) {
+            return;
+        }
+        _shownGuides = controls;
+    }
+    if (!_IsObserved()) {
+        for (const SdfPath &path : changed) {
+            _RefreshAnnouncedControlGuide(path);
+        }
+        return;
+    }
+    // A guide that is drawn either way changes a constant primvar's VALUE,
+    // so a dirty is enough: the same notice a connected fade sends from one
+    // generation to the next. One whose opacity is an unconnected zero has
+    // no child until it is shown, and loses it again.
+    static const HdDataSourceLocatorSet primvars{
+        HdPrimvarsSchema::GetDefaultLocator()};
+    HdSceneIndexObserver::AddedPrimEntries added;
+    HdSceneIndexObserver::RemovedPrimEntries removed;
+    HdSceneIndexObserver::DirtiedPrimEntries entries;
+    for (const SdfPath &path : changed) {
+        const bool drawn = _announcedControlGuides.count(path) != 0;
+        _SyncControlGuideChild(path, &added, &removed);
+        const SdfPath childPath = path.AppendChild(_controlGuideName);
+        if (drawn && _announcedControlGuides.count(path) != 0 &&
+            !_GetInputSceneIndex()->GetPrim(childPath).dataSource) {
+            entries.emplace_back(childPath, primvars);
+        }
+    }
+    if (!removed.empty()) {
+        _SendPrimsRemoved(removed);
+    }
+    if (!added.empty()) {
+        _SendPrimsAdded(added);
+    }
+    if (!entries.empty()) {
+        _SendPrimsDirtied(entries);
+    }
+}
+
+bool
+RigExecResultsSceneIndex::_GuideShown(const SdfPath &control) const
+{
+    std::lock_guard<std::mutex> lock(_shownGuidesMutex);
+    return _shownGuides.count(control) != 0;
 }
 
 void

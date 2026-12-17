@@ -500,6 +500,15 @@ public:
     /// first generation rather than none at all.
     bool SetWeightOverlay(const std::string &weightPrimPath);
 
+    /// The controls drawn opaque whatever their published opacity (the
+    /// host's selection; newline-separated prim paths, empty for none),
+    /// sent to this context's chains and to every chain bound later.
+    /// False when a path is malformed; nothing changes then.
+    bool SetShownGuides(const std::string &packedControlPaths);
+    /// The set last given to SetShownGuides. Takes a lock nothing else is
+    /// taken under, so the extent callback may ask from any thread.
+    SdfPathSet GetShownGuides() const;
+
     void SetOnionSkin(const RigExecOnionSkinSettings &settings);
 
     /// Declares what one manipulation is going to change, and returns how
@@ -1361,6 +1370,10 @@ private:
     /// bridge because it outlives one: a host may select before
     /// activation, and Deactivate/Activate must not silently drop it.
     SdfPath _weightOverlay;
+    /// SetShownGuides, kept for seeding a chain that binds later and for
+    /// the bounds of a shown control. Under its own leaf mutex.
+    mutable std::mutex _shownGuidesMutex;
+    SdfPathSet _shownGuides;
     uint64_t _generation = 0;
     uint64_t _publishedCompiledRigId = 0;
     /// The compiled rig last announced to the bound chains, for seeding
@@ -1572,6 +1585,16 @@ RigExecImaging_GetAllGuideBoundsAssetSpaceForStage(long long stageCacheId,
 RIGEXEC_IMAGING_C_API int
 RigExecImaging_SetWeightOverlayForStage(long long stageCacheId,
                                         const char *weightPrimPath);
+/// Draws the control guides of \p packedControlPaths (newline-separated
+/// prim paths; null or empty for none) opaque whatever opacity the rig
+/// publishes for them, replacing the previous set. A host passes its
+/// selection, so a control that a dial has faded out -- the IK set of a limb
+/// in FK, a visibility tier -- is drawn and picked while it is selected.
+/// Nothing is evaluated or republished: only those guides are dirtied.
+/// Returns 0 on success, non-zero on failure.
+RIGEXEC_IMAGING_C_API int
+RigExecImaging_SetShownGuidesForStage(long long stageCacheId,
+                                      const char *packedControlPaths);
 /// Per-frame warming states over an explicit frame list, for the cache
 /// strip: one call per repaint, no sampling on the query path. \p frames
 /// holds \p count frame numbers; \p statesOut receives one state each

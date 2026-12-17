@@ -847,10 +847,11 @@ RigExecBridgeGuides::_FillControlGuides(const RigExecGuideCall &call,
         published.controlGuideScale = effectiveScale;
         published.controlGuideWireWidth = wireWidth;
         _ReadGuideStyleCached(inputs, reader, &published);
-        // Static hidden helpers need no synthetic geometry. Keep live opacity
-        // guides present so an animated/connected fade can update in place.
-        published.hasControlGuide =
-            published.guideOpacity > 0.0f || inputs.opacityLive;
+        // Static hidden helpers need no synthetic geometry until a viewer
+        // shows one. Keep live opacity guides present so an
+        // animated/connected fade can update in place.
+        published.controlGuideHidden =
+            !(published.guideOpacity > 0.0f || inputs.opacityLive);
     }
 
     // Pose readers and manipulators consume final joint frames wherever the

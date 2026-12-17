@@ -1592,6 +1592,27 @@ TestControlGuides(const std::string &examplesDir)
         CHECK(std::abs(readOpacity(shoulderFk) - 0.3f) < 1e-6f);
         CHECK(std::abs(readOpacity(elbowFk) - 0.6f) < 1e-6f);
 
+        // A control a viewer shows (its selection) draws opaque whatever
+        // the dial says, told by a dirty of its guide's primvars alone, and
+        // fades again when it is shown no more.
+        observer.added.clear();
+        observer.dirtied.clear();
+        observer.dirtiedLocators.clear();
+        results->SetShownGuides({shoulderFk});
+        CHECK(readOpacity(shoulderFk) == 1.0f);
+        CHECK(std::abs(readOpacity(elbowFk) - 0.6f) < 1e-6f);
+        CHECK(observer.added.empty() &&
+              observer.dirtied == SdfPathVector{guidePath(shoulderFk)});
+        CHECK(
+            observer.dirtiedLocators.size() == 1 &&
+            observer.dirtiedLocators[0] ==
+                HdDataSourceLocatorSet{HdPrimvarsSchema::GetDefaultLocator()});
+        results->SetShownGuides({shoulderFk});
+        CHECK(observer.dirtied.size() == 1);
+        results->SetShownGuides({});
+        CHECK(std::abs(readOpacity(shoulderFk) - 0.3f) < 1e-6f);
+        CHECK(observer.dirtied.size() == 2 && observer.removed.empty());
+
         // A dial a math mover doubles: the guide reads it at the opacity
         // attribute's own read phase -- the dial as authored by default,
         // the doubled value once the attribute declares `final`.
@@ -2164,6 +2185,40 @@ TestStandaloneControlGuide()
                   .Set(0.0f));
         CHECK(bridge.EvaluateAndPublish(UsdTimeCode::Default()));
         CHECK(!results->GetPrim(child).dataSource);
+        // An unconnected zero draws no guide until a viewer shows the
+        // control: its child comes opaque, follows the control, and goes.
+        {
+            _RecordingObserver shownObserver;
+            results->AddObserver(HdSceneIndexObserverPtr(&shownObserver));
+            const SdfPathVector children = results->GetChildPrimPaths(control);
+            CHECK(std::find(children.begin(), children.end(), child) ==
+                  children.end());
+            results->SetShownGuides({control});
+            CHECK(shownObserver.added == SdfPathVector{child});
+            guide = results->GetPrim(child);
+            CHECK(guide.primType == HdPrimTypeTokens->basisCurves);
+            CHECK(HdPrimvarsSchema::GetFromParent(guide.dataSource)
+                      .GetPrimvar(HdTokens->displayOpacity)
+                      .GetPrimvarValue()
+                      ->GetValue(0)
+                      .Get<VtFloatArray>() == VtFloatArray{1.0f});
+            const SdfPathVector shown = results->GetChildPrimPaths(control);
+            CHECK(std::find(shown.begin(), shown.end(), child) != shown.end());
+            CHECK(controlPrim.GetAttribute(TfToken("avars:ty")).Set(3.0));
+            CHECK(bridge.EvaluateAndPublish(UsdTimeCode::Default()));
+            CHECK(
+                HdXformSchema::GetFromParent(results->GetPrim(child).dataSource)
+                    .GetMatrix()
+                    ->GetTypedValue(0)
+                    .ExtractTranslation()[1] == 3.0);
+            CHECK(controlPrim.GetAttribute(TfToken("avars:ty")).Clear());
+            CHECK(bridge.EvaluateAndPublish(UsdTimeCode::Default()));
+            CHECK(shownObserver.removed.empty());
+            results->SetShownGuides({});
+            CHECK(shownObserver.removed == SdfPathVector{child});
+            CHECK(!results->GetPrim(child).dataSource);
+            results->RemoveObserver(HdSceneIndexObserverPtr(&shownObserver));
+        }
         CHECK(
             controlPrim.GetAttribute(TfToken("guide:displayOpacity")).Clear());
         CHECK(bridge.EvaluateAndPublish(UsdTimeCode::Default()));

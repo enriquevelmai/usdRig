@@ -191,6 +191,7 @@ class RigExecUsdviewContainer(PluginContainer):
         self._timeline = None
         self._rigPaths = []
         self._cachedStage = None
+        self._shownGuides = set()
         self._stageNoticeKey = None
         self._activating = False
         self._undoStack = None
@@ -345,6 +346,8 @@ class RigExecUsdviewContainer(PluginContainer):
         # re-evaluate on every timeline change.
         dataModel.signalStageReplaced.connect(self._OnStageReplaced)
         dataModel.currentFrameChanged.connect(self._OnFrameChanged)
+        dataModel.selection.signalPrimSelectionChanged.connect(
+            self._ShowSelectedGuides)
         # The stage may already be present when the plugin loads late.
         if dataModel.stage:
             self._OnStageReplaced()
@@ -1544,6 +1547,39 @@ class RigExecUsdviewContainer(PluginContainer):
                     % error)
         self._cachedStage = None
 
+    def _ShowSelectedGuides(self, *args):
+        """
+        A selected control is always drawn: one whose guide:displayOpacity
+        a dial has driven to zero (an IK control while its limb is in FK,
+        a visibility tier) shows while it is selected, whether it was
+        picked in the outliner, a picker or a selection set, and hides
+        again when it is not.
+        """
+        imaging = self._ImagingForStage()
+        if imaging is None or not imaging.Has("SetShownGuides"):
+            return
+        dataModel = self._api.dataModel
+        # usdview closes a stage by setting None, and its selection still
+        # names prims that it would look up there.
+        if not dataModel.stage:
+            return
+        controls = {prim.GetPath() for prim in dataModel.selection.getPrims()
+                    if prim and prim.GetTypeName() == "RigExecControl"}
+        if controls == self._shownGuides:
+            return
+        if imaging.SetShownGuides(sorted(controls)) != 0:
+            return
+        self._shownGuides = controls
+        # usdview keeps the bounds it computed while a control was hidden,
+        # and frames the selection from them.
+        clearCaches = getattr(dataModel, "_clearCaches", None)
+        if clearCaches is not None:
+            clearCaches()
+        # The first stage is replaced before usdview has its viewport.
+        controller = getattr(self._api, "_UsdviewApi__appController", None)
+        if getattr(controller, "_stageView", None) is not None:
+            self._api.UpdateViewport()
+
     def _OnStageReplaced(self):
         stage = self._api.dataModel.stage
         if stage:
@@ -1557,6 +1593,8 @@ class RigExecUsdviewContainer(PluginContainer):
                     stage.GetSessionLayer()))
         self._ObserveStage(stage)
         self._ActivateCurrentStage()
+        self._shownGuides = set()
+        self._ShowSelectedGuides()
         # After activation, so the first gizmo target is resolved
         # against a stage the evaluator has already published.
         self._EnsureViewportTools()

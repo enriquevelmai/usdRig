@@ -216,6 +216,10 @@ struct RigExecPublishedPrim {
     /// same guide:displayColor / guide:displayOpacity attributes, and a
     /// prim never carries both payloads (a control is not a joint).
     bool hasControlGuide = false;
+    /// The guide's opacity is an unconnected zero: the payload is published
+    /// and its child synthesized only while a viewer shows the control
+    /// (RigExecResultsSceneIndex::SetShownGuides).
+    bool controlGuideHidden = false;
     /// The evaluated control or final joint matrix for manipulators and pose
     /// readers, before guide rigidization/scaling, even when guides are hidden.
     bool hasControlFrame = false;
@@ -625,6 +629,7 @@ private:
             before->hasGuides != after.hasGuides ||
             before->guideFrames.size() != after.guideFrames.size() ||
             before->hasControlGuide != after.hasControlGuide ||
+            before->controlGuideHidden != after.controlGuideHidden ||
             before->hasControlFrame != after.hasControlFrame ||
             before->hasVolumeGuideFrame != after.hasVolumeGuideFrame ||
             // The overlay begins or ends owning a displayColor primvar,

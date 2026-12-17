@@ -938,6 +938,20 @@ TestMultiStage(const std::string &examplesDir)
         CHECK(RigExecImaging_SetWeightOverlayForStage(a->id, "not a path") !=
               0);
     }
+    // The shown guides: a viewer state of A alone, which evaluates nothing;
+    // a malformed path changes nothing.
+    {
+        const long long genA = RigExecImaging_GetGenerationForStage(a->id);
+        const SdfPathSet target{SdfPath(kTrackTarget)};
+        CHECK(RigExecImaging_SetShownGuidesForStage(a->id, kTrackTarget) == 0);
+        CHECK(_ContextOf(a->stage)->GetShownGuides() == target);
+        CHECK(_ContextOf(b->stage)->GetShownGuides().empty());
+        CHECK(RigExecImaging_SetShownGuidesForStage(a->id, "not a path") != 0);
+        CHECK(_ContextOf(a->stage)->GetShownGuides() == target);
+        CHECK(RigExecImaging_SetShownGuidesForStage(a->id, nullptr) == 0);
+        CHECK(_ContextOf(a->stage)->GetShownGuides().empty());
+        CHECK(RigExecImaging_GetGenerationForStage(a->id) == genA);
+    }
     // Frame states and cache clears stay on their stage. (The example rigs
     // carry no baked program, so they never warm in the background; the
     // warming counters are pinned per stage in (k), on rigs that do.) Both

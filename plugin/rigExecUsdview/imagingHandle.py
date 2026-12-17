@@ -80,6 +80,7 @@ _PER_STAGE = {
     "GetGeneration": (_ll, []),
     "GetMovedFloats": (_i, [_s, _fp, _i]),
     "SetWeightOverlay": (_i, [_s]),
+    "SetShownGuides": (_i, [_s]),
     "GetFrameStates": (_i, [_s, _dp, _ip, _i]),
     "ClearFrameCache": (_i, [_s]),
     "WarmRange": (_i, [_s, _dp, _i]),
@@ -338,6 +339,12 @@ class ImagingHandle(object):
         if isinstance(primPath, str):
             primPath = primPath.encode("utf-8")
         return self._Entry("SetWeightOverlay")(primPath)
+
+    def SetShownGuides(self, primPaths):
+        """Draw these controls' guides opaque whatever the rig fades them
+        to; replaces the previous set."""
+        packed = "\n".join(str(path) for path in primPaths)
+        return self._Entry("SetShownGuides")(packed.encode("utf-8"))
 
     def GetFrameStates(self, rigPath, frames, statesOut, count):
         return self._Entry("GetFrameStates")(rigPath, frames, statesOut,

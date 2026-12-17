@@ -371,6 +371,7 @@ RigExecImagingRegistry::_UpdateChainUnbound(const Chain &chain, uint64_t key)
 {
     if (chain.results) {
         chain.results->SetContextKey(key);
+        chain.results->SetShownGuides({});
     }
     if (chain.pruning) {
         chain.pruning->SetOwnedScopes({});
@@ -446,6 +447,7 @@ RigExecImagingRegistry::_AdoptChain(const Chain &chain)
     }
     std::set<SdfPath> scopes;
     std::map<SdfPath, GfMatrix4d> deltas;
+    const SdfPathSet shownGuides = GetShownGuides();
     RigExecBindingResolvingSceneIndex::CompiledRigBindingConstPtr compiledRig;
     {
         std::lock_guard<std::mutex> lock(_mutex);
@@ -466,6 +468,7 @@ RigExecImagingRegistry::_AdoptChain(const Chain &chain)
     }
     if (chain.results) {
         chain.results->SetStore(_store);
+        chain.results->SetShownGuides(shownGuides);
     }
     if (chain.onion) {
         chain.onion->SetSettings(_onionSkin);

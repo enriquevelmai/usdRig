@@ -477,6 +477,15 @@ public:
     /// a torn one.
     void SetStore(std::shared_ptr<RigExecSnapshotStore> store);
 
+    /// The controls whose rigGuideCtrl child draws opaque whatever opacity
+    /// the rig publishes for it: the host's selection, so a control a dial
+    /// has faded to nothing shows while it is selected and hides again
+    /// when it is not. A viewer state, never part of a generation: cached
+    /// frames are untouched. Dirties the guides entering and leaving, and
+    /// adds or removes the child of one whose opacity is an unconnected
+    /// zero, which has none otherwise.
+    void SetShownGuides(const SdfPathSet &controls);
+
     /// The imaging context this index's chain is bound to (0 = unbound).
     /// Written by the registry directory when it (re)binds the chain; the
     /// time trigger and eager activation resolve their context through it.
@@ -670,6 +679,10 @@ private:
     /// announced, kept like the others so a later publication can remove
     /// them and re-announce the mesh with its own points again.
     std::set<SdfPath> _announcedGpuDeforms;
+    /// SetShownGuides; read by Hydra pulls on other threads.
+    mutable std::mutex _shownGuidesMutex;
+    SdfPathSet _shownGuides;
+    bool _GuideShown(const SdfPath &control) const;
     bool _DesiredGpuDeform(const SdfPath &path) const;
     void _RefreshAnnouncedGpuDeform(const SdfPath &path);
 };

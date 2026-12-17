@@ -82,7 +82,7 @@ UsdStageRefPtr GetBoundStage() const;
   who started it; see "Activation lifetimes".
 - **Contexts are created on demand.** The rig adapter creates one for every
   stage it images, and so do `RigExecTouchPose_Open`, `SetWeightOverlayForStage`,
-  `BeginPreviewForStage` and `ActivateForStage`. A context with no rig is
+  `SetShownGuidesForStage`, `BeginPreviewForStage` and `ActivateForStage`. A context with no rig is
   cheap: a store, an index and a mutex.
 
 ## Chain to context binding
@@ -205,6 +205,7 @@ Every name below carries the `RigExecImaging_` prefix.
 | `int GetGuideBoundsAssetSpaceForStage(long long id, const char *prim, double out[6])` | 1 when the prim draws something, 0 otherwise |
 | `int GetAllGuideBoundsAssetSpaceForStage(long long id, double out[6])` | the union over every prim; 0 when the guides belong to multiple asset roots |
 | `int SetWeightOverlayForStage(long long id, const char *prim)` | creates the context; the selection belongs to this context and is remembered before activation |
+| `int SetShownGuidesForStage(long long id, const char *paths)` | creates the context; newline-separated controls whose guide is drawn whatever its opacity, replacing the last set. 0 on success, 1 for a malformed path or no stage |
 | `int GetFrameStatesForStage(long long id, const char *rig, const double *frames, int *states, int count)` | one state per frame (0 uncached, 1 warming, 2 cached, 3 dirty) |
 | `int ClearFrameCacheForStage(long long id, const char *rig)` | |
 | `int WarmRangeForStage(long long id, const char *rig, const double *frames, int count)` | |
@@ -223,9 +224,9 @@ Every name below carries the `RigExecImaging_` prefix.
 | `int GetPublishedScalarPrimvarForStage(long long id, const char *prim, const char *primvarName, float *out)` | 1 published, 0 not published, -2 with no context |
 | `int GetPublishedXformRevisionForStage(long long id, const char *prim, double out[16])` | 1 with the revised * base^-1 map, 0 when the rig drives no transform there, -2 with no context |
 
-`ActivateForStage`, `SetWeightOverlayForStage` and `BeginPreviewForStage`
-create the stage's context when it has none (an activation creates it first;
-a selection is remembered before activation, and a stage with no rig still
+`ActivateForStage`, `SetWeightOverlayForStage`, `SetShownGuidesForStage` and
+`BeginPreviewForStage` create the stage's context when it has none (an
+activation creates it first; a selection is remembered before activation, and a stage with no rig still
 previews its Xforms); no other entry point creates one. These reads already
 carry the id in their own signature rather than as a
 `ForStage` suffix, and use **that** stage's context:
@@ -439,6 +440,7 @@ scheduler fence mutex          (ClearFrameCache / SetWeightOverlay only)
        -> context _notedMutex
        -> scheduler state -> warm index / frame cache shards
        -> DIRECTORY mutex      (leaf)
+_shownGuidesMutex              (leaf; one per context, one per results index)
 ```
 
 - The directory mutex is a **leaf**. It is taken under a context's `_mutex`,
@@ -448,6 +450,8 @@ scheduler fence mutex          (ClearFrameCache / SetWeightOverlay only)
 - `_notedMutex` stays separate from `_mutex`. The adapter notes rig roots, and
   now also resolves `ForStage` (directory leaf), from traversals that
   `_DirtyXformSubtree` makes while holding `_mutex`.
+- `_shownGuidesMutex` guards the set of shown guides alone. The set is copied
+  out and the chains are told, and their notices sent, after it is released.
 - Notices that re-enter a context are always sent unlocked. This covers
   `_Broadcast`, `_AdoptChain`, and the results index's trigger through
   `ForKey`. `_SetChainXformDeltas` sends under `_mutex`, as it always did,
