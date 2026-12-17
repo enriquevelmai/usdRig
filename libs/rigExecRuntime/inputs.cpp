@@ -1319,18 +1319,8 @@ RrEffectiveInputMemo(const RrProgram *program, uint32_t stepIndex,
     }
     if (!step.headInputSlots.empty() || !step.overrideInputs.empty())
         return false;
-    if (step.kind == RigExecWireStepKind::OpNode && program->opNodes &&
-        step.object >= 0 &&
-        size_t(step.object) < program->opNodes->commit.size() &&
-        program->opNodes->commit[size_t(step.object)] != kRigExecInvalidIndex)
-        return true;
     // These bodies consume only their declared typed values and immutable compiled rig facts.
     // The adapter independently compares every typed read revision.
-    if (step.kind == RigExecWireStepKind::OpNode && program->file->opGraph)
-        for (const auto &output : program->file->opGraph->hostOutputs)
-            if (output && output->node == uint64_t(step.object) &&
-                eval::OpSpaceOutputTarget(output->target))
-                return true;
     switch (step.kind) {
     case RigExecWireStepKind::OpChainTail:
     case RigExecWireStepKind::OpNode:
