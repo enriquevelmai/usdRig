@@ -752,7 +752,8 @@ TopologyPinned(const RigExecBakedProgramImpl::GeomRevision &revision)
 /// other groups holding a point the group's results read, from the topology,
 /// edges and iteration count Build reads (the classification pinned them).
 /// The graph is the rest builder's own, over rest points that weigh nothing.
-void
+/// Returns how many points the groups \p revision writes smooth together.
+size_t
 BuildMushHalo(const RoleReads &reads,
               const RigExecBakedProgramImpl::GeomChain &chain,
               RigExecBakedProgramImpl::GeomRevision *revision, size_t points)
@@ -773,6 +774,7 @@ BuildMushHalo(const RoleReads &reads,
     settings.edges.assign(edges.cbegin(), edges.cend());
     RigExecDeltaMushRestData<GfVec3f, GfVec3d> graph;
     revision->haloGroups.assign(groups, {});
+    size_t smoothed = 0;
     if (RigExecBuildDeltaMushRestData<GfVec3f, GfVec3d>(
             std::vector<GfVec3f>(points, GfVec3f(0.0f)),
             std::vector<int>(counts.cbegin(), counts.cend()),
@@ -784,6 +786,9 @@ BuildMushHalo(const RoleReads &reads,
             const size_t end = size_t(chain.groupBounds[g + 1]);
             if (!RigExecDeltaMushGroupReads(graph, begin, end, &readList)) {
                 continue;
+            }
+            if (revision->groupWritten[g]) {
+                smoothed += readList.size();
             }
             for (const int i : readList) {
                 const size_t h =
@@ -799,6 +804,7 @@ BuildMushHalo(const RoleReads &reads,
             }
         }
     }
+    return smoothed;
 }
 
 /// The halo of the Range Smooth \p revision: per group of \p chain, the
@@ -1394,11 +1400,28 @@ AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
             ClassifyLayeredSkin(&revision);
         }
         std::vector<char> written;
+        const size_t classPins = revision.pins.size();
+        const size_t classPaths = pinned[r].size();
         if (split && !revision.opExternal &&
             !(revision.blendChunked && revision.opWhole) &&
             !(skin && revision.opWhole) &&
             GateRevision(reads, *chain, &revision, &written, &pinned[r])) {
             revision.groupWritten = std::move(written);
+        }
+        // Each group smooths the points around it too, a ring more per
+        // iteration. When that is more work, shared among the reference
+        // concurrency, than one pass over the mesh, the mush runs whole: in
+        // live and export alike, so both bake the same steps.
+        if (revision.op == RigExecRevisionOp::DeltaMush && !revision.opWhole &&
+            BuildMushHalo(reads, *chain, &revision, points) / points >=
+                kRigExecBakedReferenceConcurrency) {
+            revision.opWhole = true;
+            revision.haloGroups.clear();
+            // What the classification pinned; the gate's own pin stays.
+            revision.pins.erase(revision.pins.begin(),
+                                revision.pins.begin() + classPins);
+            pinned[r].erase(pinned[r].begin(), pinned[r].begin() + classPaths);
+            revision.surfaceCache.PinTopology(false);
         }
         revision.opMatrix = OpMatrixHolds(reads, &revision, &pinned[r], !split);
         revision.opSmooth = revision.op == RigExecRevisionOp::Smooth;
@@ -1472,9 +1495,6 @@ AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
         revision.opWire = revision.op == RigExecRevisionOp::Wire;
         if (revision.op == RigExecRevisionOp::Smooth && !revision.opWhole) {
             BuildSmoothHalo(reads, *chain, &revision, points);
-        } else if (revision.op == RigExecRevisionOp::DeltaMush &&
-                   !revision.opWhole) {
-            BuildMushHalo(reads, *chain, &revision, points);
         }
         B.exportPinnedPaths.insert(pinned[r].begin(), pinned[r].end());
         revision.enteringWriter = lastWriter;

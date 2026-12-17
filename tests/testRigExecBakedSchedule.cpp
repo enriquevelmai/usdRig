@@ -5462,7 +5462,10 @@ TestASmoothGroupReadsItsHalo()
 /// reaches (the groups beside its own, and none past the second), and the
 /// judges find nothing. From frame 1 to 2 only row 0 moves, which ten
 /// iterations carry no further than group 1. With a constraint, whose step
-/// reads every point from each group, the delta mush runs whole instead.
+/// reads every point from each group, the delta mush runs whole instead, and
+/// so it does when its iterations carry every group over most of the mesh,
+/// with the points of the chain that has one group; not when its weight
+/// leaves one group to write.
 void
 TestADeltaMushGroupReadsItsRegion()
 {
@@ -5565,6 +5568,56 @@ TestADeltaMushGroupReadsItsRegion()
         RigExecRigPose wholePose;
         CHECK(whole.program->Run(UsdTimeCode(2.0), &wholePose));
         CHECK(wholeChain.revisions[1].rangeRefusals == 0);
+
+        const struct {
+            int iterations;
+            bool sparse, opWhole;
+        } cases[] = {
+            {33, false, false}, {100, false, true}, {100, true, false}};
+        for (const auto &one : cases) {
+            const auto build = [&](const char *cap) {
+                const UsdStageRefPtr many =
+                    MakeSmoothChainStage("RigExecDeltaMushMover");
+                const UsdPrim prim =
+                    many->GetPrimAtPath(SdfPath("/Asset/Rig/Movers/Smooth"));
+                CHECK(prim.GetAttribute(TfToken("inputs:iterations"))
+                          .Set(one.iterations));
+                if (one.sparse) {
+                    prim.CreateRelationship(TfToken("rigExec:weightObject"),
+                                            false)
+                        .SetTargets({SdfPath("/Asset/Rig/Weights/RowZero")});
+                }
+                if (cap) {
+                    TfSetenv("RIGEXEC_BAKED_GROUP_CAP", cap);
+                }
+                BuiltProgram built = BuildStageInMode(many, mode);
+                TfUnsetenv("RIGEXEC_BAKED_GROUP_CAP");
+                return built;
+            };
+            const BuiltProgram cut = build(nullptr), single = build("1");
+            CHECK(cut.program != nullptr && single.program != nullptr);
+            if (!cut.program || !single.program) {
+                continue;
+            }
+            const RigExecBakedProgramImpl::GeomChain &cutChain =
+                rigExec::RigExecBakedProgramAccess::StepGraph(*cut.program)
+                    .chains[0];
+            const RigExecBakedProgramImpl::GeomChain &singleChain =
+                rigExec::RigExecBakedProgramAccess::StepGraph(*single.program)
+                    .chains[0];
+            CHECK(cutChain.groupBounds.size() == 11 &&
+                  cutChain.revisions.size() == 3 &&
+                  cutChain.revisions[1].opWhole == one.opWhole);
+            for (const double frame : {1.0, 2.0, 3.0, 1.0}) {
+                RigExecRigPose cutPose, singlePose;
+                CHECK(cut.program->Run(UsdTimeCode(frame), &cutPose));
+                CHECK(single.program->Run(UsdTimeCode(frame), &singlePose));
+                CHECK(!cutChain.result.empty() &&
+                      SameBits(cutChain.result, singleChain.result));
+                CHECK(cutPose.diagnostics == singlePose.diagnostics);
+                CHECK(cutChain.revisions[1].rangeRefusals == 0);
+            }
+        }
     }
 }
 
