@@ -160,8 +160,12 @@ RigExecReadGraphTypedRead(const RigExecGraphTypedRead &read,
         }
     if (!have)
         return Fail(error, read.unavailable);
-    *out = narrow ? VtValue(float(value.UncheckedGet<double>()))
-                  : std::move(value);
+    if (!narrow)
+        *out = std::move(value);
+    else if (read.type == std::type_index(typeid(bool)))
+        *out = VtValue(value.UncheckedGet<double>() != 0.0);
+    else
+        *out = VtValue(float(value.UncheckedGet<double>()));
     if (shortElement && error)
         *error = read.elementUnavailable;
     return true;

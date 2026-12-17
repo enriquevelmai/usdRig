@@ -931,6 +931,7 @@ IMAGING_EXECUTABLES = [
     "benchCommitLag",
     "benchPlayback",
     "probeImagingPipeline",
+    "testRigExecDrivenSwitch",
     "testRigExecFrameDemand",
     "testRigExecOnionSkin",
     "testRigExecImaging",
@@ -947,6 +948,7 @@ IMAGING_EXECUTABLES = [
     "testRigExecWeightOverlay",
 ]
 IMAGING_TESTS = [
+    "testRigExecDrivenSwitch",
     "testRigExecFrameDemand",
     "testRigExecOnionSkin",
     "testRigExecImaging",

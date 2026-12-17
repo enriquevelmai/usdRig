@@ -184,6 +184,8 @@ inline constexpr const char *const RigExecVec3fMathMover =
 inline constexpr const char *const RigExecVolumeCorrectMover =
     "RigExecVolumeCorrectMover";
 inline constexpr const char *const RigExecVolumeWeight = "RigExecVolumeWeight";
+inline constexpr const char *const RigExecVisibilityAPI =
+    "RigExecVisibilityAPI";
 inline constexpr const char *const RigExecWeightObject = "RigExecWeightObject";
 inline constexpr const char *const RigExecWrinkleMover = "RigExecWrinkleMover";
 inline constexpr const char *const RigExecXformable = "RigExecXformable";
@@ -928,6 +930,7 @@ inline constexpr const char *const rigExecValues = "rigExec:values";
 inline constexpr const char *const rigExecVertexOffsets =
     "rigExec:vertexOffsets";
 inline constexpr const char *const rigExecVertices = "rigExec:vertices";
+inline constexpr const char *const rigExecVisible = "rigExec:visible";
 inline constexpr const char *const rigExecVolumeWeights =
     "rigExec:volumeWeights";
 inline constexpr const char *const rigExecWarpMap = "rigExec:warpMap";

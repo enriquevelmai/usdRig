@@ -151,15 +151,18 @@ _ValidateScalarConnection(const UsdStageRefPtr &stage,
                  sources[0].GetString();
         return false;
     }
-    // A float input may read a double source (an avar): the read is cast.
-    const bool coerced = expectedType == SdfValueTypeNames->Float &&
-                         source.GetTypeName() == SdfValueTypeNames->Double;
+    // A float or bool input may read a double source (an avar): the read is
+    // cast, to bool as "not zero".
+    const bool readsDouble = expectedType == SdfValueTypeNames->Float ||
+                             expectedType == SdfValueTypeNames->Bool;
+    const bool coerced =
+        readsDouble && source.GetTypeName() == SdfValueTypeNames->Double;
     if (source.GetTypeName() != expectedType && !coerced) {
         *error = attribute.GetPath().GetString() + ": connection target " +
                  sources[0].GetString() + " has type " +
                  source.GetTypeName().GetAsToken().GetString() + ", expected " +
                  expectedType.GetAsToken().GetString() +
-                 (expectedType == SdfValueTypeNames->Float ? " or double" : "");
+                 (readsDouble ? " or double" : "");
         return false;
     }
     return _ValidateScalarConnection(

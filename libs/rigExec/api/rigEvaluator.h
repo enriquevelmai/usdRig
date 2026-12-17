@@ -561,8 +561,9 @@ public:
     /// in this compiled rig (a float math mover's target), sorted: imaging
     /// and .rigexec playback publish exactly these as constant float
     /// primvars on their prims (RigExecIsScalarPrimvarTarget). A float
-    /// chain on any other property (a dial) publishes nothing. Built once
-    /// per compile; the names omit `primvars:` and run parallel.
+    /// chain on any other property (a dial) publishes nothing. A prim's
+    /// `rigExec:visible` is listed too, and publishes as its visibility.
+    /// Built once per compile; the names omit `primvars:` and run parallel.
     const std::vector<SdfPath> &GetScalarPrimvarTargets() const
     {
         return _scalarPrimvarTargets;
@@ -1927,9 +1928,9 @@ size_t RigExecConstraintHandlerTotal();
 bool RigExecConstraintUsesRotationOrder(const TfToken &schemaType);
 
 /// Whether a property chain on \p target, whose attribute holds \p valueType,
-/// publishes as a constant float primvar: a float or double `primvars:<name>`
-/// property. Compile and the .rigexec export (File.scalar_primvar_chains)
-/// apply it.
+/// publishes as a constant float primvar, a float or double `primvars:<name>`
+/// property, or as its prim's visibility, `rigExec:visible`. Compile and the
+/// .rigexec export (File.scalar_primvar_chains) apply it.
 bool RigExecIsScalarPrimvarTarget(const SdfPath &target,
                                   const SdfValueTypeName &valueType);
 

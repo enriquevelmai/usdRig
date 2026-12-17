@@ -45,7 +45,9 @@ RigExecIsScalarPrimvarTarget(const SdfPath &target,
     constexpr char kPrimvars[] = "primvars:";
     constexpr size_t kLength = sizeof(kPrimvars) - 1;
     const std::string &name = target.GetName();
-    return name.size() > kLength && name.compare(0, kLength, kPrimvars) == 0 &&
+    return (name == SchemaAttrText::rigExecVisible ||
+            (name.size() > kLength &&
+             name.compare(0, kLength, kPrimvars) == 0)) &&
            (valueType == SdfValueTypeNames->Float ||
             valueType == SdfValueTypeNames->Double);
 }

@@ -331,7 +331,8 @@ table Input {
   selected: short = -1;
   /// Native walk order; overlays forward, allowed raw leaves backward.
   property_candidates: [PropertyInputCandidate];
-  /// Separate double recursion of a Float read, narrowed once.
+  /// Separate double recursion of a Float or Bool read, cast once: to bool as
+  /// "not zero".
   double_candidates: [PropertyInputCandidate];
   raw_fallback_slot: int = -1;
   /// Raw memo/sample time: AtTime=0, AtDefault=1.
@@ -1899,6 +1900,7 @@ table File {
   windowed_ops: [WindowedOp] (native_inline);
   /// Format 31: the property chains (indices into property_chains) whose
   /// float or double primvars:* result is published as a constant primvar,
+  /// or whose rigExec:visible result is its prim's visibility,
   /// sorted by target path.
   scalar_primvar_chains: [uint];
   /// Format 33: the stable ids of the file's ordinals. Required from 33.

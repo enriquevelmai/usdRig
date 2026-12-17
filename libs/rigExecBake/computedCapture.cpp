@@ -681,16 +681,16 @@ struct RigExecBakeComputedCapture::_State {
                     return false;
             return true;
         };
-        if (out->tag == InputTag::Float &&
-            head.GetTypeName() == SdfValueTypeNames->Double)
+        const bool readsDouble =
+            out->tag == InputTag::Float || out->tag == InputTag::Bool;
+        if (readsDouble && head.GetTypeName() == SdfValueTypeNames->Double)
             return doubleTail(head);
         std::set<SdfPath> visiting;
         for (UsdAttribute a = head; a && visiting.insert(a.GetPath()).second;
              a = next(a)) {
             if (!hop(a, out->tag, true, &out->propertyCandidates))
                 return false;
-            if (out->tag == InputTag::Float &&
-                a.GetTypeName() == SdfValueTypeNames->Double) {
+            if (readsDouble && a.GetTypeName() == SdfValueTypeNames->Double) {
                 for (auto &candidate : out->propertyCandidates)
                     candidate.raw = false;
                 return doubleTail(a);

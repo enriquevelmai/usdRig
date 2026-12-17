@@ -165,12 +165,12 @@ struct RigExecOracleScene {
     {
         if (!out)
             return false;
-        if constexpr (std::is_same_v<T, float>) {
+        if constexpr (RigExecReadsDouble<T>) {
             if (attribute && attribute.type == SdfValueTypeNames->Double) {
                 double wide = 0.0;
                 if (!ResolveAttribute(attribute, time, &wide))
                     return false;
-                *out = static_cast<float>(wide);
+                *out = static_cast<T>(wide);
                 return true;
             }
         }
@@ -182,12 +182,12 @@ struct RigExecOracleScene {
         while (a && visiting.insert(a.path).second) {
             if (Get(a.path, out))
                 return true;
-            if constexpr (std::is_same_v<T, float>) {
+            if constexpr (RigExecReadsDouble<T>) {
                 if (a.type == SdfValueTypeNames->Double) {
                     double wide = 0.0;
                     if (!ResolveAttribute(a, time, &wide))
                         return false;
-                    *out = static_cast<float>(wide);
+                    *out = static_cast<T>(wide);
                     return true;
                 }
             }

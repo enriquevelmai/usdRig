@@ -1,0 +1,346 @@
+#usda 1.0
+(
+    """
+    Docs example: RigExecVisibilityAPI.
+
+    One control carries an enum, avars:lod, and three meshes of the same
+    body at three densities. Three math movers per mesh turn the enum into the
+    mesh's rigExec:visible, one where the enum is that mesh's number and zero
+    elsewhere, so exactly one mesh is drawn. Each mesh's own mover connects
+    inputs:enabled to the same property, so the hidden meshes are not
+    deformed. The enum steps through 0, 1 and 2 while the control turns.
+    """
+    defaultPrim = "LodAsset"
+    endTimeCode = 1024
+    metersPerUnit = 0.01
+    startTimeCode = 1001
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def Xform "LodAsset"
+{
+    def RigExecRoot "Rig"
+    {
+        uniform token rigExec:partition = "LodAsset"
+
+        def Scope "Controls"
+        {
+            def RigExecControl "Body" (
+                prepend apiSchemas = ["RigExecControlAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                custom double avars:lod = 0
+                double avars:lod.spline = {
+                    1001: 0; post held,
+                    1009: 1; post held,
+                    1017: 2; post held,
+                }
+                double avars:rz = 0
+                double avars:rz.spline = {
+                    1001: -15; post linear,
+                    1024: 15; post linear,
+                }
+                uniform token guide:shape = "circle"
+                uniform asset ui:nodegraph:node:icon = @../../icons/control.png@
+            }
+        }
+
+        def Scope "Movers"
+        {
+            def RigExecMatrixMover "TurnLow" (
+                prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                bool inputs:enabled (
+                    rigExecReadPhase = "final"
+                )
+                bool inputs:enabled.connect = </LodAsset/Geom/Low.rigExec:visible>
+                rel rigExec:moves = </LodAsset/Geom/Low.points>
+                rel rigExec:transform = </LodAsset/Rig/Controls/Body>
+                uniform asset ui:nodegraph:node:icon = @../../icons/matrix_mover.png@
+            }
+
+            def RigExecMatrixMover "TurnMid" (
+                prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                bool inputs:enabled (
+                    rigExecReadPhase = "final"
+                )
+                bool inputs:enabled.connect = </LodAsset/Geom/Mid.rigExec:visible>
+                rel rigExec:moves = </LodAsset/Geom/Mid.points>
+                rel rigExec:transform = </LodAsset/Rig/Controls/Body>
+                uniform asset ui:nodegraph:node:icon = @../../icons/matrix_mover.png@
+            }
+
+            def RigExecMatrixMover "TurnHigh" (
+                prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                bool inputs:enabled (
+                    rigExecReadPhase = "final"
+                )
+                bool inputs:enabled.connect = </LodAsset/Geom/High.rigExec:visible>
+                rel rigExec:moves = </LodAsset/Geom/High.points>
+                rel rigExec:transform = </LodAsset/Rig/Controls/Body>
+                uniform asset ui:nodegraph:node:icon = @../../icons/matrix_mover.png@
+            }
+
+            # Low is shown while the enum is 0. Siblings run bottom to
+            # top: the enum, then the curve that is one around 0, then the
+            # clamp, since a curve goes on past its ends.
+            def RigExecFloatMathMover "HoldLow" (
+                prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                rel rigExec:moves = </LodAsset/Geom/Low.rigExec:visible>
+                uniform token rigExec:operation = "clamp"
+                float inputs:min = 0
+                float inputs:max = 1
+                uniform asset ui:nodegraph:node:icon = @../../icons/float_math_mover.png@
+            }
+
+            def RigExecFloatMathMover "IsLow" (
+                prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                rel rigExec:moves = </LodAsset/Geom/Low.rigExec:visible>
+                uniform token rigExec:operation = "curve"
+                float2[] inputs:keys = [(-0.51, 0), (-0.49, 1), (0.49, 1), (0.51, 0)]
+                uniform asset ui:nodegraph:node:icon = @../../icons/float_math_mover.png@
+            }
+
+            def RigExecFloatMathMover "LodLow" (
+                prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                rel rigExec:moves = </LodAsset/Geom/Low.rigExec:visible>
+                uniform token rigExec:operation = "blend"
+                float inputs:value.connect = </LodAsset/Rig/Controls/Body.avars:lod>
+                uniform asset ui:nodegraph:node:icon = @../../icons/float_math_mover.png@
+            }
+
+            # Mid is shown while the enum is 1. Siblings run bottom to
+            # top: the enum, then the curve that is one around 1, then the
+            # clamp, since a curve goes on past its ends.
+            def RigExecFloatMathMover "HoldMid" (
+                prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                rel rigExec:moves = </LodAsset/Geom/Mid.rigExec:visible>
+                uniform token rigExec:operation = "clamp"
+                float inputs:min = 0
+                float inputs:max = 1
+                uniform asset ui:nodegraph:node:icon = @../../icons/float_math_mover.png@
+            }
+
+            def RigExecFloatMathMover "IsMid" (
+                prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                rel rigExec:moves = </LodAsset/Geom/Mid.rigExec:visible>
+                uniform token rigExec:operation = "curve"
+                float2[] inputs:keys = [(0.49, 0), (0.51, 1), (1.49, 1), (1.51, 0)]
+                uniform asset ui:nodegraph:node:icon = @../../icons/float_math_mover.png@
+            }
+
+            def RigExecFloatMathMover "LodMid" (
+                prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                rel rigExec:moves = </LodAsset/Geom/Mid.rigExec:visible>
+                uniform token rigExec:operation = "blend"
+                float inputs:value.connect = </LodAsset/Rig/Controls/Body.avars:lod>
+                uniform asset ui:nodegraph:node:icon = @../../icons/float_math_mover.png@
+            }
+
+            # High is shown while the enum is 2. Siblings run bottom to
+            # top: the enum, then the curve that is one around 2, then the
+            # clamp, since a curve goes on past its ends.
+            def RigExecFloatMathMover "HoldHigh" (
+                prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                rel rigExec:moves = </LodAsset/Geom/High.rigExec:visible>
+                uniform token rigExec:operation = "clamp"
+                float inputs:min = 0
+                float inputs:max = 1
+                uniform asset ui:nodegraph:node:icon = @../../icons/float_math_mover.png@
+            }
+
+            def RigExecFloatMathMover "IsHigh" (
+                prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                rel rigExec:moves = </LodAsset/Geom/High.rigExec:visible>
+                uniform token rigExec:operation = "curve"
+                float2[] inputs:keys = [(1.49, 0), (1.51, 1), (2.49, 1), (2.51, 0)]
+                uniform asset ui:nodegraph:node:icon = @../../icons/float_math_mover.png@
+            }
+
+            def RigExecFloatMathMover "LodHigh" (
+                prepend apiSchemas = ["RigExecMoverAPI", "NodeGraphNodeAPI"]
+            )
+            {
+                rel rigExec:moves = </LodAsset/Geom/High.rigExec:visible>
+                uniform token rigExec:operation = "blend"
+                float inputs:value.connect = </LodAsset/Rig/Controls/Body.avars:lod>
+                uniform asset ui:nodegraph:node:icon = @../../icons/float_math_mover.png@
+            }
+        }
+    }
+
+    def Scope "Geom"
+    {
+        def Mesh "Low" (
+            prepend apiSchemas = ["RigExecVisibilityAPI"]
+        )
+        {
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 5, 6, 1, 1, 6, 7, 2, 2, 7, 8, 3, 3, 8, 9, 4,
+            5, 10, 11, 6, 6, 11, 12, 7, 7, 12, 13, 8, 8, 13, 14, 9]
+            point3f[] points = [(-1, 0.0035, -0.4), (-0.5, -0.0002, -0.4), (0, -0.0035, -0.4), (0.5, -0.0002, -0.4), (1, 0.0035, -0.4),
+            (-1, -0.1188, 0), (-0.5, 0.0085, 0), (0, 0.12, 0), (0.5, 0.0085, 0), (1, -0.1188, 0),
+            (-1, 0.0035, 0.4), (-0.5, -0.0002, 0.4), (0, -0.0035, 0.4), (0.5, -0.0002, 0.4), (1, 0.0035, 0.4)]
+            color3f[] primvars:displayColor = [(0.75, 0.62, 0.45)]
+        }
+
+        def Mesh "Mid" (
+            prepend apiSchemas = ["RigExecVisibilityAPI"]
+        )
+        {
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+            4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 11, 12, 1, 1, 12, 13, 2, 2, 13, 14, 3, 3, 14, 15, 4,
+            4, 15, 16, 5, 5, 16, 17, 6, 6, 17, 18, 7, 7, 18, 19, 8,
+            8, 19, 20, 9, 9, 20, 21, 10, 11, 22, 23, 12, 12, 23, 24, 13,
+            13, 24, 25, 14, 14, 25, 26, 15, 15, 26, 27, 16, 16, 27, 28, 17,
+            17, 28, 29, 18, 18, 29, 30, 19, 19, 30, 31, 20, 20, 31, 32, 21,
+            22, 33, 34, 23, 23, 34, 35, 24, 24, 35, 36, 25, 25, 36, 37, 26,
+            26, 37, 38, 27, 27, 38, 39, 28, 28, 39, 40, 29, 29, 40, 41, 30,
+            30, 41, 42, 31, 31, 42, 43, 32]
+            point3f[] points = [(-1, 0.0035, -0.4), (-0.8, 0.0026, -0.4), (-0.6, 0.0008, -0.4), (-0.4, -0.0013, -0.4), (-0.2, -0.0029, -0.4),
+            (0, -0.0035, -0.4), (0.2, -0.0029, -0.4), (0.4, -0.0013, -0.4), (0.6, 0.0008, -0.4), (0.8, 0.0026, -0.4),
+            (1, 0.0035, -0.4), (-1, -0.1023, -0.1333), (-0.8, -0.0762, -0.1333), (-0.6, -0.0235, -0.1333), (-0.4, 0.0374, -0.1333),
+            (-0.2, 0.0853, -0.1333), (0, 0.1033, -0.1333), (0.2, 0.0853, -0.1333), (0.4, 0.0374, -0.1333), (0.6, -0.0235, -0.1333),
+            (0.8, -0.0762, -0.1333), (1, -0.1023, -0.1333), (-1, -0.1023, 0.1333), (-0.8, -0.0762, 0.1333), (-0.6, -0.0235, 0.1333),
+            (-0.4, 0.0374, 0.1333), (-0.2, 0.0853, 0.1333), (0, 0.1033, 0.1333), (0.2, 0.0853, 0.1333), (0.4, 0.0374, 0.1333),
+            (0.6, -0.0235, 0.1333), (0.8, -0.0762, 0.1333), (1, -0.1023, 0.1333), (-1, 0.0035, 0.4), (-0.8, 0.0026, 0.4),
+            (-0.6, 0.0008, 0.4), (-0.4, -0.0013, 0.4), (-0.2, -0.0029, 0.4), (0, -0.0035, 0.4), (0.2, -0.0029, 0.4),
+            (0.4, -0.0013, 0.4), (0.6, 0.0008, 0.4), (0.8, 0.0026, 0.4), (1, 0.0035, 0.4)]
+            color3f[] primvars:displayColor = [(0.75, 0.62, 0.45)]
+        }
+
+        def Mesh "High" (
+            prepend apiSchemas = ["RigExecVisibilityAPI"]
+        )
+        {
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+            4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+            4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+            4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+            4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+            4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+            4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+            4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 25, 26, 1, 1, 26, 27, 2, 2, 27, 28, 3, 3, 28, 29, 4,
+            4, 29, 30, 5, 5, 30, 31, 6, 6, 31, 32, 7, 7, 32, 33, 8,
+            8, 33, 34, 9, 9, 34, 35, 10, 10, 35, 36, 11, 11, 36, 37, 12,
+            12, 37, 38, 13, 13, 38, 39, 14, 14, 39, 40, 15, 15, 40, 41, 16,
+            16, 41, 42, 17, 17, 42, 43, 18, 18, 43, 44, 19, 19, 44, 45, 20,
+            20, 45, 46, 21, 21, 46, 47, 22, 22, 47, 48, 23, 23, 48, 49, 24,
+            25, 50, 51, 26, 26, 51, 52, 27, 27, 52, 53, 28, 28, 53, 54, 29,
+            29, 54, 55, 30, 30, 55, 56, 31, 31, 56, 57, 32, 32, 57, 58, 33,
+            33, 58, 59, 34, 34, 59, 60, 35, 35, 60, 61, 36, 36, 61, 62, 37,
+            37, 62, 63, 38, 38, 63, 64, 39, 39, 64, 65, 40, 40, 65, 66, 41,
+            41, 66, 67, 42, 42, 67, 68, 43, 43, 68, 69, 44, 44, 69, 70, 45,
+            45, 70, 71, 46, 46, 71, 72, 47, 47, 72, 73, 48, 48, 73, 74, 49,
+            50, 75, 76, 51, 51, 76, 77, 52, 52, 77, 78, 53, 53, 78, 79, 54,
+            54, 79, 80, 55, 55, 80, 81, 56, 56, 81, 82, 57, 57, 82, 83, 58,
+            58, 83, 84, 59, 59, 84, 85, 60, 60, 85, 86, 61, 61, 86, 87, 62,
+            62, 87, 88, 63, 63, 88, 89, 64, 64, 89, 90, 65, 65, 90, 91, 66,
+            66, 91, 92, 67, 67, 92, 93, 68, 68, 93, 94, 69, 69, 94, 95, 70,
+            70, 95, 96, 71, 71, 96, 97, 72, 72, 97, 98, 73, 73, 98, 99, 74,
+            75, 100, 101, 76, 76, 101, 102, 77, 77, 102, 103, 78, 78, 103, 104, 79,
+            79, 104, 105, 80, 80, 105, 106, 81, 81, 106, 107, 82, 82, 107, 108, 83,
+            83, 108, 109, 84, 84, 109, 110, 85, 85, 110, 111, 86, 86, 111, 112, 87,
+            87, 112, 113, 88, 88, 113, 114, 89, 89, 114, 115, 90, 90, 115, 116, 91,
+            91, 116, 117, 92, 92, 117, 118, 93, 93, 118, 119, 94, 94, 119, 120, 95,
+            95, 120, 121, 96, 96, 121, 122, 97, 97, 122, 123, 98, 98, 123, 124, 99,
+            100, 125, 126, 101, 101, 126, 127, 102, 102, 127, 128, 103, 103, 128, 129, 104,
+            104, 129, 130, 105, 105, 130, 131, 106, 106, 131, 132, 107, 107, 132, 133, 108,
+            108, 133, 134, 109, 109, 134, 135, 110, 110, 135, 136, 111, 111, 136, 137, 112,
+            112, 137, 138, 113, 113, 138, 139, 114, 114, 139, 140, 115, 115, 140, 141, 116,
+            116, 141, 142, 117, 117, 142, 143, 118, 118, 143, 144, 119, 119, 144, 145, 120,
+            120, 145, 146, 121, 121, 146, 147, 122, 122, 147, 148, 123, 123, 148, 149, 124,
+            125, 150, 151, 126, 126, 151, 152, 127, 127, 152, 153, 128, 128, 153, 154, 129,
+            129, 154, 155, 130, 130, 155, 156, 131, 131, 156, 157, 132, 132, 157, 158, 133,
+            133, 158, 159, 134, 134, 159, 160, 135, 135, 160, 161, 136, 136, 161, 162, 137,
+            137, 162, 163, 138, 138, 163, 164, 139, 139, 164, 165, 140, 140, 165, 166, 141,
+            141, 166, 167, 142, 142, 167, 168, 143, 143, 168, 169, 144, 144, 169, 170, 145,
+            145, 170, 171, 146, 146, 171, 172, 147, 147, 172, 173, 148, 148, 173, 174, 149,
+            150, 175, 176, 151, 151, 176, 177, 152, 152, 177, 178, 153, 153, 178, 179, 154,
+            154, 179, 180, 155, 155, 180, 181, 156, 156, 181, 182, 157, 157, 182, 183, 158,
+            158, 183, 184, 159, 159, 184, 185, 160, 160, 185, 186, 161, 161, 186, 187, 162,
+            162, 187, 188, 163, 163, 188, 189, 164, 164, 189, 190, 165, 165, 190, 191, 166,
+            166, 191, 192, 167, 167, 192, 193, 168, 168, 193, 194, 169, 169, 194, 195, 170,
+            170, 195, 196, 171, 171, 196, 197, 172, 172, 197, 198, 173, 173, 198, 199, 174,
+            175, 200, 201, 176, 176, 201, 202, 177, 177, 202, 203, 178, 178, 203, 204, 179,
+            179, 204, 205, 180, 180, 205, 206, 181, 181, 206, 207, 182, 182, 207, 208, 183,
+            183, 208, 209, 184, 184, 209, 210, 185, 185, 210, 211, 186, 186, 211, 212, 187,
+            187, 212, 213, 188, 188, 213, 214, 189, 189, 214, 215, 190, 190, 215, 216, 191,
+            191, 216, 217, 192, 192, 217, 218, 193, 193, 218, 219, 194, 194, 219, 220, 195,
+            195, 220, 221, 196, 196, 221, 222, 197, 197, 222, 223, 198, 198, 223, 224, 199]
+            point3f[] points = [(-1, 0.0035, -0.4), (-0.9167, 0.0032, -0.4), (-0.8333, 0.0028, -0.4), (-0.75, 0.0022, -0.4), (-0.6667, 0.0015, -0.4),
+            (-0.5833, 0.0006, -0.4), (-0.5, -0.0002, -0.4), (-0.4167, -0.0011, -0.4), (-0.3333, -0.0019, -0.4), (-0.25, -0.0026, -0.4),
+            (-0.1667, -0.0031, -0.4), (-0.0833, -0.0034, -0.4), (0, -0.0035, -0.4), (0.0833, -0.0034, -0.4), (0.1667, -0.0031, -0.4),
+            (0.25, -0.0026, -0.4), (0.3333, -0.0019, -0.4), (0.4167, -0.0011, -0.4), (0.5, -0.0002, -0.4), (0.5833, 0.0006, -0.4),
+            (0.6667, 0.0015, -0.4), (0.75, 0.0022, -0.4), (0.8333, 0.0028, -0.4), (0.9167, 0.0032, -0.4), (1, 0.0035, -0.4),
+            (-1, -0.043, -0.3), (-0.9167, -0.0402, -0.3), (-0.8333, -0.0348, -0.3), (-0.75, -0.0273, -0.3), (-0.6667, -0.0181, -0.3),
+            (-0.5833, -0.0078, -0.3), (-0.5, 0.0031, -0.3), (-0.4167, 0.0137, -0.3), (-0.3333, 0.0235, -0.3), (-0.25, 0.0318, -0.3),
+            (-0.1667, 0.0382, -0.3), (-0.0833, 0.0421, -0.3), (0, 0.0435, -0.3), (0.0833, 0.0421, -0.3), (0.1667, 0.0382, -0.3),
+            (0.25, 0.0318, -0.3), (0.3333, 0.0235, -0.3), (0.4167, 0.0137, -0.3), (0.5, 0.0031, -0.3), (0.5833, -0.0078, -0.3),
+            (0.6667, -0.0181, -0.3), (0.75, -0.0273, -0.3), (0.8333, -0.0348, -0.3), (0.9167, -0.0402, -0.3), (1, -0.043, -0.3),
+            (-1, -0.0828, -0.2), (-0.9167, -0.0773, -0.2), (-0.8333, -0.067, -0.2), (-0.75, -0.0525, -0.2), (-0.6667, -0.0348, -0.2),
+            (-0.5833, -0.0149, -0.2), (-0.5, 0.0059, -0.2), (-0.4167, 0.0264, -0.2), (-0.3333, 0.0452, -0.2), (-0.25, 0.0612, -0.2),
+            (-0.1667, 0.0734, -0.2), (-0.0833, 0.081, -0.2), (0, 0.0836, -0.2), (0.0833, 0.081, -0.2), (0.1667, 0.0734, -0.2),
+            (0.25, 0.0612, -0.2), (0.3333, 0.0452, -0.2), (0.4167, 0.0264, -0.2), (0.5, 0.0059, -0.2), (0.5833, -0.0149, -0.2),
+            (0.6667, -0.0348, -0.2), (0.75, -0.0525, -0.2), (0.8333, -0.067, -0.2), (0.9167, -0.0773, -0.2), (1, -0.0828, -0.2),
+            (-1, -0.1094, -0.1), (-0.9167, -0.1022, -0.1), (-0.8333, -0.0885, -0.1), (-0.75, -0.0694, -0.1), (-0.6667, -0.046, -0.1),
+            (-0.5833, -0.0197, -0.1), (-0.5, 0.0078, -0.1), (-0.4167, 0.0349, -0.1), (-0.3333, 0.0597, -0.1), (-0.25, 0.0809, -0.1),
+            (-0.1667, 0.097, -0.1), (-0.0833, 0.1071, -0.1), (0, 0.1105, -0.1), (0.0833, 0.1071, -0.1), (0.1667, 0.097, -0.1),
+            (0.25, 0.0809, -0.1), (0.3333, 0.0597, -0.1), (0.4167, 0.0349, -0.1), (0.5, 0.0078, -0.1), (0.5833, -0.0197, -0.1),
+            (0.6667, -0.046, -0.1), (0.75, -0.0694, -0.1), (0.8333, -0.0885, -0.1), (0.9167, -0.1022, -0.1), (1, -0.1094, -0.1),
+            (-1, -0.1188, 0), (-0.9167, -0.1109, 0), (-0.8333, -0.0961, 0), (-0.75, -0.0754, 0), (-0.6667, -0.0499, 0),
+            (-0.5833, -0.0214, 0), (-0.5, 0.0085, 0), (-0.4167, 0.0378, 0), (-0.3333, 0.0648, 0), (-0.25, 0.0878, 0),
+            (-0.1667, 0.1053, 0), (-0.0833, 0.1163, 0), (0, 0.12, 0), (0.0833, 0.1163, 0), (0.1667, 0.1053, 0),
+            (0.25, 0.0878, 0), (0.3333, 0.0648, 0), (0.4167, 0.0378, 0), (0.5, 0.0085, 0), (0.5833, -0.0214, 0),
+            (0.6667, -0.0499, 0), (0.75, -0.0754, 0), (0.8333, -0.0961, 0), (0.9167, -0.1109, 0), (1, -0.1188, 0),
+            (-1, -0.1094, 0.1), (-0.9167, -0.1022, 0.1), (-0.8333, -0.0885, 0.1), (-0.75, -0.0694, 0.1), (-0.6667, -0.046, 0.1),
+            (-0.5833, -0.0197, 0.1), (-0.5, 0.0078, 0.1), (-0.4167, 0.0349, 0.1), (-0.3333, 0.0597, 0.1), (-0.25, 0.0809, 0.1),
+            (-0.1667, 0.097, 0.1), (-0.0833, 0.1071, 0.1), (0, 0.1105, 0.1), (0.0833, 0.1071, 0.1), (0.1667, 0.097, 0.1),
+            (0.25, 0.0809, 0.1), (0.3333, 0.0597, 0.1), (0.4167, 0.0349, 0.1), (0.5, 0.0078, 0.1), (0.5833, -0.0197, 0.1),
+            (0.6667, -0.046, 0.1), (0.75, -0.0694, 0.1), (0.8333, -0.0885, 0.1), (0.9167, -0.1022, 0.1), (1, -0.1094, 0.1),
+            (-1, -0.0828, 0.2), (-0.9167, -0.0773, 0.2), (-0.8333, -0.067, 0.2), (-0.75, -0.0525, 0.2), (-0.6667, -0.0348, 0.2),
+            (-0.5833, -0.0149, 0.2), (-0.5, 0.0059, 0.2), (-0.4167, 0.0264, 0.2), (-0.3333, 0.0452, 0.2), (-0.25, 0.0612, 0.2),
+            (-0.1667, 0.0734, 0.2), (-0.0833, 0.081, 0.2), (0, 0.0836, 0.2), (0.0833, 0.081, 0.2), (0.1667, 0.0734, 0.2),
+            (0.25, 0.0612, 0.2), (0.3333, 0.0452, 0.2), (0.4167, 0.0264, 0.2), (0.5, 0.0059, 0.2), (0.5833, -0.0149, 0.2),
+            (0.6667, -0.0348, 0.2), (0.75, -0.0525, 0.2), (0.8333, -0.067, 0.2), (0.9167, -0.0773, 0.2), (1, -0.0828, 0.2),
+            (-1, -0.043, 0.3), (-0.9167, -0.0402, 0.3), (-0.8333, -0.0348, 0.3), (-0.75, -0.0273, 0.3), (-0.6667, -0.0181, 0.3),
+            (-0.5833, -0.0078, 0.3), (-0.5, 0.0031, 0.3), (-0.4167, 0.0137, 0.3), (-0.3333, 0.0235, 0.3), (-0.25, 0.0318, 0.3),
+            (-0.1667, 0.0382, 0.3), (-0.0833, 0.0421, 0.3), (0, 0.0435, 0.3), (0.0833, 0.0421, 0.3), (0.1667, 0.0382, 0.3),
+            (0.25, 0.0318, 0.3), (0.3333, 0.0235, 0.3), (0.4167, 0.0137, 0.3), (0.5, 0.0031, 0.3), (0.5833, -0.0078, 0.3),
+            (0.6667, -0.0181, 0.3), (0.75, -0.0273, 0.3), (0.8333, -0.0348, 0.3), (0.9167, -0.0402, 0.3), (1, -0.043, 0.3),
+            (-1, 0.0035, 0.4), (-0.9167, 0.0032, 0.4), (-0.8333, 0.0028, 0.4), (-0.75, 0.0022, 0.4), (-0.6667, 0.0015, 0.4),
+            (-0.5833, 0.0006, 0.4), (-0.5, -0.0002, 0.4), (-0.4167, -0.0011, 0.4), (-0.3333, -0.0019, 0.4), (-0.25, -0.0026, 0.4),
+            (-0.1667, -0.0031, 0.4), (-0.0833, -0.0034, 0.4), (0, -0.0035, 0.4), (0.0833, -0.0034, 0.4), (0.1667, -0.0031, 0.4),
+            (0.25, -0.0026, 0.4), (0.3333, -0.0019, 0.4), (0.4167, -0.0011, 0.4), (0.5, -0.0002, 0.4), (0.5833, 0.0006, 0.4),
+            (0.6667, 0.0015, 0.4), (0.75, 0.0022, 0.4), (0.8333, 0.0028, 0.4), (0.9167, 0.0032, 0.4), (1, 0.0035, 0.4)]
+            color3f[] primvars:displayColor = [(0.75, 0.62, 0.45)]
+        }
+    }
+}

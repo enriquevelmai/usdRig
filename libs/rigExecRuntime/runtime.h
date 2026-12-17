@@ -181,7 +181,8 @@ struct RigExecRuntimeMatrixPrimvar {
 
 // A scalar-primvar output: a property chain's float or double
 // `<prim>.primvars:<name>` result, which playback publishes as a constant
-// float primvar on its prim.
+// float primvar on its prim, or a `<prim>.rigExec:visible` result, which it
+// publishes as the prim's visibility (zero hides it).
 struct RigExecRuntimeScalarPrimvar {
     std::string path;
     float value = 0.0f;

@@ -423,7 +423,7 @@ _SampleHolds(const VtValue &held, T *out)
     return false;
 }
 
-// The one sanctioned cross-type read: a float input over a double source,
+// The sanctioned cross-type reads: a float or bool input over a double source,
 // which the frame path coerces at consumption (GetAttribute's float arm and
 // _CoerceFromDouble). Every other pair must hold exactly.
 template <>
@@ -436,6 +436,21 @@ _SampleHolds<float>(const VtValue &held, float *out)
     }
     if (held.IsHolding<double>()) {
         *out = float(held.UncheckedGet<double>());
+        return true;
+    }
+    return false;
+}
+
+template <>
+inline bool
+_SampleHolds<bool>(const VtValue &held, bool *out)
+{
+    if (held.IsHolding<bool>()) {
+        *out = held.UncheckedGet<bool>();
+        return true;
+    }
+    if (held.IsHolding<double>()) {
+        *out = held.UncheckedGet<double>() != 0.0;
         return true;
     }
     return false;
