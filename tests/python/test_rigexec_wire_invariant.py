@@ -124,6 +124,8 @@ def _points(rig):
     pose = rig.evaluate(0)
     assert pose.valid, [d for d in pose.diagnostics
                         if not d.startswith("warning:")]
+    assert pose.reference_agreements > 0 and not pose.reference_mismatches, (
+        pose.reference_agreements, pose.reference_mismatches)
     out = {}
     for key, value in pose.moved_properties().items():
         if not key.endswith(".points"):
@@ -181,6 +183,43 @@ def _check(mode):
     assert not failures, failures
     print("    all %d wires inert with their control at rest (worst %.2e)"
           % (len(worst), max(d for d, _ in worst.values())))
+
+
+def _check_a_turned_bend_rides_the_rig():
+    """A bend control turned about its own point of the curve bends nothing,
+    and that has to hold wherever the rig is. The wire used to turn the
+    curve's rest points about the control's posed pivot, so the bend grew
+    with the distance between the two: 15 units on an arm 100 units away.
+    """
+    from pxr import Sdf, Usd
+    import rigexec
+
+    stage = Usd.Stage.Open(_STACK)
+    stage.SetEditTarget(Usd.EditTarget(stage.GetSessionLayer()))
+    paths = {prim.GetName(): prim.GetPath() for prim in stage.Traverse()
+             if prim.GetTypeName() == "RigExecControl"}
+
+    def avar(name, value):
+        path = paths[name].AppendProperty("avars:" + value)
+        prim = stage.GetPrimAtPath(path.GetPrimPath())
+        return (prim.GetAttribute(path.name) or
+                prim.CreateAttribute(path.name, Sdf.ValueTypeNames.Double))
+
+    rig = rigexec.Rig(stage, _RIG)
+    rig.cpu_reference = True
+    for name, value in (("M_Body", 30.0), ("L_Shldr", 10.0)):
+        avar(name, "tx").Set(value)
+    base = _points(rig)
+    worst = {}
+    for bend in ("L_ArmBend2", "R_ArmBend2", "L_LegBend2", "R_LegBend2",
+                 "M_SpineBend2"):
+        turn = avar(bend, "ry")
+        turn.Set(20.0)
+        worst[bend] = _worst(base, _points(rig))
+        turn.Set(0.0)
+    assert max(worst.values()) < _EPS, worst
+    print("    a bend turned far from its rest moves nothing (worst %.2e)"
+          % max(worst.values()))
 
 
 def _check_look_at_drives_the_lids():
@@ -273,6 +312,7 @@ def main():
     # Baked only: it is the path the biped runs. Parity between the two
     # paths is verify_binary's job, not this file's.
     _check("graph")
+    _check_a_turned_bend_rides_the_rig()
     _check_look_at_drives_the_lids()
     print("OK: a deformer at rest adds nothing, however it is carried")
 

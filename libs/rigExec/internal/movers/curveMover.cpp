@@ -153,7 +153,7 @@ _BindCurveMover(const rigExec::RigExecMoverBindContext &ctx)
         binding.driverSpaceCount = int(spaces.size());
         binding.driverBaseTransformCount = int(baseTransforms.size());
         // rigExec:space, the rig's carry, read at the drivers' phase. Only
-        // a wire whose points are posed applies it (RigExecCarryWireCurves).
+        // a wire whose points are posed applies it (RigExecWireDriverFrame).
         const SdfPathVector carries =
             rigExec::RigExecRelationshipTargets(moverPrim, _relTokens->space);
         if (!carries.empty()) {
@@ -317,59 +317,61 @@ _OracleCurveMover(const rigExec::RigExecMoverOracleContext &ctx)
                     frame.carry = &carry;
                 }
             }
-            const auto measured = [&](const SdfPathVector &ts,
-                                      const SdfPathVector &ss, size_t j,
-                                      GfVec3d *spaceScale) {
-                GfMatrix4d m(1.0);
+            const auto offset = [&](const SdfPathVector &ts,
+                                    const SdfPathVector &ss, size_t j,
+                                    const rigExec::RigExecWireDriverFrame &in,
+                                    GfVec3d *spaceScale) {
                 const auto t = matrices.find(ts[pick(ts.size(), j)]);
-                if (t == matrices.end()) {
+                const auto sp = ss.empty()
+                                    ? matrices.end()
+                                    : matrices.find(ss[pick(ss.size(), j)]);
+                if (t == matrices.end() ||
+                    (!ss.empty() && sp == matrices.end())) {
                     missing = true;
-                    return m;
+                    return GfVec3f(0.0f);
                 }
-                m = t->second;
-                if (!ss.empty()) {
-                    const auto sp = matrices.find(ss[pick(ss.size(), j)]);
-                    if (sp == matrices.end()) {
-                        missing = true;
-                        return m;
-                    }
-                    m = rigExec::RigExecMeasureWireDriver(m, sp->second, frame,
-                                                          spaceScale);
-                }
-                return m;
+                return GfVec3f(rigExec::RigExecWireDriverOffset(
+                    t->second, ss.empty() ? nullptr : &sp->second, in,
+                    GfVec3d(restCvs[j]), spaceScale));
             };
+            const bool carried = frame.posedPoints && frame.carry;
+            const bool inPosedSpace = frame.posedDelta && !driverSpaces.empty();
+            // The drivers and the carry map the curve the base motion
+            // leaves, so that motion stays in the authored frame.
+            rigExec::RigExecWireDriverFrame baseFrame = frame;
+            baseFrame.posedDelta = false;
             posedCvs = restCvs;
             for (size_t j = 0; j < restCvs.size() && !missing; ++j) {
                 if (!baseTransforms.empty()) {
-                    const GfMatrix4d b =
-                        measured(baseTransforms, baseSpaces, j, nullptr);
                     const float wb =
                         baseWeights.empty()
                             ? 1.0f
                             : baseWeights[pick(baseWeights.size(), j)];
-                    const GfVec3f moved(b.TransformAffine(GfVec3d(restCvs[j])));
-                    restCvs[j] = restCvs[j] + (moved - restCvs[j]) * wb;
+                    restCvs[j] += offset(baseTransforms, baseSpaces, j,
+                                         baseFrame, nullptr) *
+                                  wb;
                 }
                 GfVec3d scale(1.0, 1.0, 1.0);
-                const GfMatrix4d m =
-                    measured(driverTransforms, driverSpaces, j, &scale);
                 const float w =
                     weights.empty() ? 1.0f : weights[pick(weights.size(), j)];
-                const GfVec3f moved(m.TransformAffine(GfVec3d(restCvs[j])));
-                GfVec3f displacement = (moved - restCvs[j]) * w;
-                if (frame.posedPoints && !frame.carry) {
+                GfVec3f displacement =
+                    offset(driverTransforms, driverSpaces, j, frame, &scale) *
+                    w;
+                if (frame.posedPoints && (!carried || inPosedSpace)) {
                     displacement = GfVec3f(displacement[0] * float(scale[0]),
                                            displacement[1] * float(scale[1]),
                                            displacement[2] * float(scale[2]));
                 }
-                posedCvs[j] = restCvs[j] + displacement;
-            }
-            if (!missing && frame.posedPoints && frame.carry) {
-                std::vector<GfVec3f> restVec(restCvs.begin(), restCvs.end());
-                std::vector<GfVec3f> posedVec(posedCvs.begin(), posedCvs.end());
-                rigExec::RigExecCarryWireCurves(&restVec, &posedVec, carry);
-                restCvs.assign(restVec.begin(), restVec.end());
-                posedCvs.assign(posedVec.begin(), posedVec.end());
+                if (!carried) {
+                    posedCvs[j] = restCvs[j] + displacement;
+                    continue;
+                }
+                // A posed offset is already where the carry takes the curve.
+                const GfVec3d from(restCvs[j]);
+                restCvs[j] = GfVec3f(carry.TransformAffine(from));
+                posedCvs[j] = inPosedSpace ? restCvs[j] + displacement
+                                           : GfVec3f(carry.TransformAffine(
+                                                 from + GfVec3d(displacement)));
             }
             if (missing) {
                 diagnostics->push_back(

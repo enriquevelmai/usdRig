@@ -3198,7 +3198,8 @@ class RigExecCurveMover "RigExecCurveMover" (
         control point, or one for all. A periodic curve's repeated points
         take their unique point's provider. The posed point is
         C0 + w (M C0 - C0), M the provider measured against its entry in
-        rigExec:driverTransformSpaces and w its inputs:driverWeights entry.
+        rigExec:driverTransformSpaces and w its inputs:driverWeights entry;
+        rigExec:driverDeltaFrame chooses where that offset is measured.
         No chain runs on the curve, so its points need no phased read;
         rigExecReadPhase metadata on this relationship chooses base or
         final for the providers."""
@@ -3220,10 +3221,11 @@ class RigExecCurveMover "RigExecCurveMover" (
         one -- the offset points wherever it pointed at the bind pose, no
         matter where the space has since been carried.
 
-        posed conjugates that offset into the space's current frame,
-        S^-1 * T, which is S^-1 * local * S. The offset then rides the
-        space: same measurement gives 69.93 degrees against the arm's
-        70.00, with the length preserved exactly.
+        posed measures the offset where the space has carried the curve:
+        each control point moves by C0 T - C0 S, the difference between
+        where the driver and its space take it. The offset then rides the
+        space, turning about the driver's posed pivot, however far the
+        limb is from its bind pose.
 
         Both are IDENTITY when the driver sits at its space, at rest and
         posed alike, so neither makes the curve move merely because the
@@ -3279,8 +3281,10 @@ class RigExecCurveMover "RigExecCurveMover" (
         control polygons are transformed by that space's rest->pose map
         (its computeMatrix) before the wire is evaluated, so the
         displacement is carried with the points; the scale-only correction
-        of rigExec:pointFrame is then not applied beside it. Read at the
-        phase declared on rigExec:driverTransforms."""
+        of rigExec:pointFrame is then not applied beside it. An offset
+        rigExec:driverDeltaFrame = "posed" measures is already where the
+        rig is, so it is not carried again. Read at the phase declared on
+        rigExec:driverTransforms."""
     )
     float[] inputs:driverWeights = [] (
         doc = """wire: per unique control point weight of its driver
@@ -3291,7 +3295,8 @@ class RigExecCurveMover "RigExecCurveMover" (
         rest before the driver transforms, as a wire whose base curve rides
         the same deformers as its driver: B = C0 + wb (Mb C0 - C0), then
         C = B + w (M B - B), and the wire deforms by C - B. Same entry rules
-        as rigExec:driverTransforms."""
+        as rigExec:driverTransforms. Always measured as a local offset,
+        whatever rigExec:driverDeltaFrame says."""
     )
     rel rigExec:driverBaseTransformSpaces (
         doc = "wire: the spaces of rigExec:driverBaseTransforms."

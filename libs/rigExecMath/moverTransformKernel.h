@@ -62,18 +62,6 @@ RigExecMeasureFromReferenceT(const Mat4 &transform, const Mat4 &reference)
     return m;
 }
 
-/// space^-1 * transform: the same offset conjugated into the space's current
-/// frame, so it rides the space. Identity when the transform sits at its
-/// space, as RigExecMeasureInSpaceT.
-template <class Mat4>
-Mat4
-RigExecMeasureInPosedSpaceT(const Mat4 &transform, const Mat4 &space)
-{
-    Mat4 m = space.GetInverse() * transform;
-    RigExecSetAffineColumnT(&m);
-    return m;
-}
-
 /// The offset \p m in the frame posed points are in: conjugated by a NAMED
 /// \p carry (rigExec:space's rest -> pose map), else by \p space's scale.
 /// The two never compose. Unposed points, or an unscaled space with no
