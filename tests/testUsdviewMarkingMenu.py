@@ -9,6 +9,8 @@
 #     South-West selects the mirrored control;
 #   * a quick tap leaves the ring up to be clicked, a click on a label runs
 #     it, and Escape dismisses it;
+#   * a dismissed ring leaves its window blank, so the next one does not
+#     flash where the last one was;
 #   * a submenu leaves a circle where its parent was centred, and moving
 #     back onto it closes the submenu;
 #   * the column below the ring is taken held or clicked: usdview's own
@@ -107,6 +109,25 @@ class _Mouse(object):
         self.Send(QtCore.QEvent.MouseButtonPress, point, left)
         self.Send(QtCore.QEvent.MouseButtonRelease, point, left,
                   QtCore.Qt.NoButton)
+
+
+class _Frames(QtCore.QObject):
+    """Whether the frame the menu's window last drew, each time it hid,
+    had a ring in it."""
+
+    def __init__(self, window):
+        super(_Frames, self).__init__(window)
+        self._window = window
+        self._ring = False
+        self.hidden = []
+        window.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QtCore.QEvent.Paint:
+            self._ring = self._window.menu is not None
+        elif event.type() == QtCore.QEvent.Hide:
+            self.hidden.append(self._ring)
+        return False
 
 
 def _Select(api, paths):
@@ -218,6 +239,7 @@ def testUsdviewInputFunction(appController):
            "and the ring went away")
 
     shot = __import__("os").environ.get("RIGEXEC_MARKING_SHOT")
+    frames = _Frames(window)
     mouse.Tap(empty)
     if shot:
         appController._mainWindow.grab().save(shot)
@@ -229,6 +251,11 @@ def testUsdviewInputFunction(appController):
     QtTest.QTest.keyClick(view, QtCore.Qt.Key_Escape)
     appController._processEvents()
     _Check(not menu.IsOpen(), "Escape dismisses the ring")
+    # The window keeps its last frame while hidden and is on screen with
+    # it again until the next ring is painted.
+    window.removeEventFilter(frames)
+    _Check(frames.hidden == [False],
+           "the ring's window hid blank: %s" % frames.hidden)
 
     # --- a submenu, and the circle back to its parent -------------------
     import markingMenuModel as mm
