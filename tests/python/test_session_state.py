@@ -1287,6 +1287,11 @@ def TestContainerEnsureAndRetire():
         rigExecUsdview._containers.Set(api, container)
         return container
 
+    signal = SimpleNamespace(connect=lambda slot: None)
+    for api in (apiA, apiB):
+        api.dataModel = SimpleNamespace(
+            selection=SimpleNamespace(signalPrimSelectionChanged=signal),
+            viewSettings=SimpleNamespace(signalSettingChanged=signal))
     containerA = _MinimalContainer(apiA, undoA)
     containerB = _MinimalContainer(apiB, undoB)
     tools = ("gizmo", "viewCube", "viewAxis")
