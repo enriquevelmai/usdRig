@@ -1,4 +1,5 @@
 #include "providerProgram.h"
+#include "rigExec/api/parallel.h"
 #include "rigExecGraph/providerArithmetic.h"
 #include "rigExecMath/affineFrameKernel.h"
 #include "rigExecMath/avarScale.h"
@@ -11,6 +12,7 @@
 #include "pxr/base/tf/hash.h"
 #include "pxr/base/vt/array.h"
 #include "pxr/base/vt/types.h"
+#include "pxr/base/work/loops.h"
 #include "pxr/usd/usdGeom/xformOp.h"
 #include <algorithm>
 #include <cmath>
@@ -19,6 +21,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 
 namespace rigExec {
@@ -212,7 +215,7 @@ RigExecBuildProviderProgram(const RigExecSceneDescriptors &scene,
     if (!output)
         return Fail(error, "provider compiler needs an output");
     RigExecProviderProgram program;
-    std::set<SdfPath> providerPaths, usedAttributes;
+    std::unordered_set<SdfPath, SdfPath::Hash> providerPaths, usedAttributes;
     std::function<void(const SdfPath &)> includeAttribute, includeProvider;
     std::function<void(const SdfPath &, uint32_t)> includeAffine;
     includeAttribute = [&](const SdfPath &path) {
@@ -294,19 +297,37 @@ RigExecBuildProviderProgram(const RigExecSceneDescriptors &scene,
         if (node.fact.active && Provider(node.fact.type) &&
             (!selectedProviders || selectedProviders->count(path)))
             includeProvider(path);
-    std::map<std::string, _Key> keys;
-    std::map<SdfPath, RigExecValueId> routed;
+    // The included attributes in path order; each has a captured row and an
+    // active owner, which is what let it in.
+    std::vector<
+        const std::pair<const SdfPath, RigExecSceneAttributeDescriptor> *>
+        used;
+    used.reserve(usedAttributes.size());
+    for (const auto &entry : scene.attributes)
+        if (usedAttributes.count(entry.first))
+            used.push_back(&entry);
+    std::vector<std::pair<std::string, _Key>> keys;
+    keys.reserve(used.size() * 2 + providerPaths.size() * 9);
+    keys.resize(used.size() * 2);
+    // Spelling a path the first time is most of a key's cost, and each key
+    // is its own.
+    const auto spell = [&](size_t begin, size_t end) {
+        for (size_t i = begin; i < end; ++i) {
+            const SdfPath &path = used[i]->first;
+            keys[2 * i] = {RigExecProviderRawKey(path),
+                           _Key{path, TfToken(), _KeyKind::Raw}};
+            keys[2 * i + 1] = {RigExecProviderAttributeKey(path),
+                               _Key{path, TfToken(), _KeyKind::Value}};
+        }
+    };
+    if (RigExecParallelEvaluationEnabled())
+        WorkParallelForN(used.size(), spell);
+    else
+        spell(0, used.size());
+    std::unordered_map<SdfPath, RigExecValueId, SdfPath::Hash> routed;
     const auto &C = *_computationTokens;
-    for (const auto &[path, attr] : scene.attributes) {
-        if (!usedAttributes.count(path))
-            continue;
-        const auto node = scene.nodes.find(path.GetPrimPath());
-        if (node == scene.nodes.end() || !node->second.fact.active)
-            continue;
-        keys.emplace(RigExecProviderRawKey(path),
-                     _Key{path, TfToken(), _KeyKind::Raw});
-        keys.emplace(RigExecProviderAttributeKey(path),
-                     _Key{path, TfToken(), _KeyKind::Value});
+    for (const auto *entry : used) {
+        const auto &[path, attr] = *entry;
         if (attr.readPhase != "base" && attr.fact.connections.size() == 1) {
             const auto input =
                 scene.attributes.find(attr.fact.connections.front());
@@ -316,8 +337,9 @@ RigExecBuildProviderProgram(const RigExecSceneDescriptors &scene,
                 inputNode != scene.nodes.end() &&
                 inputNode->second.fact.active &&
                 input->second.fact.type.GetType() == attr.fact.type.GetType())
-                keys.emplace(RigExecProviderRoutedKey(path, attr.readPhase),
-                             _Key{path, attr.readPhase, _KeyKind::Connection});
+                keys.emplace_back(
+                    RigExecProviderRoutedKey(path, attr.readPhase),
+                    _Key{path, attr.readPhase, _KeyKind::Connection});
         }
     }
     for (const auto &[path, node] : scene.nodes)
@@ -330,25 +352,37 @@ RigExecBuildProviderProgram(const RigExecSceneDescriptors &scene,
                       C.computeDefaultFrame, C.computedParentDefaultSpace,
                       C.computedParentSpace, C.computePointFrame,
                       C.computeMatrix, C.interveningSpace, C.computeAvarMatrix})
-                    keys.emplace(
+                    keys.emplace_back(
                         RigExecProviderValueKey(path, computation.GetString()),
                         _Key{path, computation, _KeyKind::Computation});
         }
+    // A value's id is its key's place in text order. Of two values spelled
+    // alike the first listed keeps the id.
+    const auto byText = [](const auto &a, const auto &b) {
+        return a.first < b.first;
+    };
+    std::stable_sort(keys.begin(), keys.end(), byText);
+    keys.erase(std::unique(keys.begin(), keys.end(),
+                           [](const auto &a, const auto &b) {
+                               return a.first == b.first;
+                           }),
+               keys.end());
     std::unordered_map<_Key, RigExecValueId, _KeyHash> index;
     index.reserve(keys.size());
-    for (const auto &[text, key] : keys) {
+    program.valueKeys.reserve(keys.size());
+    for (auto &[text, key] : keys) {
         const auto id = RigExecValueId(program.valueKeys.size());
-        program.valueIds.emplace(text, id);
-        program.valueKeys.push_back(text);
-        index.emplace(key, id);
+        program.valueIds.emplace_hint(program.valueIds.end(), text, id);
+        program.valueKeys.push_back(std::move(text));
+        index.emplace(std::move(key), id);
     }
     const auto find = [&index](_KeyKind kind, const SdfPath &path,
                                const TfToken &name = TfToken()) {
         const auto found = index.find(_Key{path, name, kind});
         return found == index.end() ? RigExecNoProviderValue : found->second;
     };
-    for (const auto &path : usedAttributes) {
-        const auto &attr = scene.attributes.at(path);
+    for (const auto *entry : used) {
+        const auto &[path, attr] = *entry;
         const auto value = find(_KeyKind::Connection, path, attr.readPhase);
         if (value != RigExecNoProviderValue) {
             routed.emplace(path, value);
@@ -397,16 +431,14 @@ RigExecBuildProviderProgram(const RigExecSceneDescriptors &scene,
         program.ops.push_back(std::move(op));
         program.descriptors.push_back(std::move(descriptor));
     };
-    for (const auto &[path, attr] : scene.attributes) {
-        if (!usedAttributes.count(path))
-            continue;
+    for (const auto *entry : used) {
+        const auto &[path, attr] = *entry;
         const auto node = scene.nodes.find(path.GetPrimPath());
-        if (node == scene.nodes.end() || !node->second.fact.active)
-            continue;
         const auto raw = find(_KeyKind::Raw, path);
         const auto value = find(_KeyKind::Value, path);
-        program.rawInputs.emplace(path, raw);
-        program.attributeValues.emplace(path, value);
+        program.rawInputs.emplace_hint(program.rawInputs.end(), path, raw);
+        program.attributeValues.emplace_hint(program.attributeValues.end(),
+                                             path, value);
         program.sampled.push_back({raw, path});
         program.leaves.push_back(raw);
         if (Provider(node->second.fact.type) && Expression(path.GetName()))

@@ -25,9 +25,6 @@ struct RigExecSceneHooks {
     bool (*capture)(const UsdStageRefPtr &, const SdfPath &,
                     const std::vector<UsdTimeCode> &, RigExecSceneDescriptors *,
                     std::string *) = nullptr;
-    bool (*select)(const RigExecSceneDescriptors &,
-                   const std::vector<UsdTimeCode> &, RigExecSceneDescriptors *,
-                   std::string *) = nullptr;
     bool (*translatePoseInterpolator)(const RigExecSceneDescriptors &,
                                       const SdfPath &,
                                       RigExecScenePoseInterpolatorDescriptor *,
@@ -69,11 +66,6 @@ bool RigExecSceneAvailable(std::string *error = nullptr);
 
 bool RigExecDispatchCaptureSceneDescriptors(
     const UsdStageRefPtr &stage, const SdfPath &rigRoot,
-    const std::vector<UsdTimeCode> &identities, RigExecSceneDescriptors *result,
-    std::string *error);
-
-bool RigExecDispatchSelectSceneDescriptorIdentities(
-    const RigExecSceneDescriptors &scene,
     const std::vector<UsdTimeCode> &identities, RigExecSceneDescriptors *result,
     std::string *error);
 

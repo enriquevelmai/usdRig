@@ -92,7 +92,8 @@ struct RigExecRigEvaluator::_CompileAttempt {
     std::vector<SdfPath> solverArrayPaths;
 
     // _CompileDiscoverProviders
-    std::unique_ptr<RigExecSceneDescriptors> compileScene;
+    /// Shared with the program built from it, which keeps it.
+    std::shared_ptr<RigExecSceneDescriptors> compileScene;
     UsdStageWeakPtr compileSceneStage;
     uint64_t compileSceneSerial = 0;
     bool compileSceneReusable = false;

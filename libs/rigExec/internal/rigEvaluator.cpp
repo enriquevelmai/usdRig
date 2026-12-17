@@ -311,8 +311,8 @@ RigExecRigEvaluator::_EvaluateGeneration(RigExecTicks ticks)
 void
 RigExecRigEvaluator::_RebuildBakedProgram(
     std::unique_ptr<RigExecBakedProgram> outgoing,
-    const RigExecSceneDescriptors *scene, const UsdStageWeakPtr &sceneStage,
-    uint64_t sceneSerial)
+    const std::shared_ptr<const RigExecSceneDescriptors> &scene,
+    const UsdStageWeakPtr &sceneStage, uint64_t sceneSerial)
 {
     // Read before anything can replace the program it describes, and cleared
     // here because from this line on no program of this evaluator has

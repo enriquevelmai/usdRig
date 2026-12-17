@@ -956,7 +956,7 @@ private:
     /// failure has to drop it, and rebuilds at its tail.
     void _RebuildBakedProgram(
         std::unique_ptr<RigExecBakedProgram> outgoing = nullptr,
-        const RigExecSceneDescriptors *scene = nullptr,
+        const std::shared_ptr<const RigExecSceneDescriptors> &scene = nullptr,
         const UsdStageWeakPtr &sceneStage = UsdStageWeakPtr(),
         uint64_t sceneSerial = 0);
 

@@ -54,16 +54,6 @@ RigExecDispatchCaptureSceneDescriptors(
 }
 
 bool
-RigExecDispatchSelectSceneDescriptorIdentities(
-    const RigExecSceneDescriptors &scene,
-    const std::vector<UsdTimeCode> &identities, RigExecSceneDescriptors *result,
-    std::string *error)
-{
-    return Dispatch(&RigExecSceneHooks::select, error, scene, identities,
-                    result, error);
-}
-
-bool
 RigExecDispatchTranslateScenePoseInterpolator(
     const RigExecSceneDescriptors &scene, const SdfPath &path,
     RigExecScenePoseInterpolatorDescriptor *descriptor, std::string *error)

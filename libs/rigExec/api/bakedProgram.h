@@ -555,11 +555,12 @@ private:
     /// Only the synchronous compile caller can offer its local capture.
     static std::unique_ptr<RigExecBakedProgram> _BuildWithSceneCapture(
         RigExecRigEvaluator *evaluator, std::vector<std::string> *reasons,
-        const RigExecSceneDescriptors *scene, const UsdStageWeakPtr &sceneStage,
-        uint64_t sceneSerial);
+        const std::shared_ptr<const RigExecSceneDescriptors> &scene,
+        const UsdStageWeakPtr &sceneStage, uint64_t sceneSerial);
     static std::unique_ptr<RigExecBakedProgram> _BuildWithSceneCaptureAttempt(
         RigExecRigEvaluator *, std::vector<std::string> *,
-        const RigExecSceneDescriptors *, const UsdStageWeakPtr &, uint64_t,
+        const std::shared_ptr<const RigExecSceneDescriptors> &,
+        const UsdStageWeakPtr &, uint64_t,
         const std::set<SdfPath> &excludedPoseWriters,
         const std::set<SdfPath> &excludedSolverBodies,
         const RigExecOpExclusionProof &exclusionProof,

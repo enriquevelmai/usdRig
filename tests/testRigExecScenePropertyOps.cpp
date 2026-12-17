@@ -315,6 +315,46 @@ TestRefusals()
     CHECK(error.find("curve keys") != std::string::npos);
 }
 
+// The capture reads its prims on the pool, so what it files and the error it
+// reports must still follow the scene's order, however the prims land.
+void
+TestCaptureOrder()
+{
+    const TfToken phase("rigExecReadPhase");
+    const auto stage = UsdStage::CreateInMemory();
+    stage->DefinePrim(kRig, TfToken("RigExecRoot"));
+    std::vector<UsdAttribute> attributes;
+    for (int i = 100; i < 400; ++i) {
+        const UsdPrim prim =
+            stage->DefinePrim(SdfPath("/Rig/P" + std::to_string(i)));
+        attributes.push_back(
+            prim.CreateAttribute(TfToken("value"), SdfValueTypeNames->Double));
+        attributes.back().Set(double(i));
+    }
+    const RigExecUsdSceneAccess access(stage);
+    RigExecSceneDescriptors scene;
+    std::string error;
+    CHECK(RigExecCaptureSceneDescriptors(access, kRig, {UsdTimeCode::Default()},
+                                         &scene, &error));
+    for (const UsdAttribute &attribute : attributes) {
+        const auto row = scene.attributes.find(attribute.GetPath());
+        double value = 0;
+        attribute.Get(&value);
+        CHECK(row != scene.attributes.end() && row->second.inputs.size() == 1 &&
+              row->second.inputs[0].raw == VtValue(value));
+    }
+    // Two attributes no capture accepts: the earlier one is always named.
+    for (const size_t bad : {size_t(290), size_t(140)})
+        attributes[bad].SetMetadata(phase, std::string("middle"));
+    for (int run = 0; run < 20; ++run) {
+        error.clear();
+        CHECK(!RigExecCaptureSceneDescriptors(
+            access, kRig, {UsdTimeCode::Default()}, &scene, &error));
+        const std::string first = attributes[140].GetPath().GetString();
+        CHECK(error.find("invalid rigExecReadPhase: " + first) == 0);
+    }
+}
+
 } // namespace
 
 int
@@ -333,6 +373,7 @@ main()
     TestMatrix();
     TestChain();
     TestRefusals();
+    TestCaptureOrder();
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

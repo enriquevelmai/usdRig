@@ -26,7 +26,7 @@ namespace rigExec {
 struct RigExecBakedProgram::_BuildAttempt {
     _BuildAttempt(RigExecRigEvaluator &E, RigExecProfiler *profiler,
                   std::vector<std::string> *reasons,
-                  const RigExecSceneDescriptors *scene,
+                  const std::shared_ptr<const RigExecSceneDescriptors> &scene,
                   const UsdStageWeakPtr &sceneStage, uint64_t sceneSerial,
                   const std::set<SdfPath> &excludedPoseWriters,
                   const std::set<SdfPath> &excludedSolverBodies,
@@ -39,7 +39,7 @@ struct RigExecBakedProgram::_BuildAttempt {
     RigExecRigEvaluator &E;
     RigExecRigEvaluator *evaluator;
     std::vector<std::string> *reasons;
-    const RigExecSceneDescriptors *scene;
+    const std::shared_ptr<const RigExecSceneDescriptors> &scene;
     const UsdStageWeakPtr &sceneStage;
     uint64_t sceneSerial;
     const std::set<SdfPath> &excludedPoseWriters;

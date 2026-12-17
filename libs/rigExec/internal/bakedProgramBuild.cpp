@@ -237,8 +237,8 @@ RigExecBakedProgram::Build(RigExecRigEvaluator *evaluator,
 std::unique_ptr<RigExecBakedProgram>
 RigExecBakedProgram::_BuildWithSceneCapture(
     RigExecRigEvaluator *evaluator, std::vector<std::string> *reasons,
-    const RigExecSceneDescriptors *scene, const UsdStageWeakPtr &sceneStage,
-    uint64_t sceneSerial)
+    const std::shared_ptr<const RigExecSceneDescriptors> &scene,
+    const UsdStageWeakPtr &sceneStage, uint64_t sceneSerial)
 {
     // Every candidate remains unpublished. Normalize only actual canonical
     // SCC writer owners, then rebuild all frame bindings and version tables
@@ -474,8 +474,9 @@ _RenumberOverride(Input *input, int first)
 std::unique_ptr<RigExecBakedProgram>
 RigExecBakedProgram::_BuildWithSceneCaptureAttempt(
     RigExecRigEvaluator *evaluator, std::vector<std::string> *reasons,
-    const RigExecSceneDescriptors *scene, const UsdStageWeakPtr &sceneStage,
-    uint64_t sceneSerial, const std::set<SdfPath> &excludedPoseWriters,
+    const std::shared_ptr<const RigExecSceneDescriptors> &scene,
+    const UsdStageWeakPtr &sceneStage, uint64_t sceneSerial,
+    const std::set<SdfPath> &excludedPoseWriters,
     const std::set<SdfPath> &excludedSolverBodies,
     const RigExecOpExclusionProof &exclusionProof,
     const std::map<SdfPath, std::string> &cycleSkipReasons)
@@ -525,7 +526,8 @@ RigExecBakedProgram::_BuildWithSceneCaptureAttempt(
 
 RigExecBakedProgram::_BuildAttempt::_BuildAttempt(
     RigExecRigEvaluator &E, RigExecProfiler *profiler,
-    std::vector<std::string> *reasons, const RigExecSceneDescriptors *scene,
+    std::vector<std::string> *reasons,
+    const std::shared_ptr<const RigExecSceneDescriptors> &scene,
     const UsdStageWeakPtr &sceneStage, uint64_t sceneSerial,
     const std::set<SdfPath> &excludedPoseWriters,
     const std::set<SdfPath> &excludedSolverBodies,

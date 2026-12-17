@@ -68,13 +68,15 @@ _CollectReadRoots(const UsdStageRefPtr &stage,
     const auto scan = [&](const UsdPrim &prim) {
         if (!prim || !scannedPrims.insert(prim.GetPath()).second)
             return;
-        for (const UsdRelationship &rel : prim.GetRelationships()) {
+        // Targets and connections are authored opinions: a property the
+        // schema only declares has neither.
+        for (const UsdRelationship &rel : prim.GetAuthoredRelationships()) {
             SdfPathVector targets;
             rel.GetTargets(&targets);
             for (const SdfPath &target : targets)
                 enqueue(target);
         }
-        for (const UsdAttribute &attr : prim.GetAttributes()) {
+        for (const UsdAttribute &attr : prim.GetAuthoredAttributes()) {
             SdfPathVector connections;
             attr.GetConnections(&connections);
             for (const SdfPath &target : connections)

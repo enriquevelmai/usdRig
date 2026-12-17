@@ -2499,12 +2499,10 @@ const VtValue *RigExecBakedSpaceLeafOverlay(const RigExecBakedProgramImpl &,
                                             size_t);
 GfMatrix4d RigExecBakedProviderParentRaw(const RigExecBakedProgramImpl &,
                                          int slot);
-bool
-RigExecBakedBuildSpaces(RigExecBakedProgramImpl *program, UsdTimeCode capture,
-                        std::string *error,
-                        const RigExecSceneDescriptors *scene = nullptr,
-                        const UsdStageWeakPtr &sceneStage = UsdStageWeakPtr(),
-                        uint64_t sceneSerial = 0);
+bool RigExecBakedBuildSpaces(
+    RigExecBakedProgramImpl *program, UsdTimeCode capture, std::string *error,
+    const std::shared_ptr<const RigExecSceneDescriptors> &scene,
+    const UsdStageWeakPtr &sceneStage, uint64_t sceneSerial);
 bool RigExecBakedBindOwnPropertySpaces(RigExecBakedProgramImpl *program,
                                        std::string *error);
 /// Build, once every non-provider step and cross-domain read is declared and

@@ -5,10 +5,12 @@
 #include "rigExec/internal/frameCacheSparsity.h"
 #include "rigExec/internal/frozenContextInternal.h"
 #include "rigExec/internal/oracleDispatch.h"
+#include "rigExec/internal/parallel.h"
 #include "rigExec/api/frameCache.h"
 #include "rigExec/api/moverRegistry.h"
 #include "rigExecMath/geometryKernels.h"
 #include "pxr/base/tf/diagnostic.h"
+#include "pxr/base/work/loops.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -1066,6 +1068,10 @@ _SampleAttribute(const SdfPath &key, const UsdAttribute &attribute,
     out->Add(key, value, hasValue, false, blocked);
 }
 
+// A provider leaf read and its digest take a few microseconds, so fewer than
+// this many stay on the calling thread and no slice is smaller.
+constexpr size_t kProviderReadGrain = 64;
+
 // \p B's sampler memo for the state \p time samples under (see
 // RigExecFrozenSamplerMemo). Past a change of that state the transport
 // rows are forgotten and the held reads are taken again: each provider and
@@ -1170,29 +1176,69 @@ _FrozenSamplerMemo(const RigExecRigEvaluator &evaluator,
         return kept;
     };
     RigExecFrameInputs read;
-    std::vector<SdfPath> hops;
     const RigExecBakedPathLeaves &providers = B.providerLeaves;
     memo.providerEntries.assign(B.providerFrozenKeys.size(), Memo::kPerFrame);
+    std::vector<size_t> readProviders;
     for (size_t k = 0; k < B.providerFrozenKeys.size(); ++k) {
         if (keepProviders && oldSamples &&
             oldProviderSerial[k] == B.providerLeafEditSerial[k]) {
-            memo.providerEntries[k] = keep(oldProviderEntries[k]);
             continue;
         }
-        const UsdAttribute &attribute = providers.attributes[k];
-        if (!attribute.IsValid() || B.providerFrozenKeys[k].IsEmpty()) {
+        if (!providers.attributes[k].IsValid() ||
+            B.providerFrozenKeys[k].IsEmpty()) {
             memo.providerEntries[k] = Memo::kNoSample;
             continue;
         }
-        bool varying = false;
-        RigExecRevisionLeafHops(providers.decl.keys[k], attribute, &hops,
-                                &varying);
-        if (varying) {
-            continue;
+        readProviders.push_back(k);
+    }
+    // The reads are independent, so they and their digests are taken on the
+    // pool; the table is filled below in leaf order.
+    struct ProviderRead {
+        std::vector<RigExecSampledInput> sample;
+        uint64_t level1 = 0;
+        bool digestible = false;
+    };
+    std::vector<ProviderRead> providerReads(readProviders.size());
+    const auto readRange = [&](size_t begin, size_t end) {
+        std::vector<SdfPath> hops;
+        for (size_t i = begin; i < end; ++i) {
+            const size_t k = readProviders[i];
+            const UsdAttribute &attribute = providers.attributes[k];
+            bool varying = false;
+            RigExecRevisionLeafHops(providers.decl.keys[k], attribute, &hops,
+                                    &varying);
+            if (varying) {
+                continue;
+            }
+            ProviderRead &out = providerReads[i];
+            RigExecFrameInputs one;
+            _SampleAttribute(B.providerFrozenKeys[k], attribute, time, &one);
+            out.sample = std::move(one.values);
+            out.level1 = RigExecSampleDigest(out.sample.back());
+            out.digestible = RigExecSampleDigestible(out.sample.back());
         }
-        read.values.clear();
-        _SampleAttribute(B.providerFrozenKeys[k], attribute, time, &read);
-        memo.providerEntries[k] = add(std::move(read.values.back()));
+    };
+    if (RigExecParallelEvaluationEnabled() && !RigExecFrozenSerialActive() &&
+        readProviders.size() > kProviderReadGrain) {
+        WorkParallelForN(readProviders.size(), readRange, kProviderReadGrain);
+    } else {
+        readRange(0, readProviders.size());
+    }
+    for (size_t k = 0, i = 0; k < B.providerFrozenKeys.size(); ++k) {
+        if (i < readProviders.size() && readProviders[i] == k) {
+            ProviderRead &taken = providerReads[i++];
+            if (taken.sample.empty()) {
+                continue;
+            }
+            const int32_t entry = int32_t(table->samples.size());
+            taken.sample.back().staticSample = entry;
+            table->samples.push_back(std::move(taken.sample.back()));
+            table->level1.push_back(taken.level1);
+            table->digestible.push_back(taken.digestible ? 1 : 0);
+            memo.providerEntries[k] = entry;
+        } else if (memo.providerEntries[k] != Memo::kNoSample) {
+            memo.providerEntries[k] = keep(oldProviderEntries[k]);
+        }
     }
     memo.fieldEntries.assign(B.weightObjects.size(), {});
     memo.fieldHops.assign(B.weightObjects.size(), {});

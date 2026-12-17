@@ -742,36 +742,35 @@ _ProviderPruneViolations(const RigExecBakedProgramImpl &B)
 }
 } // namespace
 bool
-RigExecBakedBuildSpaces(RigExecBakedProgramImpl *program, UsdTimeCode capture,
-                        std::string *error,
-                        const RigExecSceneDescriptors *captured,
-                        const UsdStageWeakPtr &capturedStage,
-                        uint64_t capturedSerial)
+RigExecBakedBuildSpaces(
+    RigExecBakedProgramImpl *program, UsdTimeCode capture, std::string *error,
+    const std::shared_ptr<const RigExecSceneDescriptors> &captured,
+    const UsdStageWeakPtr &capturedStage, uint64_t capturedSerial)
 {
     auto &B = *program;
-    auto sceneOwner = std::make_shared<RigExecSceneDescriptors>();
-    auto &scene = *sceneOwner;
     std::set<SdfPath> selected;
     for (const auto &entry : B.index)
         selected.insert(entry.first);
-    const std::vector<UsdTimeCode> identities = {capture,
-                                                 UsdTimeCode::Default()};
-    bool reused = false;
+    std::vector<UsdTimeCode> identities = {capture};
+    if (!capture.IsDefault())
+        identities.push_back(UsdTimeCode::Default());
+    // The compile's snapshot is kept, not copied, when it holds exactly what
+    // this build reads: the same stage, rig, edit serial and capture times.
+    std::shared_ptr<const RigExecSceneDescriptors> sceneOwner;
     if (captured && capturedStage == UsdStageWeakPtr(B.stage) &&
         captured->rigRoot == B.evaluator->GetRigPath() &&
+        captured->identities == identities &&
         capturedSerial == B.evaluator->GetStageEditSerial()) {
-        // Duplicate Default identities select duplicate exact input rows.
-        // A future capture time absent from this snapshot takes the raw
-        // source path; it never substitutes a Default value for AtTime.
-        std::string ignored;
-        reused = RigExecDispatchSelectSceneDescriptorIdentities(
-                     *captured, identities, &scene, &ignored) &&
-                 capturedSerial == B.evaluator->GetStageEditSerial();
+        sceneOwner = captured;
+    } else {
+        const auto own = std::make_shared<RigExecSceneDescriptors>();
+        if (!RigExecDispatchCaptureSceneDescriptors(
+                B.stage, B.evaluator->GetRigPath(), identities, own.get(),
+                error))
+            return false;
+        sceneOwner = own;
     }
-    if (!reused &&
-        !RigExecDispatchCaptureSceneDescriptors(
-            B.stage, B.evaluator->GetRigPath(), identities, &scene, error))
-        return false;
+    const RigExecSceneDescriptors &scene = *sceneOwner;
     if (!RigExecBuildProviderProgram(scene, &B.providerProgram, error,
                                      &selected))
         return false;
