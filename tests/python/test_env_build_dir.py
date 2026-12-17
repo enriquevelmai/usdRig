@@ -16,7 +16,9 @@ environment back:
     loader variables in the environment;
   * rigexec_build builds a configured tree, default or selected, with
     cmake --build <tree> (a fake cmake records its arguments), and exits 1
-    with an error when that build fails.
+    with an error when that build fails;
+  * the launchers' --no-build (bin/_stale_build.py) names a source newer
+    than the built libraries, and nothing else. This one runs anywhere.
 
 Needs bash; macOS or Linux. Usage: test_env_build_dir.py
 """
@@ -28,6 +30,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(REPO, "bin"))
+import _stale_build
 ENV_SH = os.path.join(REPO, "bin", "_env.sh")
 
 _failures = []
@@ -293,8 +297,89 @@ def _TestBuild():
     _groups += 1
 
 
+def _TestStale():
+    global _groups
+    rig = tempfile.mkdtemp(prefix="rigexec-envtest-")
+    try:
+        build = os.path.join(rig, "build")
+
+        def Write(path, changed):
+            path = os.path.join(rig, *path.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").close()
+            os.utime(path, (changed, changed))
+            return path
+
+        source = Write("libs/rigExec/a.cpp", 100)
+        _Check(_stale_build.stale_source(rig, build) == "",
+               "stale: no build tree")
+        Write("build/rigExec.dll", 200)
+        Write("build/rigExecMath.dll", 90)
+        Write("libs/rigExec/notes.md", 900)
+        Write("build/generated.cpp", 900)
+        _Check(_stale_build.stale_source(rig, build) is None,
+               "stale: a tree that is up to date")
+        for path in ("libs/rigExec/b.h", "CMakeLists.txt"):
+            newer = Write(path, 300)
+            _Check(_stale_build.stale_source(rig, build) == newer,
+                   "stale: %s is newer" % path)
+            os.utime(newer, (100, 100))
+        noodles = Write("plugin/usdNoodles/native/core/core.cpp", 300)
+        _Check(_stale_build.stale_source(rig, build) == noodles,
+               "stale: usdNoodles' C++ is newer")
+        Write("build/python/UsdNoodles/native/_noodlesCore.pyd", 400)
+        _Check(_stale_build.stale_source(rig, build) is None,
+               "stale: usdNoodles' extension was built after its C++")
+        os.utime(source, (300, 300))
+        _Check(_stale_build.stale_source(rig, build) == source,
+               "stale: a newer extension does not hide the engine's source")
+        os.utime(source, (100, 100))
+        script = Write("plugin/usdNoodles/native/CMakeLists.txt", 500)
+        _Check(_stale_build.stale_source(rig, build) == script,
+               "stale: usdNoodles' build script is newer")
+        Write("build/build.ninja", 600)
+        _Check(_stale_build.stale_source(rig, build) is None,
+               "stale: configured again after the build script changed")
+        os.utime(source, (550, 550))
+        _Check(_stale_build.stale_source(rig, build) == source,
+               "stale: configuring does not build a source")
+        for path in (source, script):
+            os.utime(path, (100, 100))
+        _Check(os.path.exists(source), "stale: the sources are only read")
+
+        class _Gone:
+            """A scanned file removed before its time is read."""
+            name = "gone.cpp"
+            path = os.path.join(rig, "libs", "gone.cpp")
+
+            def stat(self):
+                raise FileNotFoundError(self.path)
+
+        with os.scandir(os.path.dirname(source)) as scan:
+            entries = [_Gone()] + [e for e in scan if e.path == source]
+        _Check(_stale_build._newest(entries) == (100, source),
+               "stale: a file that is gone is skipped")
+        _Check(list(_stale_build._files(os.path.join(rig, "gone"), (".cpp",),
+                                        True)) == [],
+               "stale: a folder that is gone is empty")
+        try:
+            os.symlink(_Gone.path, os.path.join(rig, "libs", "dangling.cpp"))
+        except (OSError, NotImplementedError):
+            pass  # Windows makes links only for who may.
+        _Check(_stale_build.stale_source(rig, build) is None,
+               "stale: a link that leads nowhere is skipped")
+    finally:
+        shutil.rmtree(rig, ignore_errors=True)
+    _groups += 1
+
+
 def main():
-    if not shutil.which("bash"):
+    _TestStale()
+    if os.name == "nt" or not shutil.which("bash"):
+        for failure in _failures:
+            print("FAIL: %s" % failure)
+        if _failures:
+            return 1
         print("SKIP: no bash")
         return 0
     _TestUnset()
