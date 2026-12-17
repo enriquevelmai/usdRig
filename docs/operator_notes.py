@@ -2257,7 +2257,9 @@ keeps its incoming position while the rest of the mesh deforms. Invalid rest
 data, a displacement out of range or an invalid `computationToTarget` passes
 the whole mesh through. With fixed topology, `edges` and `iterations`, each
 vertex group runs on its own and reads only the groups its smoothing reaches;
-a constrained mush runs whole.
+a constrained mush runs whole, and so does one with so many iterations that the
+groups together would smooth the mesh eight times over or more. The bake decides
+it, so a `.rigexec` keeps what it has until it is exported again.
 
 The defaults are rest-weighted smoothing (`smoothing = rest`) and
 vertex-frame transport (`frameTransport = vertex`). Choose `smoothing = simple` or `lengthWeighted` with
