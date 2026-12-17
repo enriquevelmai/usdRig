@@ -107,6 +107,8 @@ TF_DEFINE_PRIVATE_TOKENS(
     ((step, rigExec::SchemaAttrText::inputsStep))
     ((distanceWeight, rigExec::SchemaAttrText::inputsDistanceWeight))
     ((displacement, rigExec::SchemaAttrText::inputsDisplacement))
+    ((inwardConstraint, rigExec::SchemaAttrText::inputsInwardConstraint))
+    ((outwardConstraint, rigExec::SchemaAttrText::inputsOutwardConstraint))
     ((driverWeights, rigExec::SchemaAttrText::inputsDriverWeights))
     ((driverBaseWeights, rigExec::SchemaAttrText::inputsDriverBaseWeights))
     ((driverDeltaFrame, rigExec::SchemaAttrText::rigExecDriverDeltaFrame))
@@ -833,6 +835,10 @@ _IterativeScalars(RigExecRevisionOp op, RigExecMoverParameters &params, Fn &&fn)
         fn(_attrTokens->pinBorders, true, params.mushPinBorders);
         fn(_attrTokens->distanceWeight, 0.0f, params.mushDistanceWeight);
         fn(_attrTokens->displacement, 1.0f, params.mushDisplacement);
+        fn(_attrTokens->inwardConstraint, 0.0f,
+           params.mushSettings.inwardConstraint);
+        fn(_attrTokens->outwardConstraint, 0.0f,
+           params.mushSettings.outwardConstraint);
     } else if (op == RigExecRevisionOp::Wrinkle) {
         RigExecWrinkleSettings &s = params.wrinkleSettings;
         fn(_attrTokens->iterations, 80, s.iterations);

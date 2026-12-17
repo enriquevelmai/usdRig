@@ -18,6 +18,20 @@
 
 namespace rigExec {
 
+/// Whether \p mask, empty or one weight in [0, 1] per point, fits
+/// \p targetCount points.
+inline bool
+RigExecLayeredSkinAcceptsMask(const float *mask, size_t maskCount,
+                              size_t targetCount)
+{
+    if (maskCount != 0 && maskCount != targetCount)
+        return false;
+    for (size_t i = 0; i < maskCount; ++i)
+        if (!std::isfinite(mask[i]) || mask[i] < 0 || mask[i] > 1)
+            return false;
+    return true;
+}
+
 /// Whether \p indexCount joint indices and \p weightCount weights with
 /// \p elementSize slots per point, and \p maskCount mask weights, skin
 /// \p targetCount points through \p transformCount influences: the
@@ -32,11 +46,8 @@ RigExecLayeredSkinAccepts(const M *transforms, size_t transformCount,
                           size_t targetCount)
 {
     if (weightCount != indexCount || elementSize < 1 ||
-        (maskCount != 0 && maskCount != targetCount))
+        !RigExecLayeredSkinAcceptsMask(mask, maskCount, targetCount))
         return false;
-    for (size_t i = 0; i < maskCount; ++i)
-        if (!std::isfinite(mask[i]) || mask[i] < 0 || mask[i] > 1)
-            return false;
     const RigExecSkinLayoutOf<M> layout{
         transforms, transformCount,      indices,    weights,
         indexCount, size_t(elementSize), targetCount};

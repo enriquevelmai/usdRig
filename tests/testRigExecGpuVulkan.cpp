@@ -2,7 +2,9 @@
 #include "rigExecGpuDevice/deviceRunner.h"
 #include "rigExecGpuDevice/vulkanDevice.h"
 #include "rigExecMath/clothKernel.h"
+#include "rigExecMath/envelope.h"
 #include "rigExecMath/gpuDeformProgram.h"
+#include "rigExecMath/gpuDeltaMushBuild.h"
 #include "rigExecMath/realMath.h"
 #include "rigExecMath/runtimeMath.h"
 #include "rigExecOps/deform/matrixDeformDevice.h"
@@ -154,6 +156,28 @@ struct LayoutBuilder {
                                   0.0f, 0.8f, m[9],  m[10], m[11],
                                   2.0f, 3.0f, -4.0f, 5.0f,  0.0f};
         frame.insert(frame.end(), radial, radial + 15);
+    }
+
+    // A matrix blended by the weight of a sphere at the point's place.
+    void Sphere(int32_t samples)
+    {
+        const int32_t a = int32_t(layout->staticF.size());
+        for (int32_t i = 0; i < samples; ++i) {
+            const float u = float(i) / float(samples - 1);
+            layout->staticF.push_back(u * u * (3.0f - 2.0f * u));
+        }
+        Op(RigExecGpuOpKind::SphereWeight, -1, a, 0, samples);
+        float m[12];
+        RandomAffine(m, false);
+        const float centre[6] = {5.3f, -2.7f, 9.1f, 1e-7f, -2e-7f, 3e-7f};
+        const float shape[10] = {1.0f, 0.8f,  1.2f, 0.9f, 1.1f,
+                                 1.0f, 10.0f, 30.f, 0.1f, 0.9f};
+        frame.insert(frame.end(), centre, centre + 6);
+        frame.insert(frame.end(), m, m + 9);
+        frame.insert(frame.end(), shape, shape + 10);
+        Op(RigExecGpuOpKind::Matrix, kRigExecGpuMeasuredEnvelope);
+        RandomAffine(m, true);
+        frame.insert(frame.end(), m, m + 12);
     }
 
     void Skin(bool dualQuat, int32_t influences, int32_t k)
@@ -348,8 +372,10 @@ TestRoundedChain(RigExecGpuDeviceRunner &runner, const char *name, bool exact)
 {
     LayoutBuilder b = Builder(kPoints);
     b.Radial();
+    b.Sphere(257);
     b.Skin(true, 7, 3);
     b.Matrix(true);
+    b.Sphere(0);
     const RigExecGpuDeformFrame frame = b.Finish(2);
     const std::vector<float> base = RandomPoints(kPoints);
     bool judgeOk = false;
@@ -362,7 +388,8 @@ TestRoundedChain(RigExecGpuDeviceRunner &runner, const char *name, bool exact)
     float worst = 0.0f;
     for (size_t i = 0; i < out.size(); ++i)
         worst = std::max(worst, std::fabs(out[i] - judge[i]));
-    std::printf("%s: radial, dual quaternion chain vs the float judge %.3g\n",
+    std::printf("%s: radial, sphere weight, dual quaternion chain vs the "
+                "float judge %.3g\n",
                 name, worst);
     if (exact)
         CHECK(SameBits(judge.data(), out.data(), out.size(), nullptr));
@@ -430,6 +457,267 @@ TestManyChains(RigExecGpuDeviceRunner &runner)
                        nullptr));
         runner.Release(100 + c);
     }
+}
+
+// A bumpy open grid of quads whose last row is cut into triangles, and
+// beside it what a delta mush has to survive: a triangle that is sound at
+// rest and collapses to a point when posed, a triangle two of whose rest
+// vertices coincide, and a vertex no face names.
+struct MushMesh {
+    std::vector<RrVec3f> rest, posed;
+    std::vector<int> counts, indices;
+    size_t loose = 0;
+};
+
+MushMesh
+MushGrid(int side)
+{
+    MushMesh mesh;
+    for (int r = 0; r < side; ++r)
+        for (int c = 0; c < side; ++c)
+            mesh.rest.push_back(RrVec3f(float(c) + Uniform(-0.2f, 0.2f),
+                                        float(r) + Uniform(-0.2f, 0.2f),
+                                        1.5f * std::sin(0.7f * float(c)) *
+                                                std::cos(0.5f * float(r)) +
+                                            Uniform(-0.25f, 0.25f)));
+    for (int r = 0; r + 1 < side; ++r)
+        for (int c = 0; c + 1 < side; ++c) {
+            const int a = r * side + c, b = a + 1, d = a + side, e = d + 1;
+            if (r + 2 < side) {
+                mesh.counts.push_back(4);
+                mesh.indices.insert(mesh.indices.end(), {a, b, e, d});
+            } else {
+                mesh.counts.insert(mesh.counts.end(), {3, 3});
+                mesh.indices.insert(mesh.indices.end(), {a, b, e, a, e, d});
+            }
+        }
+    const auto triangle = [&mesh](const RrVec3f &a, const RrVec3f &b,
+                                  const RrVec3f &c) {
+        const int first = int(mesh.rest.size());
+        mesh.rest.insert(mesh.rest.end(), {a, b, c});
+        mesh.counts.push_back(3);
+        mesh.indices.insert(mesh.indices.end(), {first, first + 1, first + 2});
+        return size_t(first);
+    };
+    const float far = float(side) + 4.0f;
+    const size_t collapsed = triangle(
+        RrVec3f(far, 0, 0), RrVec3f(far + 1, 0, 0.3f), RrVec3f(far, 1, 0.1f));
+    triangle(RrVec3f(far, 4, 0), RrVec3f(far + 1, 4, 0.2f),
+             RrVec3f(far + 1, 4, 0.2f));
+    mesh.loose = mesh.rest.size();
+    mesh.rest.push_back(RrVec3f(far, 8, 1));
+    // The pose: the grid rolled about x and pushed, with noise on top.
+    for (const RrVec3f &p : mesh.rest) {
+        const float angle = 0.12f * p[1];
+        const float c = std::cos(angle), s = std::sin(angle);
+        mesh.posed.push_back(
+            RrVec3f(p[0] + 0.3f * p[1] + Uniform(-0.05f, 0.05f),
+                    p[1] * c - p[2] * s + Uniform(-0.05f, 0.05f),
+                    p[1] * s + p[2] * c + 2.0f + Uniform(-0.05f, 0.05f)));
+    }
+    for (size_t k = 1; k < 3; ++k)
+        mesh.posed[collapsed + k] = mesh.posed[collapsed];
+    return mesh;
+}
+
+struct MushCase {
+    const char *name;
+    RigExecDeltaMushSmoothing smoothing;
+    RigExecDeltaMushFrameTransport transport;
+    int iterations;
+    float step;
+    bool pinBorders;
+    float distanceWeight;
+    float displacement;
+    bool paintedSmooth;
+    bool paintedEnvelope;
+    bool onlySmooth;
+    // Vulkan agrees with the judge to the bit: no pass takes a square root
+    // or a divide.
+    bool exact;
+    float inwardConstraint = 0.0f;
+    float outwardConstraint = 0.0f;
+};
+
+std::vector<float>
+PaintedWeights(size_t count)
+{
+    std::vector<float> weights(count);
+    for (float &w : weights) {
+        const float r = Uniform(0, 1);
+        w = r < 0.25f ? 0.0f : r < 0.5f ? 1.0f : Uniform(0, 1);
+    }
+    return weights;
+}
+
+std::vector<float>
+FlatPoints(const std::vector<RrVec3f> &points)
+{
+    std::vector<float> flat;
+    flat.reserve(3 * points.size());
+    for (const RrVec3f &p : points)
+        flat.insert(flat.end(), {p[0], p[1], p[2]});
+    return flat;
+}
+
+// A chain of one linear skin that ends in \p mush, at \p displacement.
+RigExecGpuDeformFrame
+MushChain(uint32_t points, RigExecGpuDeltaMushLayout mush, float displacement,
+          uint64_t serial)
+{
+    LayoutBuilder b = Builder(points);
+    b.Skin(false, 5, 3);
+    b.layout->mush =
+        std::make_shared<const RigExecGpuDeltaMushLayout>(std::move(mush));
+    b.layout->mushFrame = int32_t(b.frame.size());
+    b.frame.insert(b.frame.end(), {1.0f, displacement, 1.0f});
+    b.frame.resize(size_t(b.layout->mushFrame) + kRigExecGpuDeformMushFloats);
+    return b.Finish(serial);
+}
+
+// The CPU kernel, the float judge and a device on one delta mush: the
+// judge against the kernel to a tolerance, the device against the judge.
+// Returns how many points the kernel kept at their entering positions.
+size_t
+TestMush(RigExecGpuDeviceRunner &runner, const char *name, bool vulkan,
+         const MushMesh &mesh, const MushCase &c, uint64_t serial)
+{
+    const size_t n = mesh.rest.size();
+    RigExecDeltaMushSettings settings;
+    settings.smoothing = c.smoothing;
+    settings.frameTransport = c.transport;
+    settings.onlySmooth = c.onlySmooth;
+    settings.inwardConstraint = c.inwardConstraint;
+    settings.outwardConstraint = c.outwardConstraint;
+    if (c.paintedSmooth)
+        settings.smoothWeights = PaintedWeights(n);
+    const std::vector<float> envelope =
+        c.paintedEnvelope ? PaintedWeights(n) : std::vector<float>();
+    RigExecDeltaMushRestData<RrVec3f, RrVec3r> rest;
+    CHECK((RigExecBuildDeltaMushRestData<RrVec3f, RrVec3r>(
+        mesh.rest, mesh.counts, mesh.indices, c.iterations, c.step,
+        c.pinBorders, c.distanceWeight, settings, &rest)));
+    std::vector<RrVec3f> cpu = mesh.posed;
+    std::vector<char> kept;
+    CHECK(RigExecApplyDeltaMushWithRestData(&cpu, rest, c.displacement, &kept));
+    for (size_t i = 0; i < n && !envelope.empty(); ++i)
+        cpu[i] = RigExecBlendEnvelope(mesh.posed[i], cpu[i], envelope[i]);
+
+    RigExecGpuDeltaMushLayout mush;
+    const char *why = "";
+    CHECK(RigExecBuildGpuDeltaMushLayout(
+        rest, envelope.empty() ? nullptr : envelope.data(), &mush, &why));
+    const std::vector<float> entering = FlatPoints(mesh.posed);
+    std::vector<float> judge = entering;
+    RigExecRunGpuDeltaMush(mush, judge.data(), float(c.displacement));
+    const std::vector<float> expected = FlatPoints(cpu);
+    float worst = 0.0f;
+    for (size_t k = 0; k < judge.size(); ++k)
+        worst = std::max(worst, std::fabs(judge[k] - expected[k]));
+    // A point the kernel kept is one the judge keeps, to the bit.
+    size_t keptCount = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (!kept[i])
+            continue;
+        ++keptCount;
+        CHECK(SameBits(&judge[3 * i], &entering[3 * i], 3, nullptr));
+    }
+    CHECK(SameBits(&judge[3 * mesh.loose], &entering[3 * mesh.loose], 3,
+                   nullptr));
+    CHECK(worst <= kDeviceTolerance);
+
+    // On a device: the chain's program, then the passes.
+    const RigExecGpuDeformFrame frame =
+        MushChain(uint32_t(n), mush, float(c.displacement), serial);
+    const std::vector<float> base = FlatPoints(mesh.rest);
+    std::vector<float> chainJudge = base;
+    CHECK(RigExecRunGpuDeformChain(frame, chainJudge.data()));
+    std::vector<float> out;
+    bool ok = false;
+    CHECK(RunChain(runner, serial, frame, base, 1, &out, &ok));
+    CHECK(ok);
+    float device = 0.0f;
+    for (size_t k = 0; k < out.size(); ++k)
+        device = std::max(device, std::fabs(out[k] - chainJudge[k]));
+    const bool same =
+        SameBits(chainJudge.data(), out.data(), out.size(), nullptr);
+    std::printf("%s: delta mush %s, %zu points, %zu kept: judge vs CPU "
+                "kernel %.3g, device vs judge %.3g%s\n",
+                name, c.name, n, keptCount, worst, device,
+                same ? " (bit-identical)" : "");
+    if (!vulkan || c.exact)
+        CHECK(same);
+    else
+        CHECK(device <= kDeviceTolerance);
+
+    // Passed through for a frame: the program's output is the chain's.
+    RigExecGpuDeformFrame passed = frame;
+    passed.frame[size_t(frame.layout->mushFrame)] = 0.0f;
+    std::vector<float> program = base;
+    CHECK(RigExecRunGpuDeformProgram(passed, program.data(), 0, n));
+    CHECK(RunChain(runner, serial, passed, base, 1, &out, &ok));
+    CHECK(ok);
+    CHECK(SameBits(program.data(), out.data(), out.size(), nullptr));
+    runner.Release(serial);
+    return keptCount;
+}
+
+void
+TestMushes(RigExecGpuDeviceRunner &runner, const char *name, bool vulkan)
+{
+    using Smoothing = RigExecDeltaMushSmoothing;
+    using Transport = RigExecDeltaMushFrameTransport;
+    const MushMesh mesh = MushGrid(24);
+    const MushCase cases[] = {
+        {"rest, vertex frames, pinned borders", Smoothing::Rest,
+         Transport::Vertex, 12, 0.5f, true, 0.0f, 1.0f, false, false, false,
+         false},
+        {"rest by distance, triangle frames, painted", Smoothing::Rest,
+         Transport::Triangle, 30, 0.45f, true, 1.0f, 1.0f, true, true, false,
+         false},
+        {"simple, triangle frames, free borders", Smoothing::Simple,
+         Transport::Triangle, 9, 0.8f, false, 0.0f, 0.6f, false, true, false,
+         false},
+        {"length weighted, vertex frames", Smoothing::LengthWeighted,
+         Transport::Vertex, 7, 0.7f, true, 0.0f, 1.3f, true, false, false,
+         false},
+        {"rest, only smooth, painted", Smoothing::Rest, Transport::Vertex, 20,
+         0.5f, true, 0.5f, 1.0f, true, true, true, true},
+        {"simple, only smooth", Smoothing::Simple, Transport::Corner, 5, 1.0f,
+         false, 0.0f, 1.0f, false, false, true, true},
+        {"no detail to restore", Smoothing::Rest, Transport::Triangle, 6, 0.5f,
+         true, 0.0f, 0.0f, false, true, false, true},
+        {"no iterations", Smoothing::Rest, Transport::Triangle, 0, 0.5f, true,
+         0.0f, 1.0f, false, true, false, true},
+        {"rest, constrained, painted", Smoothing::Rest, Transport::Triangle, 12,
+         0.45f, true, 0.0f, 1.0f, true, true, false, false, 0.5f, 0.25f},
+        {"simple, held inward, free borders", Smoothing::Simple,
+         Transport::Triangle, 9, 0.8f, false, 0.0f, 0.6f, false, false, false,
+         false, 1.0f, 0.0f},
+        {"rest, only smooth, held outward", Smoothing::Rest,
+         Transport::Triangle, 20, 0.5f, true, 0.0f, 1.0f, false, true, true,
+         false, 0.0f, 1.0f},
+    };
+    uint64_t serial = 500;
+    for (const MushCase &c : cases) {
+        const size_t kept = TestMush(runner, name, vulkan, mesh, c, ++serial);
+        // With free borders the two degenerate triangles smooth, so their
+        // details are not zero and their frames fail: one has no rest
+        // normal, the other no posed one.
+        if (!c.pinBorders && !c.onlySmooth)
+            CHECK(kept >= 6);
+    }
+
+    // The corner frame transport has no vertex frame: the layout is
+    // refused, and its chain stays on the CPU.
+    RigExecDeltaMushSettings corner;
+    corner.frameTransport = Transport::Corner;
+    RigExecDeltaMushRestData<RrVec3f, RrVec3r> rest;
+    CHECK((RigExecBuildDeltaMushRestData<RrVec3f, RrVec3r>(
+        mesh.rest, mesh.counts, mesh.indices, 5, 0.5, true, 0.0, corner,
+        &rest)));
+    RigExecGpuDeltaMushLayout mush;
+    CHECK(!RigExecBuildGpuDeltaMushLayout(rest, nullptr, &mush));
 }
 
 struct Columns {
@@ -874,7 +1162,8 @@ main()
             TestRoundedChain(*reference, "reference device", true);
             TestDegenerate(*reference);
             TestManyChains(*reference);
-            CHECK(!reference->HasSolve());
+            TestMushes(*reference, "reference device", false);
+            CHECK(reference->HasMush() && !reference->HasSolve());
         }
     }
     std::string description;
@@ -901,6 +1190,8 @@ main()
         TestRoundedChain(*runner, "Vulkan", false);
         TestDegenerate(*runner);
         TestManyChains(*runner);
+        TestMushes(*runner, "Vulkan", true);
+        CHECK(runner->HasMush());
         CHECK(runner->HasSolve());
         if (runner->HasSolve()) {
             SolveFree(*runner, 3, 2, 6);

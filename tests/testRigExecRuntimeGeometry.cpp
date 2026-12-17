@@ -715,7 +715,7 @@ TestPathReadsFixture()
         CHECK(value == (text == step ? 0.3f : 0.6f));
         ++twoHops;
     }
-    CHECK(rows == 15);
+    CHECK(rows == 17);
     CHECK(extended == 2);
     CHECK(twoHops == 2);
 }
@@ -4985,8 +4985,10 @@ _StageFromText(const std::string &text)
 // every independent reference rig (regular-grid lattices with each
 // interpolation family, surface snaps under each policy), a lattice whose
 // strength is animated and whose cage frame provider moves, and a Delta
-// Mush with every setting. A legacy Delta Mush's format-20 file, its
-// settings taken out, plays the same points as its format-21 file.
+// Mush with every setting, under corner and triangle transport. Its
+// constraints are read at the time: keyed, they move the points between two
+// frames of one bake. A legacy Delta Mush's format-20 file, its settings
+// taken out, plays the same points as its format-21 file.
 static void
 TestExtendedDeformerSettingsPlay()
 {
@@ -5007,6 +5009,22 @@ TestExtendedDeformerSettingsPlay()
              surfaceReferenceCases[i].stage, {1});
     }
     play("extended delta mush", _kExtendedMushStage, {1});
+    std::string triangleMush = _kExtendedMushStage;
+    triangleMush.replace(triangleMush.find("\"corner\""), 8, "\"triangle\"");
+    play("triangle delta mush", triangleMush, {1});
+    std::string heldMush = triangleMush;
+    heldMush.replace(heldMush.find("\"lengthWeighted\""), 16, "\"simple\"");
+    const std::string transport = "\"triangle\"\n";
+    heldMush.insert(heldMush.find(transport) + transport.size(),
+                    "  float inputs:inwardConstraint.timeSamples = {1: 0, 2: 1}"
+                    "\n  float inputs:outwardConstraint = 0.5\n");
+    if (const UsdStageRefPtr stage = _StageFromText(heldMush)) {
+        std::vector<std::vector<RigExecRuntimePoints>> rows;
+        _TestStage("constrained delta mush", stage, {1, 2}, &rows);
+        _CheckFramesDiffer("constrained delta mush", rows);
+    } else {
+        CHECK(false);
+    }
 
     if (const UsdStageRefPtr stage =
             _StageFromText(latticeReferenceCases[0].stage)) {

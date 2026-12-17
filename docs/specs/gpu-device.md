@@ -21,21 +21,147 @@ to the runner's worker thread at a publication boundary and wait for the
 result. A point chain is translated into one per-vertex program
 ([gpuDeformProgram.h](../../libs/rigExecMath/gpuDeformProgram.h)) whose
 float CPU mirror judges the device. Points travel as interleaved x, y, z
-floats.
+floats. A delta mush that ends the chain is no entry of that program,
+because it reads its neighbours and iterates: it is translated to the
+passes the device runs on the program's output
+([gpuDeltaMushProgram.h](../../libs/rigExecMath/gpuDeltaMushProgram.h)),
+which have their own float judge.
 
 `RIGEXEC_GPU_DEFORM` (`readback`, or `shader` for a consumer that draws
 the program) is opt-in and changes no chain's build: every chain compiles
 as with the mode off. A chain then runs on the device only when it is an op
-chain cut into two or more vertex groups whose members are all Range skins
-and blend shapes of sparse targets with activations fixed at Build, and no
-step outside the chain reads its points. Its head runs in the graph; its
-range steps wait for the publication boundary, where the device runs the
-program, or the same op steps run on the CPU when no device is registered,
-the device refuses the job or a member does not translate. Every other
+chain whose members are all Range skins,
+layered skins that skin the points entering them or the chain's base
+(`inputs:useBaseInput`), blend shapes of
+sparse targets with activations fixed at Build, and matrices blended by a
+sphere weight the program measures (below), with or without one delta
+mush as its last member, and no step outside the chain reads its points.
+Its head runs in the graph; its range steps wait for the publication
+boundary, where the device runs the program and then the delta mush's
+passes, or the same op steps run on the CPU when no device is registered,
+the device refuses the job or a member does not translate. With `shader`
+a chain is published as its program in place of its points, except a chain
+that ends in a delta mush, which the device runs and reads back as with
+`readback`: the two kinds of chain stand side by side in one rig. Every other
 chain runs its op steps on the CPU, bit for bit as with the mode off: a
-one-group chain, a chain holding a Matrix, Wire or any other mover, a skin
-whose layout can move, and a blend with dense or phased targets, live
-activations or a `surfaceFrame` delta space.
+chain holding any other Matrix, a Wire or another mover, a skin
+whose layout can move, a layered skin that
+carries the entering points by a transform, a blend with dense or phased
+targets, live activations or a `surfaceFrame` delta space, and a delta mush
+that is followed by another mover. A delta mush under a computation map or
+framed by a provider (`rigExec:frame`) is carried to that space and back by
+one pass each side of its own.
+`RIGEXEC_GPU_DEFORM_STATS=1` prints one `GPUSTATS cpu` line at Build for
+each such chain, with the first mover that keeps it there and why.
+
+A mesh too small to be cut into vertex groups is a chain of one group and
+runs on the device like any other. A blend in such a chain is looked up each frame, so its activations
+count as live and keep the chain on the CPU.
+
+A layered skin of the base is the same skin entry with one field set: it
+skins the point that entered the chain, and its mask blends the result into
+the point the movers before it made.
+
+A sphere weight whose `rigExec:weightTarget` reads the points of the chain
+it feeds, at a mover of that chain or `preceding`, is an entry of the
+program where every mover it weighs there is a matrix: the soft modification
+of [the concept page](../concepts/soft-modification.md). The entry measures
+the distance from the point as it stands to the sphere's centre, applies the
+falloff and keeps the weight for the matrices after it, `linear` or
+`radial`. The centre, its frame, the scales, the falloff's range and the
+strength are frame floats, so a sphere that moves builds no layout; the
+falloff's samples are layout. The weight's step and the head of the matrix
+that reads it wait for the boundary with the range steps. The program keeps
+one weight at a time: a chain that measures another while the first still has
+movers to weigh stays on the CPU, and so does one whose weight is a plane, a
+curve or a combination, has samples that can move, or is read outside the
+chain, with the reason in the `GPUSTATS cpu` line. While the weights are
+published for display, the float judge measures them at the boundary, since
+no device returns them.
+
+A member that is taken can still fail to translate, and its chain then
+runs on the CPU for that frame: a layered skin whose mask meets a mover
+envelope that is not full strength, since a program entry holds one
+envelope; a delta mush with `frameTransport = corner`, whose per-corner
+angle weights no vertex frame holds; and any member the CPU op itself would refuse, which the
+op then reports. The stats print a `GPUSTATS refused` line for it, with the
+mover and the reason.
+
+A chain that ends in a delta mush is never drawn as a program: with
+`shader` its points come back from the device and reach Storm as points,
+with the extent, normals and every other derived step computed from them as
+with `readback`, and what the device does not take of it runs on the CPU,
+bit for bit as with the mode off. The readback is not what an edit pays
+for: the device run and its download take about 3 ms of an edit's 30 to 50.
+
+### Why Storm does not run the passes
+
+Each pass reads what the pass before it wrote at a vertex's neighbours.
+OpenUSD 26.08 gives a scene index plug-in no way to say that to Storm; the
+lines below are under `pxr/imaging`.
+
+- **Chained ExtComputations.** A GPU computation's computation input binds
+  the upstream computation's scene-input range, not its output
+  (`hdSt/extCompGpuComputation.cpp:339-352`, `GetInputRange`); an
+  `HdStExtComputation` holds no output range (`hdSt/extComputation.h:46-56`),
+  and its Sync uploads scene inputs only (`hdSt/extComputation.cpp:93`,
+  `114-121`). A computation's outputs are the primvars of one rprim's
+  vertex range (`hdSt/mesh.cpp:1980`), a primvar has one source
+  computation (`hdSt/extCompGpuComputation.cpp:393-399`), and a kernel is
+  bound to its own outputs and its input ranges
+  (`hdSt/extCompGpuComputation.cpp:216-248`), never to another
+  computation's primvar. Every ExtComputation goes into queue zero
+  (`hdSt/extCompGpuComputation.cpp:432-435`), and nothing synchronises two
+  computations of one queue (`hdSt/resourceRegistry.h:83-85`). A
+  computation is dispatched once per commit, when its primvar is dirty
+  (`hdSt/extCompGpuComputation.cpp:421`, `273`).
+- **One computation that loops.** The generated `main` calls `compute`
+  once per invocation (`hdSt/codeGen.cpp:2741-2744`) and a kernel may read
+  any element of its inputs and of its own outputs (`HdGet_<name>(int)`,
+  `hdSt/codeGen.cpp:2683-2723`, `3693`), so a kernel can gather. What it
+  reads of its outputs is what the commit before left there: the range is
+  reserved, never uploaded (`hdSt/extCompGpuPrimvarBufferSource.cpp:48-53`).
+  Invocations of one dispatch are unordered, so a pass cannot follow a
+  pass, except inside one workgroup, which `barrier()` orders: a dispatch
+  count of 64 is one workgroup (`hdSt/codeGen.cpp:3382`), whose 64 threads
+  would each walk a 64th of the points a hundred times. That is 64 of the
+  GPU's threads for the whole mush, on buffers the generated code does not
+  declare `coherent`, so one invocation's writes are not promised to the
+  others. It was not built. A mush whose result is a function of the
+  inputs alone needs every vertex within `iterations` edges of a vertex,
+  which at 100 iterations is the mesh.
+- **Sharing the device's buffer.** HgiGL creates every buffer itself
+  (`hgiGL/buffer.cpp:21`); `HgiBufferDesc` names no external memory
+  (`hgi/buffer.h:55-59`), and `GL_EXT_memory_object` is used only to
+  present a Vulkan image (`hgiInterop/vulkan.cpp:283-315`). The points of
+  a mesh reach Storm as a `VtValue` (`hdSt/mesh.cpp:1465-1473`), and a
+  buffer resource given another handle loses it at the next reallocation
+  (`hdSt/vboMemoryManager.cpp:402`). HgiVulkan creates its own instance and
+  device (`hgiVulkan/hgi.cpp:44-45`) and its buffers carry no export
+  (`hgiVulkan/buffer.cpp:34-39`, `71`); the install is built without it
+  (`PXR_ENABLE_VULKAN_SUPPORT=OFF`). A scene index plug-in is handed no Hgi
+  either (`hd/sceneIndexPlugin.h:122-125`).
+- **Adding the passes as Storm computations.**
+  `HdStResourceRegistry::AddComputation` is public
+  (`hdSt/resourceRegistry.h:315-317`) and takes a mesh's vertex range, the way the smooth normals read the points of the
+  range they write (`hdSt/smoothNormals.cpp:262-264`). Only the mesh's Sync
+  calls it (`hdSt/mesh.cpp:1729-1737`, `1980`); `HdStMesh` and
+  `HdStRenderDelegate` are final (`hdSt/mesh.h:39`,
+  `hdSt/renderDelegate.h:36`) and the delegate makes its meshes by type
+  (`hdSt/renderDelegate.cpp:418-419`). A task's Prepare runs between Sync
+  and commit (`hd/engine.cpp:105`, `133`, `150`) and could add them, but
+  the tasks that run are the ones the application names, and for Storm
+  that list is fixed (`hdx/taskControllerSceneIndex.cpp:1261-1301`); a task
+  prim in the scene is inserted and never synced
+  (`hd/renderIndex.cpp:1629-1673`). A render delegate that wraps Storm's
+  cannot hand out the inner mesh's draw items (`hd/rprim.h:126-128`), and
+  Storm's render passes cast the index's delegate to their own
+  (`hdSt/renderPass.cpp:82-83`).
+
+So the passes stay on the engine's device. Drawing a mush chain as one
+per-vertex program needs a mush that is one pass over its inputs, a direct
+delta mush, which is a different deformer with its own precomputed tables
+and its own error.
 
 ## The contract
 
@@ -137,7 +263,27 @@ device (lavapipe), with one compute queue.
   same GLSL body the Storm ExtComputation compiles
   (`gpuDeformBody.glsl`, embedded into `rigExecGpu` as text at
   configure time). Its host code is the program's float CPU judge, so the
-  same runner also runs on the reference device. A solve job
+  same runner also runs on the reference device. The delta mush kernel
+  (`deltaMush.comp`, `RigExecGpuDeltaMushKernel`) runs one pass per
+  dispatch, each writing one point per thread from what the pass before it
+  wrote. The layout lists the passes in order, and the runner dispatches
+  that list, swapping two point buffers, with the points that entered the
+  mush bound to every pass: today `iterations` smoothing passes, the first
+  reading the program's output, then one reconstruct pass, between two that
+  carry the points where the mush has a computation space. Its
+  tables are uploaded once per layout: the smoothing table as rows of
+  neighbours and weights, with a pinned vertex's row empty; per vertex the
+  step times its smooth weight and the reciprocal of its weight sum; the
+  terms of its posed normal as rows of vertex triples, so the normal is
+  gathered by the vertex and never scattered into its neighbours; the
+  vertex whose edge gives its tangent; the rest detail already projected on
+  the rest frame; and the envelope. The displacement, and an envelope that is
+  one weight everywhere, are frame floats. The
+  reconstruct pass builds the posed frame with the CPU kernel's guards, a
+  normal or a tangent that does not normalise and an edge collapsed onto
+  the normal, and a vertex that fails one, or whose result is not finite,
+  keeps its entering position. Its host code is the passes' float judge,
+  so it runs on the reference device too. A solve job
   (`RigExecGpuSolveJob`) keeps its particle state on the device between
   ticks and runs an ordered sequence of passes, one dispatch each: the
   XPBD constraint solve in `xpbdSolve.glsl`
@@ -159,12 +305,27 @@ their CPU code bit for bit:
 | MatrixDeform | reference device (the op's SSE kernel) | bit-identical |
 | Deform program: Matrix, SkinLinear, Blend, Wire | float judge | bit-identical |
 | Deform program: MatrixRadial, SkinDualQuat | float judge | tolerance (sin, cos, sqrt, divide are not correctly rounded) |
+| Delta mush: smoothing passes, `rest` and `simple` | float judge | bit-identical |
+| Delta mush: smoothing passes, `lengthWeighted` | float judge | tolerance (sqrt, divide) |
+| Delta mush: smoothing passes under an inward or outward constraint | float judge | tolerance (sqrt and divide in the vertex normal) |
+| Delta mush: reconstruct pass | float judge | tolerance (sqrt and divide in the frame); bit-identical where no detail is restored |
 | XPBD solve | `RigExecSolveCloth` | float rounding (divide, sqrt, pow) |
 
-The float judge itself agrees with the CPU op chain to a tolerance, not to
-the bit, because the op kernels compute some steps in double.
+A delta mush chain read back under `shader` is the `readback` job: the
+same rows, the same bits. The float judge itself agrees with the CPU op
+chain to a tolerance, not to the bit, because the op kernels compute some
+steps in double. The delta
+mush judge multiplies by the stored reciprocal of a vertex's weight sum
+where the CPU kernel divides, so it agrees with that kernel to a tolerance
+too, and to the bit at every vertex the kernel keeps at its entering
+position.
 `testRigExecGpuVulkan` checks the table above on a real device, and the
-runner's results on the reference device bit for bit; `testRigExecGpuDeform`
+runner's results on the reference device bit for bit; it holds the delta
+mush judge to the CPU kernel over the three smoothings, vertex and
+triangle frames, pinned and free borders, painted smooth weights and
+envelopes, constrained steps, and triangles degenerate at rest and when
+posed.
+`testRigExecGpuDeform`
 and `testRigExecGpuCloth` hold the registered runner to the CPU op chain
 and the CPU cloth solve. With no Vulkan device each runs its CPU checks.
 

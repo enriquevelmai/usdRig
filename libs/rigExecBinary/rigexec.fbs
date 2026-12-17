@@ -1072,8 +1072,9 @@ table RevisionBinding {
   phases: [ReadPhase];
   transform_phase: ReadPhase (native_inline);
   /// Format 32: a RecomputeNormals target holds one normal per face corner
-  /// (faceVarying), and a leftHanded mesh's normals are negated. False on
-  /// every other op and in older files.
+  /// (faceVarying), and a leftHanded mesh's normals are negated. Format 79: a
+  /// DeltaMush target holds the side its constraints take on a leftHanded
+  /// mesh. False on every other op and in older files.
   normals_per_corner: bool;
   normals_left_handed: bool;
 }

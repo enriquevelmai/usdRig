@@ -609,7 +609,7 @@ TestDeltaMush()
     const auto indices = ToArray(rest.indices);
     const auto envelopeArray = ToArray(envelope);
 
-    std::vector<RigExecDeltaMushSettings> settings(6);
+    std::vector<RigExecDeltaMushSettings> settings(8);
     settings[1].smoothing = RigExecDeltaMushSmoothing::Simple;
     settings[2].smoothing = RigExecDeltaMushSmoothing::LengthWeighted;
     settings[2].frameTransport = RigExecDeltaMushFrameTransport::Corner;
@@ -628,6 +628,10 @@ TestDeltaMush()
             if (x + 1 < 8 && y + 1 < 8)
                 settings[5].edges.insert(settings[5].edges.end(), {i, i + 9});
         }
+    settings[6].frameTransport = RigExecDeltaMushFrameTransport::Triangle;
+    settings[7].frameTransport = RigExecDeltaMushFrameTransport::Triangle;
+    settings[7].inwardConstraint = 0.75f;
+    settings[7].outwardConstraint = 0.25f;
     GfMatrix4d rotated(1.0);
     rotated.SetRotate(GfRotation(GfVec3d(0.2, 1, 0.1), 35.0));
     rotated.SetTranslateOnly(GfVec3d(0.5, -1, 2));
@@ -717,7 +721,9 @@ TestDeltaMush()
 /// written ranges hold the packet's weights. Every range setting gives the
 /// whole run's bits. Unparsed tokens, a displacement outside [0, 1] under
 /// rest smoothing, a map without rest points, a default weight outside
-/// [0, 1] and weights past the written ranges are errors.
+/// [0, 1] and weights past the written ranges are errors, and so are
+/// constraints outside [0, 1] or under a smoothing they are not defined
+/// for; any frame transport holds them.
 void
 TestDeltaMushWeights()
 {
@@ -808,6 +814,59 @@ TestDeltaMushWeights()
                        &off, &mapArray, &frameArray, &on},
                       &actual, &error));
     CHECK(Contains(error, "unusable"));
+
+    DeltaMushPayload free;
+    free.iterations = 3;
+    Node constrained(DeltaMush(),
+                     {&DeltaMushPoints(), &DeltaMushRest(), &DeltaMushCounts(),
+                      &DeltaMushIndices(), &DeltaMushSmoothing(),
+                      &DeltaMushFrameTransport(), &DeltaMushInwardConstraint(),
+                      &DeltaMushOutwardConstraint()},
+                     DeltaMushOut(), &free);
+    const int32_t triangle = int32_t(RigExecDeltaMushFrameTransport::Triangle),
+                  lengthWeighted =
+                      int32_t(RigExecDeltaMushSmoothing::LengthWeighted);
+    const float inward = 0.5f, outward = 0.25f, zero = 0.0f;
+    {
+        RigExecDeltaMushSettings settings;
+        settings.frameTransport = RigExecDeltaMushFrameTransport::Triangle;
+        settings.inwardConstraint = inward;
+        settings.outwardConstraint = outward;
+        std::vector<GfVec3f> expected = posed, unheld = posed;
+        CHECK(RigExecApplyDeltaMush(&expected, rest.points, rest.counts,
+                                    rest.indices, 3, 0.5, true, 0, 1,
+                                    settings));
+        CHECK(constrained.Run({&in, &restArray, &counts, &indices,
+                               &restSmoothing, &triangle, &inward, &outward},
+                              &actual));
+        CHECK(SameBits(expected, actual));
+        settings.inwardConstraint = settings.outwardConstraint = 0;
+        CHECK(RigExecApplyDeltaMush(&unheld, rest.points, rest.counts,
+                                    rest.indices, 3, 0.5, true, 0, 1,
+                                    settings));
+        CHECK(!SameBits(unheld, actual));
+    }
+    CHECK(!constrained.Run({&in, &restArray, &counts, &indices, &restSmoothing,
+                            &triangle, &over, &zero},
+                           &actual, &error));
+    CHECK(Contains(error, "outside [0, 1]"));
+    {
+        RigExecDeltaMushSettings settings;
+        settings.frameTransport = RigExecDeltaMushFrameTransport::Corner;
+        settings.inwardConstraint = inward;
+        std::vector<GfVec3f> expected = posed;
+        CHECK(RigExecApplyDeltaMush(&expected, rest.points, rest.counts,
+                                    rest.indices, 3, 0.5, true, 0, 1,
+                                    settings));
+        CHECK(constrained.Run({&in, &restArray, &counts, &indices,
+                               &restSmoothing, &corner, &inward, &zero},
+                              &actual));
+        CHECK(SameBits(expected, actual));
+    }
+    CHECK(!constrained.Run({&in, &restArray, &counts, &indices, &lengthWeighted,
+                            &triangle, &zero, &outward},
+                           &actual, &error));
+    CHECK(Contains(error, "use simple smoothing"));
 
     Node based(DeltaMush(),
                {&DeltaMushPoints(), &DeltaMushRest(), &DeltaMushCounts(),

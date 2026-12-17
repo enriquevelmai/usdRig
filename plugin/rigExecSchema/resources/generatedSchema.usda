@@ -3538,15 +3538,25 @@ class RigExecDeltaMushMover "RigExecDeltaMushMover" (
         }
     )
     uniform token inputs:frameTransport = "vertex" (
-        allowedTokens = ["vertex", "corner"]
+        allowedTokens = ["vertex", "corner", "triangle"]
         customData = {
             string userDocBrief = "Vertex uses an averaged surface normal and reference edge."
+        }
+    )
+    float inputs:inwardConstraint = 0 (
+        customData = {
+            string userDocBrief = "The share, in [0,1], every smoothing step loses of its motion below the surface, along the vertex normal of the iteration it reads, in both reference and incoming iterations."
         }
     )
     int inputs:iterations = 10
     bool inputs:onlySmooth = 0 (
         customData = {
             string userDocBrief = "Return the smoothed incoming shape without restoring detail."
+        }
+    )
+    float inputs:outwardConstraint = 0 (
+        customData = {
+            string userDocBrief = "The share, in [0,1], every smoothing step loses of its motion above the surface; otherwise as inwardConstraint."
         }
     )
     bool inputs:pinBorders = 1

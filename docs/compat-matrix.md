@@ -24,8 +24,8 @@ bump here, and update the pinned sidecars.
 
 | Contract | Value | Defined in | Enforced by |
 |---|---|---|---|
-| `.rigexec` format (writer) | **78** | `RigExecFormatVersion` in `libs/rigExecBinary/format.h` | every bake stamps it |
-| `.rigexec` format (reader) | **78** | `RigExecFormatVersion` in `libs/rigExecBinary/format.h` | `libs/rigExecBinary/format.cpp` refuses every other version at open and asks for a rebake; `tests/testRigExecFormat.cpp` and `tests/testRigExecRuntimeLoader.cpp` pin it |
+| `.rigexec` format (writer) | **79** | `RigExecFormatVersion` in `libs/rigExecBinary/format.h` | every bake stamps it |
+| `.rigexec` format (reader) | **79** | `RigExecFormatVersion` in `libs/rigExecBinary/format.h` | `libs/rigExecBinary/format.cpp` refuses every other version at open and asks for a rebake; `tests/testRigExecFormat.cpp` and `tests/testRigExecRuntimeLoader.cpp` pin it |
 | Op registry ABI | **16** | `kRigExecRegistryAbiVersion` in `libs/rigExec/api/registry.h` | `cmake/rigExecOpPlugin.cmake` reads it into the `abiVersion` of the plugin's `RigExecOpLibrary` metadata; discovery (`libs/rigExecScene/opPlugins.cpp`) refuses a plugin or library entry built with another |
 | Op binder ABI | **2** | `kRigExecExternalOpBinderAbiVersion` in `libs/rigExecScene/externalOps.h` | discovery refuses a binder table built with another |
 
@@ -109,9 +109,10 @@ in usdRig history.
 | 75 | 2026-12-01 | `File.bake_time` is an integer tick count (705,600 ticks per time code, `INT64_MIN` for Default; `rigExec/api/ticks.h`), no longer an `F64`; a bake time off the tick grid is refused |
 | 76 | 2026-12-01 | engine results are float32: an `Affine34f` struct (row-vector 3x4 floats, the three linear rows then the translation row) replaces `Matrix4d` in the pose constants and `Revision.mesh_world_inverse`; `Landmarks` and `Frame` hold `Vec3f` points; `ConstraintSource`, `SplineIkParams`, `Constraint.scene_up`, `SpaceSwitch.twist_axis`, `ProviderValue.frame_points`, the constraint-array weights and offsets, `avar_constants`, the 2D skeleton, match, harmonics and auto-clavicle constants, `Solver.scale_calibration` and `AutoClavicle.ik_value`/`gain` are float; host-input and authored values (`Value`, `PathValue`, `File.double_arrays`/`vec3d_arrays`/`matrix4d_arrays`, `TransformInput.value`), the provider plain values' double kinds and the schedule costs stay double |
 | 77 | 2026-12-02 | version 76 with version 72's IK/FK match presentation: `OpGraph.control_frames` and the IkFkMatchPresent op nodes in a float32 file |
-| 78 | 2026-12-14 | spring IK: `Solver.spring_bias` and `Solver.spring_max_reach`, a RigExecSpringIk's two inputs, read as solver inputs 38 and 39 by its SpringIk op node; **the only version a reader opens** |
+| 78 | 2026-12-14 | spring IK: `Solver.spring_bias` and `Solver.spring_max_reach`, a RigExecSpringIk's two inputs, read as solver inputs 38 and 39 by its SpringIk op node |
+| 79 | 2026-12-15 | delta mush constraints: a DeltaMush op node's payload is version 3 and ends in `inwardConstraint`, `outwardConstraint` and `leftHanded`, its mover's `inputs:inwardConstraint` and `inputs:outwardConstraint` are revision reads 61 and 62, and a DeltaMush revision's binding carries `normals_left_handed`, the side of a leftHanded mesh its constraints hold; **the only version a reader opens** |
 
-Versions 6 and 11–16 never appeared on `main`. Files written before version 78
+Versions 6 and 11–16 never appeared on `main`. Files written before version 79
 are outside every current reader: bake them again.
 
 ## Mover plugin API history (retired)

@@ -134,6 +134,7 @@ nav:
       - concepts/frame-cache-warming.md
       - concepts/wrinkle-deformation.md
       - concepts/secondary-motion.md
+      - concepts/soft-modification.md
       - concepts/riglogic.md
       - concepts/external-movers.md
       - concepts/skeletons-2d.md

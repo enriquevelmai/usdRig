@@ -25,6 +25,23 @@ struct RigExecGpuDeformUniforms {
 
 RigExecGpuKernelDesc RigExecGpuDeformProgramKernel();
 
+enum RigExecGpuDeltaMushBinding : uint32_t {
+    kRigExecGpuDeltaMushInts,
+    kRigExecGpuDeltaMushFloats,
+    kRigExecGpuDeltaMushEntering,
+    kRigExecGpuDeltaMushSource,
+    kRigExecGpuDeltaMushTarget,
+    kRigExecGpuDeltaMushBindingCount
+};
+
+inline constexpr uint32_t kRigExecGpuDeltaMushWorkgroupSize = 64;
+
+/// One pass of a delta mush (rigExecMath/gpuDeltaMushProgram.h), its
+/// uniform block a RigExecGpuDeltaMushUniforms: it writes Target from Source,
+/// what the pass before it wrote, and every pass has the Entering points
+/// bound. Its host code is the float judge.
+RigExecGpuKernelDesc RigExecGpuDeltaMushKernel();
+
 enum RigExecGpuXpbdBinding : uint32_t {
     kRigExecGpuXpbdMeshI,
     kRigExecGpuXpbdMeshF,

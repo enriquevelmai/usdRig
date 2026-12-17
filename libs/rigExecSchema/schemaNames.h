@@ -348,6 +348,8 @@ inline constexpr const char *const inputsInheritRotation =
     "inputs:inheritRotation";
 inline constexpr const char *const inputsInheritScale = "inputs:inheritScale";
 inline constexpr const char *const inputsInverseBind = "inputs:inverseBind";
+inline constexpr const char *const inputsInwardConstraint =
+    "inputs:inwardConstraint";
 inline constexpr const char *const inputsInverseMesh = "inputs:inverseMesh";
 inline constexpr const char *const inputsInvert = "inputs:invert";
 inline constexpr const char *const inputsInvertMask = "inputs:invertMask";
@@ -384,6 +386,8 @@ inline constexpr const char *const inputsNormal = "inputs:normal";
 inline constexpr const char *const inputsObjectIndices = "inputs:objectIndices";
 inline constexpr const char *const inputsOffset = "inputs:offset";
 inline constexpr const char *const inputsOnlySmooth = "inputs:onlySmooth";
+inline constexpr const char *const inputsOutwardConstraint =
+    "inputs:outwardConstraint";
 inline constexpr const char *const inputsOperation = "inputs:operation";
 inline constexpr const char *const inputsOrigin = "inputs:origin";
 inline constexpr const char *const inputsOwnerHasParent =
@@ -1030,6 +1034,7 @@ inline constexpr const char *const rest = "rest";
 inline constexpr const char *const simple = "simple";
 inline constexpr const char *const smooth = "smooth";
 inline constexpr const char *const surfaceStruts = "surfaceStruts";
+inline constexpr const char *const triangle = "triangle";
 inline constexpr const char *const vertex = "vertex";
 } // namespace SchemaValueText
 
