@@ -537,12 +537,197 @@ def TestHostTakeover():
     _Check(bareModel.undoStack is None, "no stack was invented")
 
 
+def TestDeleteWeakerCurve():
+    """Deleting every key of a curve a weaker layer owns leaves the
+    channel unanimated at its current value, hiding that curve; deleting
+    some of them overrides it, and a curve the edit target owns clears."""
+    points = ((1001.0, 0.0), (1024.0, 5.0), (1048.0, 2.0))
+    stage = _Stage(points, points)
+    host = _Host(stage, _Refs("tx", "ty"), frame=1010.0)
+    model = host.model()
+    model.RefreshCurves()
+    tx = stage.GetAttributeAtPath("/Scope/Ctrl.tx")
+    ty = stage.GetAttributeAtPath("/Scope/Ctrl.ty")
+    held = tx.Get(1010.0)
+    _Check(not _Close(held, 0.0) and not _Close(held, 5.0),
+           "the current frame sits between two keys: %s" % held)
+
+    model.SelectKeys([("Ctrl.tx", time) for time, _ in points])
+    _Check(model.DeleteSelectedKeys() is True, "every key deletes")
+    _Check(not tx.HasSpline() and not gm.IsSampledCurve(tx)
+           and model.AnimatedIndices() == [1],
+           "tx reads as unkeyed, ty is left alone")
+    _Check(all(_Close(tx.Get(time), held)
+               for time in (990.0, 1001.0, 1010.0, 1024.0, 1048.0, 1100.0))
+           and _Close(tx.Get(), held),
+           "tx holds the value it had on the current frame at every time")
+    spec = _SessionSpec(stage, "tx")
+    _Check(spec is not None and spec.HasDefaultValue()
+           and not spec.HasSpline(),
+           "the session holds a default, not a spline")
+    _Check(len(stage.GetRootLayer().GetAttributeAtPath(
+        "/Scope/Ctrl.tx").GetInfo("spline").GetKnots()) == 3,
+           "the weaker layer keeps its curve")
+    _Check(model.SelectedKeys() == [] and host.notices == [],
+           "the delete clears the selection and has nothing to explain: %s"
+           % host.notices)
+    _Check(host.stack.UndoText() == "Delete Keys", "one step")
+    host.stack.Undo()
+    model.RefreshAfterUndo()
+    _Check(not host.stack.CanUndo() and _SessionSpec(stage, "tx") is None
+           and _Times(_ResolvingSpline(stage, "tx"))
+           == [1001.0, 1024.0, 1048.0],
+           "one undo brings the weaker curve back")
+
+    # Some keys: the rest are authored as an override, as before.
+    model.SelectKeys([("Ctrl.ty", 1001.0), ("Ctrl.ty", 1024.0)])
+    _Check(model.DeleteSelectedKeys() is True, "two of three delete")
+    _Check(_Times(_SessionSpec(stage, "ty").GetInfo("spline")) == [1048.0]
+           and _Times(_ResolvingSpline(stage, "ty")) == [1048.0],
+           "the session overrides ty with the key that is left")
+    # That last key lives in the edit target, so deleting it clears.
+    model.SelectKeys([("Ctrl.ty", 1048.0)])
+    _Check(model.DeleteSelectedKeys() is True, "the session key deletes")
+    _Check(_SessionSpec(stage, "ty") is None and ty.HasSpline()
+           and host.notices == ["Session keys cleared; file animation "
+                                "shows through."],
+           "a curve the edit target owns clears to the weaker one: %s"
+           % host.notices)
+
+    # A weaker layer's time samples are hidden the same way.
+    sampled = Usd.Stage.CreateInMemory()
+    attr = sampled.DefinePrim("/Scope/Ctrl").CreateAttribute(
+        "tx", Sdf.ValueTypeNames.Double)
+    attr.Set(0.0, 1001.0)
+    attr.Set(4.0, 1021.0)
+    sampled.SetEditTarget(
+        sampled.GetEditTargetForLocalLayer(sampled.GetSessionLayer()))
+    sampledHost = _Host(sampled, _Refs("tx"), frame=1011.0)
+    model = sampledHost.model()
+    model.RefreshCurves()
+    model.SelectKeys([("Ctrl.tx", 1001.0), ("Ctrl.tx", 1021.0)])
+    _Check(model.DeleteSelectedKeys() is True, "every sample deletes")
+    _Check(not gm.IsSampledCurve(attr)
+           and all(_Close(attr.Get(time), 2.0)
+                   for time in (1001.0, 1011.0, 1021.0))
+           and attr.GetNumTimeSamples() == 0,
+           "the sampled channel holds its current value, unanimated")
+    sampledHost.stack.Undo()
+    _Check(gm.IsSampledCurve(attr) and _Close(attr.Get(1021.0), 4.0),
+           "and undo brings the samples back")
+
+    # A curve that lives in the edit target and nowhere else clears.
+    own = _Stage(points)
+    own.SetEditTarget(own.GetEditTargetForLocalLayer(own.GetRootLayer()))
+    tx = own.GetAttributeAtPath("/Scope/Ctrl.tx")
+    tx.Set(7.0)
+    ownHost = _Host(own, _Refs("tx"), frame=1010.0)
+    model = ownHost.model()
+    model.RefreshCurves()
+    model.SelectKeys([("Ctrl.tx", time) for time, _ in points])
+    _Check(model.DeleteSelectedKeys() is True, "its own keys delete")
+    _Check(not tx.HasSpline() and _Close(tx.Get(1010.0), 7.0),
+           "the spline is cleared and no value is authored in its place")
+
+
+def TestDeleteReferencedCurve():
+    """Keys that come through a reference, on a prim the stage's own layers
+    say nothing about: the editor draws the channel as it is left."""
+    points = ((1001.0, 0.0), (1024.0, 5.0), (1048.0, 2.0))
+    asset = _Stage(points)
+    stage = Usd.Stage.CreateInMemory()
+    stage.DefinePrim("/Scope").GetReferences().AddReference(
+        asset.GetRootLayer().identifier, "/Scope")
+    stage.SetEditTarget(
+        stage.GetEditTargetForLocalLayer(stage.GetSessionLayer()))
+    attr = stage.GetAttributeAtPath("/Scope/Ctrl.tx")
+    _Check(attr.HasSpline(), "the reference brings the curve")
+    host = _Host(stage, _Refs("tx"), frame=1010.0)
+    model = host.model()
+    model.RefreshCurves()
+    held = attr.Get(1010.0)
+    model.SelectKeys([("Ctrl.tx", time) for time, _ in points])
+    _Check(model.DeleteSelectedKeys() is True, "every key deletes")
+    _Check(not attr.HasSpline() and _Close(attr.Get(1024.0), held),
+           "tx holds the value it had on the current frame")
+    _Check(model.AnimatedIndices() == [] and host.notices == [],
+           "the editor draws no keys and has nothing to explain: %s %s"
+           % (model.AnimatedIndices(), host.notices))
+
+
+def TestDeleteLayerOrder():
+    """Deleting every key holds the value only from a layer stronger than
+    the one with the keys, sublayers included; from a weaker one it
+    authors nothing and says so."""
+    points = ((1001.0, 0.0), (1024.0, 5.0), (1048.0, 2.0))
+    samples = ((1001.0, 0.0), (1021.0, 4.0))
+    path = Sdf.Path("/Scope/Ctrl.tx")
+
+    def Layers():
+        """A stage over two sublayers: session, root, strong, weak."""
+        stage = Usd.Stage.CreateInMemory()
+        strong = Sdf.Layer.CreateAnonymous("strong.usda")
+        weak = Sdf.Layer.CreateAnonymous("weak.usda")
+        stage.GetRootLayer().subLayerPaths = [strong.identifier,
+                                              weak.identifier]
+        return stage, dict(session=stage.GetSessionLayer(),
+                           root=stage.GetRootLayer(),
+                           strong=strong, weak=weak)
+
+    def DeleteAll(sampled, keyed, edited):
+        stage, layers = Layers()
+        stage.SetEditTarget(stage.GetEditTargetForLocalLayer(layers[keyed]))
+        attr = stage.DefinePrim("/Scope/Ctrl").CreateAttribute(
+            "tx", Sdf.ValueTypeNames.Double)
+        if sampled:
+            for time, value in samples:
+                attr.Set(value, time)
+        else:
+            attr.SetSpline(_Spline(points))
+        stage.SetEditTarget(stage.GetEditTargetForLocalLayer(layers[edited]))
+        host = _Host(stage, _Refs("tx"), frame=1011.0)
+        model = host.model()
+        model.RefreshCurves()
+        before = layers[edited].ExportToString()
+        held = attr.Get(1011.0)
+        model.SelectKeys([("Ctrl.tx", time)
+                          for time, _ in (samples if sampled else points)])
+        deleted = model.DeleteSelectedKeys()
+        unchanged = layers[edited].ExportToString() == before
+        return attr, host, deleted, unchanged, held
+
+    for sampled in (False, True):
+        for keyed, edited in (("root", "session"), ("strong", "session"),
+                              ("strong", "root"), ("weak", "strong")):
+            attr, host, deleted, _, held = DeleteAll(sampled, keyed, edited)
+            _Check(deleted is True and host.notices == []
+                   and not attr.HasSpline() and not gm.IsSampledCurve(attr)
+                   and _Close(attr.Get(1001.0), held),
+                   "%s over %s holds the value: %s"
+                   % (edited, keyed, host.notices))
+        for keyed, edited in (("session", "root"), ("session", "strong"),
+                              ("root", "strong"), ("strong", "weak")):
+            attr, host, deleted, unchanged, _ = DeleteAll(sampled, keyed,
+                                                          edited)
+            _Check(deleted is False and unchanged
+                   and not host.stack.CanUndo(),
+                   "%s under %s authors nothing" % (edited, keyed))
+            _Check(host.notices == ["Nothing deleted: those keys come from "
+                                    "another layer, not the edit target."],
+                   "and says so: %s" % host.notices)
+            _Check(gm.IsSampledCurve(attr) if sampled else attr.HasSpline(),
+                   "the curve still plays")
+
+
 def main():
     groups = [
         ("cancel versus commit", TestCancelVsCommit),
         ("ordered key edits", TestOrderedKeyEdits),
         ("tangent break/unify", TestTangentBreakUnify),
         ("host takeover", TestHostTakeover),
+        ("delete a weaker curve", TestDeleteWeakerCurve),
+        ("delete a referenced curve", TestDeleteReferencedCurve),
+        ("delete across layer order", TestDeleteLayerOrder),
     ]
     for name, fn in groups:
         fn()

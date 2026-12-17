@@ -87,7 +87,7 @@ drawn. Frame All fits the keys; a tangent overshoot may extend outside that view
 | `K` + left drag | Scrub |
 | `K` + middle drag | Move the time marker; the frame follows on release |
 | `I` | Insert key |
-| `Delete` / `Backspace` | Delete selected keys |
+| `Delete` / `Backspace` | Delete selected keys; with every key of a weaker layer's curve, the channel holds its current value |
 | `Escape` | Cancel a drag or clear selection |
 | `Ctrl+Z` / `Ctrl+Shift+Z`, `Shift+Z`, `Ctrl+Y` | Undo / redo |
 

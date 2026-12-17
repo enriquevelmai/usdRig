@@ -492,6 +492,29 @@ def testUsdviewInputFunction(appController):
     _Check(d.Spline("avars:tz").GetKnot(1024.0) is not None,
            "undo brought the deleted key back")
 
+    # --- 6b. Deleting every key leaves the channel unanimated -----------
+    # The keys are the file's, so the session has nothing to clear: the
+    # value on the current frame is authored there as a default, and a
+    # default outranks a weaker layer's spline.
+    held = d.Value("avars:tz", 1030)
+    panel.SelectKeys([(TZ, frame) for frame in FILE_FRAMES])
+    _Check(panel.DeleteSelectedKeys(), "deleting every tz key ran")
+    d.Pump()
+    spec = d.SessionSpec("avars:tz")
+    _Check(not d.Attr("avars:tz").HasSpline()
+           and spec is not None and spec.HasDefaultValue()
+           and not spec.HasSpline(),
+           "tz is unanimated, by a default in the session layer")
+    _Check(all(abs(d.Value("avars:tz", frame) - held) < 1e-9
+               for frame in FILE_FRAMES + (1030.0,)),
+           "and holds the value it had on the current frame, %s" % held)
+    _Check(_KnotCount(panel, [TZ]) == 0 and panel.SelectedKeys() == [],
+           "the editor draws no key on it")
+    d.Key(d.QtCore.Qt.Key_Z, d.QtCore.Qt.ControlModifier)
+    _Check(sorted(d.Spline("avars:tz").GetKnots()) == list(FILE_FRAMES),
+           "one Ctrl+Z brought the file's curve back")
+    d.Rewind(stack)
+
     # --- 7. Tangent types: Flat and Step --------------------------------
     panel.SetTangentSide("both")
     panel.SelectKeys([(TX, 1024.0)])

@@ -279,7 +279,7 @@ class GraphEditorModel(object):
                 copy = graphModel.SplineFor(attr)
         return copy
 
-    def WriteSpline(self, index, spline, label="Graph Edit"):
+    def WriteSpline(self, index, spline, label="Graph Edit", held=None):
         """
         Author `spline` onto curve `index`, through the model.
 
@@ -299,12 +299,15 @@ class GraphEditorModel(object):
         What is CACHED afterwards is what the attribute now RESOLVES to,
         not the spline handed in. Since an empty spline clears the edit
         target's opinion instead of authoring an empty curve, the two
-        stopped being the same thing: delete a root-animated curve's
-        last key with the session layer as the edit target and the root
-        layer's spline reappears, so caching the empty spline would draw
-        a curve with no keys while the viewport kept animating it. The
+        stopped being the same thing: delete the last key of a session
+        override and the root layer's spline reappears, so caching the
+        empty spline would draw a curve with no keys while the viewport
+        kept animating it. The
         ObjectsChanged notice that would otherwise correct this is
         discarded, correctly, because the gesture still holds _gesture.
+
+        `held` is graphModel.ApplySpline's: the value an emptied curve
+        whose keys a weaker layer owns is left at.
         """
         if index >= len(self._curves) or not self.Stage():
             return False
@@ -315,7 +318,7 @@ class GraphEditorModel(object):
             with self._editContext():
                 graphModel.ApplySpline(self.Stage(),
                                        self._curves[index].attrPath,
-                                       spline, None, label)
+                                       spline, None, label, held)
         except Exception as error:
             Tf.Warn("rigExecUsdview: graph editor could not author %s: %s"
                     % (self._curves[index].attrPath, error))
@@ -887,7 +890,7 @@ class GraphEditorModel(object):
         Returns True only when the edit target actually CHANGED -- when
         the recorder produced an Edit and it went on the undo stack.
         A command can run through cleanly and change nothing: deleting
-        keys that a weaker layer owns clears an opinion the edit target
+        keys that a stronger layer owns clears an opinion the edit target
         never held. Reporting that as success would clear the selection
         and offer a Ctrl+Z for an edit that is not there.
         """
@@ -928,6 +931,9 @@ class GraphEditorModel(object):
             self.PruneSelection()
             raise
         refusal = self._finishEdit(token, changed)
+        # WriteSpline read each curve inside the change block, where a
+        # prim's first spec in this layer stack does not resolve yet.
+        self.RefreshSplines()
         self._afterHook()
         self._syncWidgets()
         self._canvasUpdate()
@@ -1063,6 +1069,11 @@ class GraphEditorModel(object):
         afterwards. Two outcomes get a status line rather than a silent
         surprise.
 
+        Deleting EVERY key of a curve a weaker layer owns is the
+        exception: clearing would leave the curve whole, so the channel
+        is left unanimated at the value it has on the current frame
+        (_DeleteOne), as deleting a curve's last key reads to an artist.
+
         Nothing changed at all -- the edit target held no opinion on
         those keys -- keeps the selection, because the keys the artist
         picked are still on screen and still theirs to pick.
@@ -1072,13 +1083,13 @@ class GraphEditorModel(object):
             return False
         applied = self._Apply(
             sorted(times), "Delete Keys",
-            lambda index, spline: graphModel.DeleteKeys(spline,
-                                                        times[index]))
+            lambda index, spline: self._DeleteOne(index, spline,
+                                                  times[index]))
         survivors = self._SurvivingKeys(times)
         if not applied:
             if not self._refused:       # the edit hook said why already
-                self._notify("Nothing deleted: those keys come from a "
-                             "weaker layer, not the edit target.")
+                self._notify("Nothing deleted: those keys come from "
+                             "another layer, not the edit target.")
             return False
         self._selection = set()
         self._syncWidgets()
@@ -1087,6 +1098,18 @@ class GraphEditorModel(object):
             self._notify("Session keys cleared; file animation shows "
                          "through.")
         return True
+
+    def _DeleteOne(self, index, spline, times):
+        graphModel.DeleteKeys(spline, times)
+        if not spline.IsEmpty():
+            return True
+        # The last key went: written here with the value to hold, read
+        # while the curve still evaluates (graphModel.ApplySpline).
+        attr = self._Attribute(index)
+        held = (attr.Get(Usd.TimeCode(self._frame()))
+                if attr is not None else None)
+        self.WriteSpline(index, spline, "Delete Keys", held)
+        return False
 
     def _SurvivingKeys(self, times):
         """
