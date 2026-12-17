@@ -5358,6 +5358,9 @@ private:
                                 ": solver body object out of range");
                 const auto &solver = pose.solvers[size_t(si)];
                 readAll(D::PoseFin, solver.controlReads);
+                for (const int32_t input : {solver.inA, solver.inB})
+                    if (input >= 0)
+                        read(D::Aggregate, uint32_t(input));
                 if (solver.ribbonPointsRead >= 0 &&
                     !_RequireCrossRead(owner, size_t(solver.ribbonPointsRead)))
                     return false;
@@ -5419,6 +5422,8 @@ private:
                     readAll(D::PoseFin, commit.targetReads);
                     if (c.worldUpObject >= 0)
                         read(D::PoseFin, commit.worldUpRead);
+                    if (c.spaceSlot >= 0)
+                        read(D::PosedM, uint32_t(c.spaceSlot));
                     if (c.effector >= 0)
                         read(D::PoseFin, commit.effectorRead);
                     for (size_t k = 0; k < c.poleObjects.size(); ++k)
@@ -5447,6 +5452,16 @@ private:
                 }
                 const bool apply = _ConstraintOf(step) < 0;
                 if (apply) {
+                    // What it applies: a constraint's solved candidates, or
+                    // those of every solver in the batch.
+                    const size_t w = size_t(_CommitOf(step));
+                    if (!_Has(pose.walkSteps, w))
+                        return _Bad(_StepName(owner) +
+                                    ": commit body walk step out of range");
+                    if (pose.walkSteps[w].solverBatch)
+                        readAll(D::Candidates, pose.walkSteps[w].batchSolvers);
+                    else
+                        read(D::CommitTable, uint32_t(w));
                     readAll(D::PoseFin, commit.slotReads);
                     const size_t end = commit.propagate.size();
                     if (commit.descendantReads.size() < end ||
@@ -5606,11 +5621,152 @@ private:
         }
     }
 
+    /// What the op steps read through their nodes: the values other nodes
+    /// compute for them, and the poses, matrices, chains and solver frames
+    /// their inputs name. Only what the step declares counts.
+    void _CollectNodeBodyReads()
+    {
+        using D = fb::SlotDomain;
+        using K = fb::StepKind;
+        if (!_f.opGraph)
+            return;
+        const auto &graph = *_f.opGraph;
+        const auto &g = *_f.geometry;
+        // The steps running each node, and the nodes each step runs.
+        std::vector<std::vector<size_t>> stepsOf(graph.nodes.size());
+        std::vector<std::vector<uint32_t>> nodesOf(_f.steps.size());
+        for (size_t i = 0; i < _f.steps.size(); ++i) {
+            const auto &step = _f.steps[i];
+            if (step.kind == K::OpNode && _Has(graph.nodes, step.object))
+                nodesOf[i] = {uint32_t(step.object)};
+            else if ((step.kind == K::OpChainHead ||
+                      step.kind == K::OpChainRange) &&
+                     _Has(graph.chains, step.object) &&
+                     graph.chains[size_t(step.object)])
+                nodesOf[i] = graph.chains[size_t(step.object)]->members;
+            for (const uint32_t node : nodesOf[i])
+                if (node < stepsOf.size())
+                    stepsOf[node].push_back(i);
+        }
+        for (size_t i = 0; i < _f.steps.size(); ++i) {
+            const auto read = [&](D domain, uint64_t slot) {
+                if (slot <= UINT32_MAX)
+                    _BodyRead(i, domain, slot);
+            };
+            const auto groups = [&](uint64_t chain, uint32_t version) {
+                std::vector<std::pair<D, uint64_t>> slots;
+                if (version == 0)
+                    read(D::ChainBase, chain);
+                else if (_GroupReads(chain, version, &slots))
+                    for (const auto &[domain, slot] : slots)
+                        read(domain, slot);
+            };
+            const auto lookUp = [&](const fb::RigExecWireOpLookup &lookup) {
+                switch (lookup.source) {
+                case 1: // PoseVersion
+                    read(lookup.part ? D::PoseBase : D::PoseFin, lookup.object);
+                    break;
+                case 3: // ChainVersion
+                    if (_Has(g.chains, lookup.object) && lookup.part >= 0)
+                        groups(lookup.object, uint32_t(lookup.part));
+                    break;
+                case 6: // Matrix
+                    read(lookup.part ? D::BaseMatrix : D::FinalMatrix,
+                         lookup.object);
+                    break;
+                case 7: // FrameRecord
+                    read(D::FrameMatrix, lookup.object);
+                    break;
+                case 8: // ConstraintDelta
+                    read(D::ConstraintDelta, lookup.object);
+                    break;
+                case 10: // RevisionLeaf
+                    if (_Has(g.revisionIndex, lookup.object)) {
+                        const auto &index =
+                            g.revisionIndex[size_t(lookup.object)];
+                        read(D::ChainBase, uint64_t(index.first));
+                    }
+                    break;
+                case 13: // CommitRecordGate
+                    read(D::CommitTable, lookup.object);
+                    break;
+                case 14: // ProviderFrame
+                    if (_Has(_f.pose->providerRefreshes, lookup.object)) {
+                        const auto &refresh =
+                            _f.pose->providerRefreshes[size_t(lookup.object)];
+                        read(D::SpaceValue, lookup.read ? refresh.currentValue
+                                                        : refresh.baseValue);
+                    }
+                    break;
+                default:
+                    break;
+                }
+            };
+            for (const uint32_t n : nodesOf[i]) {
+                if (n >= graph.nodes.size() || !graph.nodes[n])
+                    continue;
+                for (const auto &input : graph.nodes[n]->inputs) {
+                    if (!input)
+                        continue;
+                    if (_Has(stepsOf, input->node))
+                        for (const size_t from : stepsOf[size_t(input->node)])
+                            for (const auto &write : _f.steps[from].writes)
+                                if (from != i &&
+                                    (write.domain() == D::OpValue ||
+                                     write.domain() == D::OpGroupValue))
+                                    for (uint32_t slot = write.begin();
+                                         slot < write.end(); ++slot)
+                                        read(write.domain(), slot);
+                    if (input->host == 0 && _Has(g.chains, input->object))
+                        groups(input->object,
+                               uint32_t(g.chains[size_t(input->object)]
+                                            .revisions.size()));
+                    else if (input->host == 1)
+                        read(D::FinalMatrix, input->object);
+                    else if (input->host == 2)
+                        read(D::BaseMatrix, input->object);
+                    if (input->host != 4 || !_Has(graph.lookups, input->object))
+                        continue;
+                    const auto &lookup = graph.lookups[size_t(input->object)];
+                    if (!lookup)
+                        continue;
+                    if (lookup->source != 5 && lookup->source != 9) {
+                        lookUp(*lookup);
+                        continue;
+                    }
+                    for (int32_t e = 0; e < lookup->part; ++e) {
+                        const uint64_t at =
+                            uint64_t(lookup->object) + uint64_t(e);
+                        if (at >= graph.lookups.size())
+                            break;
+                        const auto &element = graph.lookups[size_t(at)];
+                        if (!element)
+                            continue;
+                        if (element->source != 9) {
+                            lookUp(*element);
+                            continue;
+                        }
+                        // A List of Selected transforms.
+                        for (int32_t k = 0; k < element->part; ++k) {
+                            const uint64_t one =
+                                uint64_t(element->object) + uint64_t(k);
+                            if (one >= graph.lookups.size())
+                                break;
+                            if (graph.lookups[size_t(one)])
+                                lookUp(*graph.lookups[size_t(one)]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     bool _RequiredStageFrames()
     {
         using D = fb::SlotDomain;
         using K = fb::StepKind;
         _CollectGeometryBodyReads();
+        _CollectNodeBodyReads();
         const auto *admission = _f.pose->requiredStageFramesAdmission.get();
         if (!admission || admission->admitted > 1 ||
             (admission->admitted ? admission->firstBadTarget != -1

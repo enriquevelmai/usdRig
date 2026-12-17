@@ -1616,6 +1616,87 @@ TestAffineFrameRecords()
                 file->providerProgram->ops.size());
 }
 
+// A float math mover reads a pose weight measured on a constrained joint,
+// and the constraint's source takes its frame from an expression: the
+// expression's steps prepare that channel, so the file's check has to reach
+// them back through the interpolator, the pose commit and the constraint it
+// applies.
+static void
+TestAChannelMeasuredBehindAConstraintBakes()
+{
+    const UsdStageRefPtr stage = UsdStage::CreateInMemory();
+    CHECK(stage->GetRootLayer()->ImportFromString(R"usda(#usda 1.0
+def RigExecRoot "Rig"
+{
+    def RigExecControl "Source"
+    {
+        double avars:tx = 2
+    }
+    def RigExecCopyFrame "Copy"
+    {
+        rel rigExec:poseInputs = </Rig/Source>
+        rel rigExec:source = </Rig/Source>
+    }
+    def RigExecJoint "Driver"
+    {
+        matrix4d posed:space.connect = </Rig/Copy.outputs:matrix>
+    }
+    def RigExecJoint "Follower"
+    {
+    }
+    def Scope "Channels"
+    {
+        float length = 0
+    }
+    def RigExecPoseInterpolator "Measure"
+    {
+        rel rigExec:driver = </Rig/Follower> (
+            rigExecReadPhase = "final"
+        )
+        bool rigExec:enableRotation = 0
+        bool rigExec:enableTranslation = 1
+        uniform token rigExec:kernel = "linear"
+        bool rigExec:normalize = 0
+
+        def RigExecPose "rest"
+        {
+            float outputs:weight
+            float rigExec:translationRadius = 10
+        }
+    }
+    def Scope "Movers"
+    {
+        def RigExecPositionConstraint "Follow" (
+            prepend apiSchemas = ["RigExecMoverAPI"]
+        )
+        {
+            rel rigExec:moves = </Rig/Follower>
+            rel rigExec:sources = </Rig/Driver>
+        }
+        def RigExecFloatMathMover "Length" (
+            prepend apiSchemas = ["RigExecMoverAPI"]
+        )
+        {
+            float inputs:value (
+                rigExecReadPhase = "final"
+            )
+            float inputs:value.connect = </Rig/Measure/rest.outputs:weight>
+            rel rigExec:moves = </Rig/Channels.length>
+            uniform token rigExec:operation = "blend"
+        }
+    }
+}
+)usda"));
+    std::vector<uint8_t> bytes;
+    const bool baked = _BakeAtOne(stage, &bytes);
+    CHECK(baked);
+    if (!baked) {
+        return;
+    }
+    const std::unique_ptr<fb::RigExecWireFile> file = RigExecTestUnpack(bytes);
+    CHECK(file && file->providerProgram && file->propertyChains.size() == 1);
+}
+
 // Two transform constraints whose envelopes no mover binds: a StaticWeight
 // at 0.5 and a DynamicWeight whose driver connects to an animated double.
 // Both become envelope-only entries read the Resolved way, and the oracle's
@@ -4239,6 +4320,7 @@ main(int argc, char **argv)
     TestPhaseBindingBakes();
     TestExtendedDeformerSettingsBake();
     TestAffineFrameRecords();
+    TestAChannelMeasuredBehindAConstraintBakes();
     TestEnumeratedReadThroughPropertyResult();
     TestStaticReportRevisionReads();
     TestStaticReportAnsweredBlendSamples();
