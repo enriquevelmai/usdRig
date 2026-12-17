@@ -159,9 +159,15 @@ def DiscoverCurves(stage, propPaths, primPaths):
     in the viewport, then the rig avar / rest channels that are not, so an
     unanimated control can be keyed from the editor. Duplicates are
     dropped, keeping the first position.
+
+    A proxy avar (gizmoFrames.ProxySource) answers with its source's
+    curve: that is where its keys are.
     """
     refs = []
     seen = set()
+
+    def Source(attr):
+        return gizmoFrames.ProxySource(attr) or attr
 
     def Add(attr):
         path = attr.GetPath()
@@ -174,8 +180,8 @@ def DiscoverCurves(stage, propPaths, primPaths):
 
     for path in propPaths or ():
         obj = stage.GetObjectAtPath(Sdf.Path(path))
-        if isinstance(obj, Usd.Attribute) and IsCurveAttr(obj):
-            Add(obj)
+        if isinstance(obj, Usd.Attribute) and IsCurveAttr(Source(obj)):
+            Add(Source(obj))
     if refs:
         return refs
 
@@ -183,7 +189,7 @@ def DiscoverCurves(stage, propPaths, primPaths):
         prim = stage.GetPrimAtPath(Sdf.Path(path))
         if not prim:
             continue
-        for attr in prim.GetAttributes():
+        for attr in map(Source, prim.GetAttributes()):
             if ((attr.HasSpline() or IsSampledCurve(attr))
                     and IsCurveAttr(attr)):
                 Add(attr)
@@ -196,7 +202,7 @@ def DiscoverCurves(stage, propPaths, primPaths):
             for name in RIG_CHANNELS:
                 attr = prim.GetAttribute(name)
                 if IsCurveAttr(attr):
-                    Add(attr)
+                    Add(Source(attr))
     return refs
 
 

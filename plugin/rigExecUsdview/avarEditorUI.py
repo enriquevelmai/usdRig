@@ -56,6 +56,23 @@ def _FrameOf(value):
         return Usd.TimeCode.Default()
 
 
+def _ChannelTip(channel):
+    tip = "%s  (%s)" % (channel.attr.GetPath(), channel.attr.GetTypeName())
+    if channel.custom:
+        tip += "\ncustom avar"
+    if channel.proxyOf:
+        tip += "\nproxy: edits, keys and resets the avar above"
+    return tip
+
+
+def _ProxyNotes(channels):
+    """The panel note naming the proxy channels and whose avar each is."""
+    proxies = ["%s (%s)" % (c.shortName, c.proxyOf.GetPrimPath().name)
+               for c in channels if c.proxyOf]
+    return ["proxy of another control: %s" % ", ".join(proxies)] \
+        if proxies else []
+
+
 class ChannelRow(QtCore.QObject):
     """
     One channel's widgets: a name, an editor, a key badge and a reset.
@@ -86,13 +103,14 @@ class ChannelRow(QtCore.QObject):
         self._pendingShown = False
 
         self.label = QtWidgets.QLabel(channel.shortName)
-        self.label.setToolTip("%s  (%s)" % (
-            channel.attr.GetPath(), channel.attr.GetTypeName()))
-        if channel.custom:
+        self.label.setToolTip(_ChannelTip(channel))
+        if channel.custom or channel.proxyOf:
+            # Italic for a custom avar, underlined for a proxy: the row
+            # edits another control's avar (see the tooltip).
             font = self.label.font()
-            font.setItalic(True)
+            font.setItalic(channel.custom)
+            font.setUnderline(bool(channel.proxyOf))
             self.label.setFont(font)
-            self.label.setToolTip(self.label.toolTip() + "\ncustom avar")
 
         self.field = None
         self.combo = None
@@ -458,10 +476,7 @@ class ChannelRow(QtCore.QObject):
         self.AbortDrag()
         self.channel = channel
         self.name = channel.name
-        tip = "%s  (%s)" % (channel.attr.GetPath(), channel.attr.GetTypeName())
-        if channel.custom:
-            tip += "\ncustom avar"
-        self.label.setToolTip(tip)
+        self.label.setToolTip(_ChannelTip(channel))
         self.unit.setText(channel.unit)
         if self.field is not None:
             self._sliderLow, self._sliderHigh = channel.SliderRange(
@@ -885,7 +900,7 @@ class AvarEditorPanel(QtWidgets.QDialog,
     def _LayoutOf(channels):
         """What decides the row widgets: a rebind is only safe when equal."""
         return [(c.name, c.family, c.kind, tuple(c.allowedTokens or ()),
-                 c.custom) for c in channels]
+                 c.custom, bool(c.proxyOf)) for c in channels]
 
     def Rebuild(self, *args):
         self.FlushPendingCommit()
@@ -929,6 +944,7 @@ class AvarEditorPanel(QtWidgets.QDialog,
                          "RigExecControl or RigExecJoint." % prim.GetName())
         elif hidden:
             notes.append("not shown: %s" % ", ".join(hidden))
+        notes.extend(_ProxyNotes(channels))
         self._note.setText("  ".join(notes))
         self._resetAll.setEnabled(bool(channels))
 
@@ -992,6 +1008,7 @@ class AvarEditorPanel(QtWidgets.QDialog,
                          % others)
         if hidden:
             notes.append("not shown: %s" % ", ".join(hidden))
+        notes.extend(_ProxyNotes(channels))
         self._note.setText("  ".join(notes))
         self._resetAll.setEnabled(True)
         for row, channel in zip(self._rows, channels):

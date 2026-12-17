@@ -1019,11 +1019,13 @@ class ControlMarkingMenu(QtCore.QObject):
     def _DoResetToRest(self, item):
         """The controls' transform channels back to rest, written the way
         a drag writes (keyed in animation mode)."""
+        import gizmoFrames
         time = self.Time()
         values = []
         for prim in self._Prims():
             for name, rest in _REST_VALUES.items():
                 attr = prim.GetAttribute(name)
+                attr = gizmoFrames.ProxySource(attr) or attr
                 if attr and attr.Get(time) is not None and \
                         attr.Get(time) != rest:
                     values.append((attr, rest))

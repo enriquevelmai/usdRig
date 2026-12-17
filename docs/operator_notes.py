@@ -187,6 +187,10 @@ visible.""",
         "tips": [
             "Keep `rest:space` at the handle's bind pose and animate only the "
             "avars; rest edits re-proportion every downstream solve.",
+            "To show one avar on a second control, connect the second control's "
+            "avar to it: a [proxy avar](../concepts/proxy-avars.md). Animation "
+            "stays on the avar the connection points at, and a host edits that "
+            "one.",
             # No guide:* token is read anywhere in libs/rigExec (the evaluator);
             # only the imaging plugin consumes them, and an unrecognized pair
             # resolves to no guide at all in _FindControlGuideShape

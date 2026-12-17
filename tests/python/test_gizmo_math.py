@@ -579,8 +579,12 @@ def TestRigPoseTarget():
         stage, free, gizmoTargets.CHANNELS_POSE, writer)
     _Check(accepted is not None and accepted.kind == "rig-pose",
            "an unwired joint is a target: %r" % reason)
+    # A connection to another control's avar makes a proxy, which is edited
+    # through its source (test_gizmo_targets); any other source is refused.
+    stage.DefinePrim("/Asset/Rig/Math", "Scope").CreateAttribute(
+        "outputs:result", Sdf.ValueTypeNames.Double).Set(2.0)
     child.GetAttribute("avars:rz").AddConnection(
-        parent.GetAttribute("avars:rz").GetPath())
+        "/Asset/Rig/Math.outputs:result")
     refused, reason = gizmoTargets.MakeTarget(
         stage, child, gizmoTargets.CHANNELS_POSE, writer)
     _Check(refused is None and "avars:rz" in reason,

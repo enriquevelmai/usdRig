@@ -16,9 +16,9 @@ import gizmoFrames
 from gizmoFrames import (
     AVAR_ORDER, AVAR_R, AVAR_RSPIN, AVAR_S, AVAR_T, AvarsMatrix,
     ComputeRigFrames, FindRigRoot, IsRigXformable, NormalizeAvarScale,
-    PoseProviderChain, ReadsScaleAvars, REST_R, REST_SPACE, REST_T, RestSpace,
-    RotationSign, ScalarAvar, _Context, _DropFromPreview, _MatrixAttr,
-    _PreviewBucket, _Previewed, _previewValues,
+    PoseProviderChain, ProxySource, ReadsScaleAvars, REST_R, REST_SPACE,
+    REST_T, RestSpace, RotationSign, ScalarAvar, _Context, _DropFromPreview,
+    _MatrixAttr, _PreviewBucket, _Previewed, _previewValues,
 )
 from gizmoRotation import (
     _AXES, _AxisRotation, _IDENTITY, _Linear, _NormalizeOrder, _RotationOnly,
@@ -454,7 +454,7 @@ class Target(object):
         return []
 
     def _Write(self, name, value):
-        self.writer.Set(self.prim.GetAttribute(name), float(value))
+        self.writer.Set(_Written(self.prim.GetAttribute(name)), float(value))
 
     def ApplyTranslate(self, worldDelta, *, snapStep=None,
                        snapAbsolute=False):
@@ -523,6 +523,7 @@ class _RigTarget(Target):
         Target.__init__(self, stage, prim, writer)
         # A SolverPosedCache, or None to walk the rig on every Refresh.
         self._solverPosed = solverPosed
+        self._movesParentFrame = False
         self.frames = None
         # `frameCache` is used for THIS walk and then dropped: it belongs
         # to whoever is building targets right now (MakeGroupTarget
@@ -536,6 +537,22 @@ class _RigTarget(Target):
             posed = self._solverPosed.For(FindRigRoot(self.prim))
         self.frames = ComputeRigFrames(self.stage, self.prim, self.time,
                                        posed, frameCache)
+
+    def BeginDrag(self, frameCache=None):
+        super().BeginDrag(frameCache)
+        written = set(self.AttributePaths())
+        self._movesParentFrame = any(
+            path.GetPrimPath() != self.prim.GetPath() for path in written)
+        # The other way round: an ancestor's avar that reads one of these.
+        parent = self.prim.GetParent()
+        while parent and not self._movesParentFrame:
+            if IsRigXformable(parent):
+                self._movesParentFrame = any(
+                    _Written(attr).GetPath() in written
+                    for attr in map(parent.GetAttribute,
+                                    AVAR_T + AVAR_R + AVAR_S + (AVAR_RSPIN,))
+                    if attr)
+            parent = parent.GetParent()
 
     def RefreshDuringDrag(self):
         """
@@ -555,11 +572,12 @@ class _RigTarget(Target):
 
         Anything that breaks that argument takes the full Refresh: a frame
         the rig published (a solver-posed control, whose pose is not its
-        avars), a refused target, or no frames yet.
+        avars), a refused target, no frames yet, or a proxy avar
+        that ties one of these channels to an ancestor's.
         """
         frames = self.frames
         if (frames is None or frames.rigRoot is None or frames.published or
-                frames.reason):
+                frames.reason or self._movesParentFrame):
             self.Refresh()
             return
         context = _Context(None, self.time, self.prim)
@@ -603,7 +621,7 @@ class RigPoseTarget(_RigTarget):
         return RotationSign(self.prim)
 
     def AttributePaths(self):
-        return [self.prim.GetPath().AppendProperty(n)
+        return [_Written(self.prim.GetAttribute(n)).GetPath()
                 for n in AVAR_T + AVAR_R + AVAR_S]
 
     def GizmoMatrix(self):
@@ -1229,10 +1247,42 @@ class XformPivotTarget(_XformTarget):
         pass
 
 
+def _Written(attr):
+    """Where a write to `attr` lands: a proxy avar's source, else itself."""
+    return ProxySource(attr) or attr
+
+
+def WrittenPath(stage, path):
+    """The path a write to `path` lands on: a proxy avar's source, else
+    `path` itself."""
+    path = Sdf.Path(str(path))
+    attr = stage.GetAttributeAtPath(path)
+    return _Written(attr).GetPath() if attr else path
+
+
+def WrittenValues(stage, values):
+    """`values` ({attribute path: value}) with each proxy avar's entry moved
+    to its source, the attribute a write and its undo belong to."""
+    return {WrittenPath(stage, path): value for path, value in values.items()}
+
+
+def _SharedAvars(prim, names):
+    """Two of `names` a drag would write to one source, or None."""
+    written = {}
+    for name in names:
+        attr = prim.GetAttribute(name)
+        if not attr:
+            continue
+        other = written.setdefault(_Written(attr).GetPath(), name)
+        if other != name:
+            return other, name
+    return None
+
+
 def _ConnectedAvar(prim, names):
     for name in names:
         attr = prim.GetAttribute(name)
-        if attr and attr.HasAuthoredConnections():
+        if attr and attr.HasAuthoredConnections() and not ProxySource(attr):
             return name
     return None
 
@@ -1295,6 +1345,10 @@ def MakeTarget(stage, prim, channels, writer, solverPosed=None,
         if connected:
             return None, "%s.%s is connected; edit its source instead" % (
                 prim.GetName(), connected)
+        shared = _SharedAvars(prim, names)
+        if shared:
+            return None, ("%s.%s and %s share one source; edit it in the "
+                          "Avar Editor" % ((prim.GetName(),) + shared))
         if channels == CHANNELS_PIVOT:
             return RigPivotTarget(stage, prim, writer, solverPosed,
                                   frameCache), ""
@@ -1900,6 +1954,7 @@ def MakeGroupTarget(stage, prims, channels, writer, solverPosed=None):
     """
     members = []
     skipped = []
+    written = set()
     lead = None
     # ONE rig walk for the whole selection: the members share most of
     # their ancestry, and ComputeRigFrames recomposes the entire chain
@@ -1912,6 +1967,14 @@ def MakeGroupTarget(stage, prims, channels, writer, solverPosed=None):
             name = prim.GetName() if prim and prim.IsValid() else "?"
             skipped.append((name, reason))
             continue
+        # Two proxies of one avar, or a proxy and its source, would each
+        # write their own value to it and the last would win.
+        paths = set(target.AttributePaths())
+        if paths & written:
+            skipped.append((prim.GetName(), "shares an avar with another "
+                            "selected control"))
+            continue
+        written |= paths
         members.append(target)
         # The lead is the last ACCEPTED prim, not simply the last one: a
         # selection whose focus prim is one of the refused controls still
