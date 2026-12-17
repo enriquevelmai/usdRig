@@ -7,6 +7,10 @@
 // uploaded once; a frame holds what moves (matrices, palettes, sample
 // scales, control-point deltas, enable flags), a few kilobytes.
 //
+// A chain that ends in a delta mush carries it beside the program, as the
+// passes a device runs on the program's output (gpuDeltaMushProgram.h): a
+// mush reads its neighbours, which no entry here can.
+//
 // Header-only and USD-free: the evaluators, the GPU executors and the
 // shader generator share this one definition. Float arithmetic throughout,
 // which is what a GPU runs; the CPU kernels it is judged against work in
@@ -15,6 +19,7 @@
 #define RIGEXEC_MATH_GPU_DEFORM_PROGRAM_H
 
 #include "rigExecMath/epsilons.h"
+#include "rigExecMath/gpuDeltaMushProgram.h"
 
 #include <cmath>
 #include <cstddef>
@@ -39,7 +44,14 @@ enum class RigExecGpuOpKind : int32_t {
     Blend = 5,
     /// A wire as its linear map from control-point motion to point motion.
     Wire = 6,
+    /// No motion: the sphere weight of the point as it reaches this entry
+    /// (RigExecSphereWeightFieldKernel), kept for the entries after it whose
+    /// envelope is kRigExecGpuMeasuredEnvelope.
+    SphereWeight = 7,
 };
+
+/// The envelope field of an entry blended by the last SphereWeight entry.
+inline constexpr int32_t kRigExecGpuMeasuredEnvelope = -2;
 
 /// Ints per op entry in RigExecGpuDeformLayout::ops.
 inline constexpr int RigExecGpuOpStride = 8;
@@ -47,8 +59,9 @@ inline constexpr int RigExecGpuOpStride = 8;
 /// Fields of one op entry, as offsets into the entry.
 enum RigExecGpuOpField : int {
     RigExecGpuOpKindField = 0,
-    /// -1: full strength. Otherwise the offset of pointCount envelope
-    /// weights in staticF.
+    /// -1: full strength. kRigExecGpuMeasuredEnvelope: the weight the last
+    /// SphereWeight entry measured. Otherwise the offset of pointCount
+    /// envelope weights in staticF.
     RigExecGpuOpEnvelopeField = 1,
     /// Offset of the op's block in the frame. frame[block] is 1 when the op
     /// applies this frame and 0 when it passes its points through.
@@ -58,6 +71,9 @@ enum RigExecGpuOpField : int {
     RigExecGpuOpBField = 4,
     RigExecGpuOpCField = 5,
     RigExecGpuOpDField = 6,
+    /// A skin: 1 to skin the point that entered the chain in place of the
+    /// one reaching the op, which its envelope still blends from.
+    RigExecGpuOpFromBaseField = 7,
 };
 
 /// Floats per influence in a SkinLinear frame block: a 4x3 row-vector
@@ -70,6 +86,14 @@ inline constexpr int RigExecGpuDualQuatFloats = 18;
 /// matrix (12), scale (3), axis (3), angle in radians (1), translation
 /// (3), along (1), pivot (3), smallAngle (1).
 inline constexpr int RigExecGpuRadialFloats = 27;
+/// Floats in a SphereWeight frame block after the enable flag: the centre as
+/// a float (3) and what that rounds off (3), the 3x3 row-vector map from
+/// there to the sphere's axes (9), the positive (3) and negative (3) scales,
+/// falloffMin, the falloff's span or 0 for a hard step, invert, strength.
+inline constexpr int RigExecGpuSphereFloats = 25;
+
+/// Floats a frame holds for the delta mush that ends its chain.
+constexpr uint32_t kRigExecGpuDeformMushFloats = 28;
 
 /// What a compiled rig fixes for one chain.
 ///
@@ -83,12 +107,15 @@ inline constexpr int RigExecGpuRadialFloats = 27;
 ///  - SkinDualQuat: a, b, c as SkinLinear, d = influence count T. frame =
 ///    [enable, dual quaternion(18) per influence, then one identity entry
 ///    at index T that takes the weight complement].
+///    Either skin reads RigExecGpuOpFromBaseField.
 ///  - Blend: a = staticI offset of pointCount+1 row starts, b = staticI
 ///    offset of sample ids per entry, c = staticF offset of xyz offsets per
 ///    entry. frame = [enable, scale per sample].
 ///  - Wire: a = row starts as Blend, b = control-point ids per entry, c =
 ///    staticF offset of one coefficient per entry. frame = [enable, xyz
 ///    posed-minus-rest delta per control point].
+///  - SphereWeight: a = staticF offset of c falloff samples; fewer than two
+///    is a linear falloff. frame = [enable, sphere(25)].
 /// Row starts are absolute entry indices into the b and c tables.
 struct RigExecGpuDeformLayout {
     uint32_t pointCount = 0;
@@ -97,6 +124,15 @@ struct RigExecGpuDeformLayout {
     std::vector<int32_t> staticI;
     /// Floats a frame of this layout holds.
     uint32_t frameFloats = 0;
+    /// The delta mush that ends the chain, run on the program's output, or
+    /// null. frame[mushFrame] is 1 when it applies this frame and 0 when
+    /// the program's output is the chain's; the two floats after it are the
+    /// frame's displacement and envelope strength. The next is 1 when the
+    /// mush runs in a computation space this frame, and the 24 after it the
+    /// affine that carries the points there and the one that carries them
+    /// back (RigExecRunGpuDeltaMush).
+    std::shared_ptr<const RigExecGpuDeltaMushLayout> mush;
+    int32_t mushFrame = -1;
     /// Distinct per built layout, so an executor keys its uploads by it.
     uint64_t serial = 0;
 
@@ -123,7 +159,8 @@ struct RigExecGpuDeformJob {
     uint64_t baseVersion = 0;
     /// pointCount xyz triples, written by the run.
     float *out = nullptr;
-    /// Set by the run: the program ran and no skin blend was degenerate.
+    /// Set by the run: the program and the passes of its delta mush ran and
+    /// no skin blend was degenerate.
     bool ok = false;
 };
 
@@ -215,6 +252,38 @@ Radial(const float *r, float w, Vec3 p)
     return Add(dir(p), t);
 }
 
+/// The weight of \p p in the sphere field of frame block \p r (after its
+/// enable flag) under the falloff samples \p curve.
+inline float
+SphereWeight(const float *r, const float *curve, int32_t count, Vec3 p)
+{
+    const Vec3 q = Sub(Sub(p, Vec3{r[0], r[1], r[2]}), Vec3{r[3], r[4], r[5]});
+    const float *m = r + 6;
+    float local[3] = {q.x * m[0] + q.y * m[3] + q.z * m[6],
+                      q.x * m[1] + q.y * m[4] + q.z * m[7],
+                      q.x * m[2] + q.y * m[5] + q.z * m[8]};
+    for (int axis = 0; axis < 3; ++axis)
+        local[axis] /= r[(local[axis] < 0.0f ? 18 : 15) + axis];
+    const float distance = std::sqrt(local[0] * local[0] + local[1] * local[1] +
+                                     local[2] * local[2]);
+    const auto clamp01 = [](float x) {
+        return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
+    };
+    const float falloffMin = r[21], span = r[22], invert = r[23];
+    float u = span == 0.0f ? (distance < falloffMin ? 0.0f : 1.0f)
+                           : clamp01((distance - falloffMin) / span);
+    u = u + (1.0f - 2.0f * u) * invert;
+    float w = 1.0f - u;
+    if (count >= 2) {
+        const float x = clamp01(w) * float(count - 1);
+        int32_t at = int32_t(std::floor(x));
+        if (at > count - 2)
+            at = count - 2;
+        w = curve[at] + (curve[at + 1] - curve[at]) * (x - float(at));
+    }
+    return clamp01(w * r[24]);
+}
+
 struct Quat {
     float w, x, y, z;
 };
@@ -250,11 +319,13 @@ RigExecGpuDeformViewOf(const RigExecGpuDeformFrame &frame)
 }
 
 /// Runs every op of \p view over point \p i entering at \p xyz, in
-/// place. Returns false when a skin blend is degenerate there -- the CPU
+/// place, and leaves the last weight a SphereWeight entry measured there in
+/// \p weight. Returns false when a skin blend is degenerate there -- the CPU
 /// kernel fails the whole op then, which a per-point pass cannot do, so the
 /// caller treats the frame as failed.
 inline bool
-RigExecRunGpuDeformPoint(const RigExecGpuDeformView &view, size_t i, float *xyz)
+RigExecRunGpuDeformPoint(const RigExecGpuDeformView &view, size_t i, float *xyz,
+                         float *weight = nullptr)
 {
     using namespace gpuDeformDetail;
     const float *F = view.frame;
@@ -262,18 +333,23 @@ RigExecRunGpuDeformPoint(const RigExecGpuDeformView &view, size_t i, float *xyz)
     const int32_t *SI = view.staticI;
     bool ok = true;
     {
-        Vec3 p{xyz[0], xyz[1], xyz[2]};
+        const Vec3 entering{xyz[0], xyz[1], xyz[2]};
+        Vec3 p = entering;
+        float measured = 0.0f;
         for (size_t o = 0; o < view.opCount; ++o) {
             const int32_t *op = view.ops + o * RigExecGpuOpStride;
             const float *block = F + op[RigExecGpuOpFrameField];
             if (block[0] == 0.0f)
                 continue;
             const int32_t env = op[RigExecGpuOpEnvelopeField];
-            const float w = env < 0 ? 1.0f : SF[env + i];
+            const float w = env == kRigExecGpuMeasuredEnvelope ? measured
+                            : env < 0                          ? 1.0f
+                                                               : SF[env + i];
             const int32_t a = op[RigExecGpuOpAField];
             const int32_t b = op[RigExecGpuOpBField];
             const int32_t c = op[RigExecGpuOpCField];
             const int32_t d = op[RigExecGpuOpDField];
+            const Vec3 from = op[RigExecGpuOpFromBaseField] ? entering : p;
             switch (RigExecGpuOpKind(op[RigExecGpuOpKindField])) {
             case RigExecGpuOpKind::Matrix:
                 if (w > 0.0f)
@@ -296,10 +372,10 @@ RigExecRunGpuDeformPoint(const RigExecGpuDeformView &view, size_t i, float *xyz)
                         continue;
                     const float *m =
                         block + 1 + SI[a + i * c + k] * RigExecGpuAffineFloats;
-                    sum = Add(sum, Mul(Affine(m, p), jw));
+                    sum = Add(sum, Mul(Affine(m, from), jw));
                     total += jw;
                 }
-                p = Envelope(p, Add(Mul(p, 1.0f - total), sum), w);
+                p = Envelope(p, Add(Mul(from, 1.0f - total), sum), w);
                 break;
             }
             case RigExecGpuOpKind::SkinDualQuat: {
@@ -366,7 +442,7 @@ RigExecRunGpuDeformPoint(const RigExecGpuDeformView &view, size_t i, float *xyz)
                 const float rd = Dot(real, dual);
                 dual = {dual.w - real.w * rd, dual.x - real.x * rd,
                         dual.y - real.y * rd, dual.z - real.z * rd};
-                Vec3 q = p;
+                Vec3 q = from;
                 if (!allRigid) {
                     if (!(std::fabs(wSum) >
                           kRigExecFloatWeightSumEpsilon *
@@ -375,12 +451,12 @@ RigExecRunGpuDeformPoint(const RigExecGpuDeformView &view, size_t i, float *xyz)
                         break;
                     }
                     const float k = 1.0f / wSum;
-                    q = {p.x * stretch[0] * k + p.y * stretch[3] * k +
-                             p.z * stretch[6] * k,
-                         p.x * stretch[1] * k + p.y * stretch[4] * k +
-                             p.z * stretch[7] * k,
-                         p.x * stretch[2] * k + p.y * stretch[5] * k +
-                             p.z * stretch[8] * k};
+                    q = {from.x * stretch[0] * k + from.y * stretch[3] * k +
+                             from.z * stretch[6] * k,
+                         from.x * stretch[1] * k + from.y * stretch[4] * k +
+                             from.z * stretch[7] * k,
+                         from.x * stretch[2] * k + from.y * stretch[5] * k +
+                             from.z * stretch[8] * k};
                 }
                 // Rotate (Rodrigues) and translate t = 2 (w dv - dw v + v x dv).
                 const Vec3 u{real.x, real.y, real.z};
@@ -420,11 +496,16 @@ RigExecRunGpuDeformPoint(const RigExecGpuDeformView &view, size_t i, float *xyz)
                 p = Envelope(p, Add(p, delta), w);
                 break;
             }
+            case RigExecGpuOpKind::SphereWeight:
+                measured = SphereWeight(block + 1, SF + a, c, p);
+                break;
             }
         }
         xyz[0] = p.x;
         xyz[1] = p.y;
         xyz[2] = p.z;
+        if (weight)
+            *weight = measured;
     }
     return ok;
 }
@@ -446,6 +527,56 @@ RigExecRunGpuDeformProgram(const RigExecGpuDeformFrame &frame, float *points,
     bool ok = true;
     for (size_t i = begin; i < end; ++i)
         ok = RigExecRunGpuDeformPoint(view, i, points + 3 * i) && ok;
+    return ok;
+}
+
+/// Whether the delta mush that ends \p frame's chain runs this frame.
+inline bool
+RigExecGpuDeformMushApplies(const RigExecGpuDeformFrame &frame)
+{
+    const RigExecGpuDeformLayout &layout = *frame.layout;
+    return layout.mush && !layout.mush->passes.empty() &&
+           layout.mushFrame >= 0 &&
+           size_t(layout.mushFrame) + kRigExecGpuDeformMushFloats <=
+               frame.frame.size() &&
+           frame.frame[size_t(layout.mushFrame)] != 0.0f;
+}
+
+/// The uniform block of the delta mush that ends \p frame's chain, which
+/// applies: its tables at the frame's displacement and envelope strength.
+inline RigExecGpuDeltaMushUniforms
+RigExecGpuDeformMushUniforms(const RigExecGpuDeformFrame &frame)
+{
+    const RigExecGpuDeformLayout &layout = *frame.layout;
+    RigExecGpuDeltaMushUniforms u = layout.mush->tables;
+    u.displacement = frame.frame[size_t(layout.mushFrame) + 1];
+    u.strength = frame.frame[size_t(layout.mushFrame) + 2];
+    return u;
+}
+
+/// The affines of the delta mush that ends \p frame's chain, which applies,
+/// or null when it runs where its points lie this frame.
+inline const float *
+RigExecGpuDeformMushMaps(const RigExecGpuDeformFrame &frame)
+{
+    const float *mush = frame.frame.data() + frame.layout->mushFrame;
+    return mush[3] != 0.0f ? mush + 4 : nullptr;
+}
+
+/// The whole chain of \p frame over \p points (pointCount xyz triples,
+/// updated in place): its program, then the passes of its delta mush. What
+/// a device run of the chain is judged against.
+inline bool
+RigExecRunGpuDeformChain(const RigExecGpuDeformFrame &frame, float *points)
+{
+    const bool ok =
+        RigExecRunGpuDeformProgram(frame, points, 0, frame.layout->pointCount);
+    if (RigExecGpuDeformMushApplies(frame)) {
+        const RigExecGpuDeltaMushUniforms u =
+            RigExecGpuDeformMushUniforms(frame);
+        RigExecRunGpuDeltaMush(*frame.layout->mush, points, u.displacement,
+                               u.strength, RigExecGpuDeformMushMaps(frame));
+    }
     return ok;
 }
 

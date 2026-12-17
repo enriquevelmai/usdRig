@@ -746,6 +746,9 @@ struct RigExecBakedGeomRevision {
     bool opMush = false;
     VtIntArray opMushCounts, opMushIndices, opMushEdges;
     int opMushIterations = 10;
+    /// A delta mush that restores its detail on corner frames, read at
+    /// Build from its uniform inputs: the device's passes do not run it.
+    bool opMushCornerFrames = false;
     /// A Range lattice (Build state): a Bernstein Lattice range chain member
     /// over the pinned divisions read at Build.
     bool opLattice = false;
@@ -768,6 +771,14 @@ struct RigExecBakedGeomRevision {
     /// opExternal: per declared input, its Build-time value where nothing
     /// can move it (RoleReads::Usable), else empty; its binder pins these.
     std::vector<VtValue> opExternalPinnable;
+    /// opExternal: a layered skin that is one skin entry of the device
+    /// program (Build state): it skins the points entering it, or with
+    /// `opLayeredSkinFromBase` the chain's base, and carries them by no
+    /// transform, over the element size and the method its binder pinned.
+    bool opLayeredSkin = false;
+    int opLayeredSkinElementSize = 1;
+    bool opLayeredSkinDualQuat = false;
+    bool opLayeredSkinFromBase = false;
     /// A skin on the CPU (Build state): a Skin range chain member over the
     /// indices, element size and weights pinned at Build
     /// (`partitionIndices`, `partitionElementSize`, `opSkinWeights`), each
@@ -896,20 +907,52 @@ struct RigExecBakedGeomChain {
     /// A GPU op chain (RigExecBakedSelectGpuChains): its head runs in the
     /// graph and its range steps wait for the boundary
     /// (RigExecBakedResolveGpuChains), which translates the members' inputs
-    /// (`gpuOpNodes`, one per revision, into `gpuOpPackets` and a blend's
-    /// `gpuOpChannels`) or, where no device runs the program, runs
-    /// `gpuOpSteps` (its range steps and tail, in program order), then its
+    /// (`gpuOpNodes`, one per revision; in `gpuOpCandidates` the node that
+    /// makes a layered skin's candidate or a matrix's transform; in
+    /// `gpuOpWeights` the node of the weight field measured on the points
+    /// entering it) into `gpuOpPackets` and a blend's `gpuOpChannels` or,
+    /// where no device runs the program, runs
+    /// `gpuOpSteps` (what did not run in the graph, with every head after
+    /// the first, in program order), then its
     /// derived steps. A range step that waited marks its group in
-    /// `gpuGroupsDeferred`.
+    /// `gpuGroupsDeferred`. `gpuReadback`: the device's points come back
+    /// and are published, in shader mode too.
     bool gpu = false;
+    bool gpuReadback = false;
     std::vector<char> gpuGroupsDeferred;
     std::vector<int> gpuOpSteps;
     std::vector<uint32_t> gpuOpNodes;
+    std::vector<uint32_t> gpuOpCandidates;
+    std::vector<uint32_t> gpuOpWeights;
     std::vector<RigExecMoverParameters> gpuOpPackets;
     std::vector<std::vector<RigExecBlendChannel>> gpuOpChannels;
+    /// What a member's packet in `gpuOpPackets` holds since an earlier
+    /// frame: the weight packet by object and op value revision (-1 for
+    /// none), and a skin's influence lists, which take a new `skinRevision`
+    /// when they change and are judged once for the sizes in `judged*`.
+    /// `pinned*` are the Build lists they were copied from.
+    struct GpuHeldPacket {
+        int weightsObject = -1;
+        uint64_t weightsRevision = 0;
+        VtIntArray pinnedIndices;
+        VtFloatArray pinnedWeights;
+        uint64_t skinRevision = 0;
+        bool judged = false;
+        bool usable = false;
+        size_t judgedPoints = 0;
+        size_t judgedInfluences = 0;
+        int judgedElementSize = 0;
+    };
+    std::vector<GpuHeldPacket> gpuHeldPackets;
+    /// The base version a delta mush member's packet copied its rest points
+    /// at, or none while they are authored.
+    uint64_t gpuMushRestVersion = ~uint64_t(0);
     /// ChainStatus ran this generation; `gpuTranslated`: and translated.
     bool gpuPending = false;
     bool gpuTranslated = false;
+    /// Why the chain is not a GPU op chain, with the mover it is about, or
+    /// why it did not translate, for RIGEXEC_GPU_DEFORM_STATS.
+    std::string gpuRefusal;
     RigExecGpuDeformTranslation gpuTranslation;
     RigExecGpuDeformFrame gpuFrame;
     /// What `result` was deformed from, so an unchanged frame keeps it.
@@ -1314,9 +1357,10 @@ struct RigExecBakedProgramImpl {
     /// id out of range, a sampled row that is not a SpaceLeaf read). Zero
     /// when the knob is off.
     size_t providerPruneViolations = 0;
-    /// Provider steps the last Build removed (0 with RIGEXEC_PROVIDER_PRUNE=0)
-    /// and the diagnostic roots it kept besides the routed inputs (which are
-    /// always kept): structurally invalid ops and provider cycle members.
+    /// Provider steps the last Build removed, those that repeated another
+    /// included (0 with RIGEXEC_PROVIDER_PRUNE=0), and the diagnostic roots it
+    /// kept besides the routed inputs (which are always kept): structurally
+    /// invalid ops and provider cycle members.
     size_t providerStepsPruned = 0, providerPruneRoots = 0;
     std::vector<RigExecValueId> providerRefreshTemplates;
     std::vector<size_t> providerRefreshTemplateOps;
@@ -1905,6 +1949,11 @@ struct RigExecBakedProgramImpl {
         size_t count = 0;
         bool ok = false;
         std::string error;
+        /// The version of its consumer's chain a device measures the field
+        /// on, inside the chain's program (RigExecBakedSelectGpuChains), or
+        /// -1. Its step and the head that reads it then wait for the
+        /// boundary.
+        int gpuVersion = -1;
     };
     RigExecSharedConst<RigExecCompiledGraph> opGraph;
     RigExecOpWorkspace opWorkspace;
@@ -2460,8 +2509,9 @@ bool RigExecBakedBindOwnPropertySpaces(RigExecBakedProgramImpl *program,
                                        std::string *error);
 /// Build, once every non-provider step and cross-domain read is declared and
 /// before the provider leaves are numbered: binds the routed inputs' reads,
-/// erases the refresh templates and, unless RIGEXEC_PROVIDER_PRUNE=0, drops
-/// every provider op, sampled row, external and frame input no consumer or
+/// erases the refresh templates and, unless RIGEXEC_PROVIDER_PRUNE=0, has the
+/// readers of ops and frame inputs that compute one value read the first of
+/// them, then drops every provider op, sampled row, external and frame input no consumer or
 /// diagnostic root reaches, renumbering the survivors densely in their
 /// order. False with \p error when a holder cannot be compacted.
 bool RigExecBakedPruneProviderProgram(RigExecBakedProgramImpl *program,
@@ -3556,10 +3606,11 @@ VtValue
 RigExecBakedChainPublication(const RigExecBakedProgramImpl::GeomChain &chain);
 
 /// Chooses the point chains that run as one GPU program, from the mode
-/// RIGEXEC_GPU_DEFORM names. A chain qualifies when it is an op chain cut
-/// into two or more vertex groups whose members are all Range skins and
-/// blends of Build-fixed sparse samples, and no step outside the chain reads
-/// its points, versions or statuses; its derived steps run at the
+/// RIGEXEC_GPU_DEFORM names. A chain qualifies when it is an op chain, of
+/// one vertex group or many, whose members are all Range skins, layered
+/// skins, blends of Build-fixed sparse samples and matrices under a sphere
+/// weight the program measures, with or without one delta mush at its end, and
+/// no step outside the chain reads its points, versions or statuses; its derived steps run at the
 /// publication boundary. Every other chain runs on the CPU, built as with
 /// the mode off. Build calls it once every read is declared.
 void RigExecBakedSelectGpuChains(RigExecBakedProgramImpl *program);
@@ -3575,9 +3626,15 @@ bool RigExecBakedResolveGpuChains(RigExecBakedProgramImpl *program,
                                   UsdTimeCode time,
                                   std::vector<std::string> *diagnostics);
 
+/// Whether \p step waits for the boundary whole: the step of a weight field
+/// the device measures (WeightField::gpuVersion), or the head that reads it.
+bool RigExecBakedWaitsForGpu(const RigExecBakedProgramImpl &B,
+                             const RigExecBakedStep &step);
+
 /// Whether op step \p step of a GPU op chain (GeomChain::gpu) waits for
-/// the publication boundary: its range steps do outside it. Its head runs
-/// and marks the chain for the boundary.
+/// the publication boundary: its range steps do outside it, and what
+/// RigExecBakedWaitsForGpu names. Any other head runs and marks the chain
+/// for the boundary.
 bool RigExecBakedDeferToGpu(RigExecBakedProgramImpl *program,
                             const RigExecBakedStep &step);
 
@@ -3594,6 +3651,33 @@ struct RigExecBakedOpMember {
 bool RigExecBakedReadOpMember(const RigExecBakedProgramImpl &B, uint32_t node,
                               bool skin, RigExecBakedOpMember *member,
                               std::vector<GfMatrix4d> *transforms);
+
+/// What input \p port of op node \p node was looked up as when its chain
+/// head last ran, as the port's type holds it and valid until the head runs
+/// again; null where no lookup feeds the port or the lookup found nothing,
+/// which the op reads as unfed.
+const void *RigExecBakedOpLookedUp(const RigExecBakedProgramImpl &B,
+                                   uint32_t node,
+                                   const RigExecPortHandle &port);
+
+/// What op node \p node last left at output \p port, as the port's type.
+const void *RigExecBakedOpOutput(const RigExecBakedProgramImpl &B,
+                                 uint32_t node, const RigExecPortHandle &port);
+
+/// Looks up the inputs of op step \p step that waits for the boundary
+/// (RigExecBakedWaitsForGpu), all but the points its chain has yet to make.
+bool RigExecBakedLookUpOpStep(RigExecBakedProgramImpl *program,
+                              RigExecBakedStep *step);
+
+/// Stores \p weights as the weight field of revision \p id and publishes
+/// them as its head would.
+void RigExecBakedPublishMeasuredWeight(RigExecBakedProgramImpl *program,
+                                       uint32_t id,
+                                       const std::vector<float> &weights);
+
+/// Whether op node \p node runs \p op.
+bool RigExecBakedOpNodeRuns(const RigExecBakedProgramImpl &B, uint32_t node,
+                            const RigExecOpHandle &op);
 
 bool RigExecBakedDeltaBase(const RigExecBakedProgramImpl &B, size_t k,
                            RrMat4r *matrix, bool *ok);

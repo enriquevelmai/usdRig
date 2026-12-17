@@ -30,6 +30,9 @@ public:
     void Release(uint64_t key);
 
     bool HasSolve() const;
+    /// Whether the device registered the delta mush kernel; \p why takes
+    /// what it said when it did not.
+    bool HasMush(std::string *why = nullptr) const;
     size_t SolveCount() const;
     const std::string &Description() const;
     RigExecGpuCapabilities Capabilities() const;

@@ -11,9 +11,18 @@
 #   which picks how deformers run: on the CPU (the default), on the GPU with
 #   the points read back, or in Storm's own compute shaders. Sets
 #   RIGEXEC_GPU_DEFORM.
+#   --no-build, anywhere, opens the tree as it was last built: no build, only
+#   a warning when a source is newer.
+#   RIGEXEC_GPU_DEFORM. And --cache-mb N, the memory each rig's frame cache
+#   may hold, in MiB (1280 when not given). Sets RIGEXEC_FRAME_CACHE_MB.
 #
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]:-$0}")/_env.sh"
+NO_BUILD=
+for ARG in "$@"; do
+    shift
+    if [ "$ARG" = "--no-build" ]; then NO_BUILD=1; else set -- "$@" "$ARG"; fi
+done
 if [[ -n "${RIGEXEC_VIZ_ROOT:-}" ]]; then
     export PYTHONPATH="$RIGEXEC_VIZ_ROOT:${PYTHONPATH:-}"
     export PXR_PLUGINPATH_NAME="$PXR_PLUGINPATH_NAME:$RIGEXEC_VIZ_ROOT/usdview"
@@ -39,7 +48,11 @@ export PYTHONPATH="$RIG/plugin/shapeEditor:${PYTHONPATH:-}"
 
 rigexec_require_python
 rigexec_require_usd "$USDVIEW"
-rigexec_build
+if [ -n "$NO_BUILD" ]; then
+    "$PY" "$RIG/bin/_stale_build.py" "$RIG" "$_RIGEXEC_BUILD"
+else
+    rigexec_build
+fi
 rigexec_register_usdnoodles
 
 # Rewritten every run rather than kept, so an edited or truncated leftover
@@ -69,11 +82,15 @@ if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
     set -- --renderer "$@"
 fi
 
-# --deform <mode> is ours, not usdview's: taken out of the arguments.
+# --deform <mode> and --cache-mb <N> are ours, not usdview's: taken out of
+# the arguments.
 ARGS=()
 while [ $# -gt 0 ]; do
     if [ "$1" = "--deform" ] && [ $# -gt 1 ]; then
         if [ "$2" = "cpu" ]; then unset RIGEXEC_GPU_DEFORM; else export RIGEXEC_GPU_DEFORM="$2"; fi
+        shift 2
+    elif [ "$1" = "--cache-mb" ] && [ $# -gt 1 ]; then
+        export RIGEXEC_FRAME_CACHE_MB="$2"
         shift 2
     else
         ARGS+=("$1"); shift

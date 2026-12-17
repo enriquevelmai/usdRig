@@ -18,7 +18,7 @@ CATEGORIES = [
     ("Transform providers", ["control", "joint", "space_switch", "auto_clavicle",
                              "bone_frame", "copy_frame", "mapped_frame",
                              "skin_influence", "armature_parent"]),
-    ("Solvers", ["fk_chain", "two_bone_ik", "spline_ik",
+    ("Solvers", ["fk_chain", "two_bone_ik", "spring_ik", "spline_ik",
                  "blend_point_frames", "twist_distribution", "ribbon",
                  "joint_group"]),
     ("2D skeletons", ["skeleton_2d", "bone_2d"]),
@@ -187,6 +187,10 @@ visible.""",
         "tips": [
             "Keep `rest:space` at the handle's bind pose and animate only the "
             "avars; rest edits re-proportion every downstream solve.",
+            "To show one avar on a second control, connect the second control's "
+            "avar to it: a [proxy avar](../concepts/proxy-avars.md). Animation "
+            "stays on the avar the connection points at, and a host edits that "
+            "one.",
             # No guide:* token is read anywhere in libs/rigExec (the evaluator);
             # only the imaging plugin consumes them, and an unrecognized pair
             # resolves to no guide at all in _FindControlGuideShape
@@ -588,6 +592,94 @@ bend; the pole above the elbow keeps the bend plane facing the camera.""",
             ("fk_chain", "FK Chain"),
             ("blend_point_frames", "Blend Point Frames"),
             ("aim_constraint", "Aim Constraint"),
+        ],
+    },
+    "spring_ik": {
+        "title": "Spring IK",
+        "schema": "RigExecSpringIk",
+        "summary": "Folds a leg of three segments or more at an effector, its inner joints sharing the bend.",
+        "description": """Planar inverse kinematics for a chain of three bones or more, such as a
+quadruped's hind leg. The root stays planted on its control, the end joint
+reaches for the effector control, and the pole control picks the plane the
+leg folds in. Unlike a [Two-Bone IK](two_bone_ik.md) the chain has a joint
+to spare, so the solver decides how the inner joints share the bend: all
+move together from their rest angles, and on three bones `inputs:bias` says
+which of the two moves more. A longer chain shares the bend evenly, or by
+one weight per inner joint in `inputs:bendWeights`. The leg keeps the
+zig-zag it has at rest, and every joint keeps its rest orientation, turned
+in the plane, which `inputs:twist` turns about the leg as a Two-Bone IK's
+does. The bones keep their lengths: this solver has no stretch and no
+softness near full reach, which a Two-Bone IK has.""",
+        "how_it_works": """Each evaluation measures the bones and the inner joints'
+rest bends from the frames the joints carry on entry to this solver — their
+`rest:space` rests unless a step below it in the pose stack already wrote
+them. The bend at a joint is the angle between the two bones it joins. With
+the effector farther from the root than the rest end, the bends move
+towards 0 (straight); with it nearer, towards 180 degrees (folded):
+
+`bend = rest + f * w * (limit - rest)`
+
+each bend held between 0 and 180 degrees. On three bones
+`w = (1 + bias, 2 - bias)` for the first and second inner joint. On any
+chain `inputs:bendWeights` gives `w` when it holds one weight per inner
+joint, and a longer chain without them takes `w = 1` at every joint. Only
+the weights' ratios count, and a joint whose weight is zero keeps its rest
+bend. The weights are read once when the rig compiles, so they cannot be
+keyed or connected. The solver takes the first `f`, from 0 until every
+weighted joint is at its limit, that puts the end joint at the effector's
+distance, after holding that distance within
+`inputs:maxReach` times the summed bone lengths; an effector nearer than the
+folding leg ever comes takes the `f` that comes nearest. The lengths are
+measured in `rigExec:space`, as a Two-Bone IK's are, so a leg under a scaled
+master scales with it. The rest chain's plane is then carried onto the plane
+through the root, the effector and the pole, the side of the rest chain that
+faced its first inner joint turned to the pole, and that plane turned by
+`inputs:twist` degrees about the line from the root to the effector. The
+result is published as
+`computePointFrameArray`, one frame per `rigExec:joints` entry; the end
+frame takes the effector's orientation.""",
+        "wiring": [
+            ("`rigExec:effectorControl`", "Control supplying the end-goal position.", "yes"),
+            ("`rigExec:poleControl`", "Control defining the bend plane.", "yes"),
+            ("`rigExec:rootControl`", "Control planting the chain root.", "yes"),
+            ("`rigExec:joints`", "Four joints or more in chain order: root, the "
+             "inner joints, end — the chain this solver measures and writes. A joint's "
+             "list position is its element, so `rigExec:jointElements` is not "
+             "read. It is an ordered write, not an exclusive claim: another "
+             "step may write the same joints, and the last writer in the stack "
+             "supplies their base frame.", "yes"),
+        ],
+        "example": """A three-card hind leg follows its foot effector. The foot lifts and the
+leg folds, the stifle taking more of the bend than the hock under a bias of
+0.7; then the foot drops past the leg's length and the leg stops at 0.95 of
+it, just short of straight. The pole in front of the stifle keeps the fold
+in the plane of the cards.""",
+        "tips": [
+            "`inputs:bias` 0.5 moves both inner joints alike; 0 moves the "
+            "second twice as far as the first, and 1 the first twice as far as "
+            "the second. It is an ordinary input: key it or connect it.",
+            "A chain of four bones or more shares the bend evenly. Give "
+            "`inputs:bendWeights` one weight per inner joint to say otherwise; "
+            "with two weights it also replaces the bias of a three-bone "
+            "chain. It is read once, so it cannot be keyed.",
+            "Keep `inputs:maxReach` a little under 1 so the leg never locks "
+            "out straight; at 1 the end follows the effector to the full "
+            "length of the chain.",
+            "With the effector at its rest distance the solver returns the "
+            "rest pose, whatever the bias, so the rest angles are the leg's "
+            "neutral shape — unless `inputs:maxReach` times the leg's length "
+            "is less than that distance, which holds the leg short of its "
+            "rest.",
+            "Put the pole on the side the first inner joint is on at rest, "
+            "seen from the line from the root to the end. A leg whose first "
+            "inner joint sits on that line at rest takes its side from the "
+            "next bone, and a straight one has none: its first inner joint "
+            "bends towards the pole and the second against the first.",
+        ],
+        "see_also": [
+            ("two_bone_ik", "Two-Bone IK"),
+            ("spline_ik", "Spline IK"),
+            ("fk_chain", "FK Chain"),
         ],
     },
     "spline_ik": {
@@ -2164,23 +2256,53 @@ A point whose result is not finite, or whose transport frame is degenerate,
 keeps its incoming position while the rest of the mesh deforms. Invalid rest
 data, a displacement out of range or an invalid `computationToTarget` passes
 the whole mesh through. With fixed topology, `edges` and `iterations`, each
-vertex group runs on its own and reads only the groups its smoothing reaches.
+vertex group runs on its own and reads only the groups its smoothing reaches;
+a constrained mush runs whole.
 
 The defaults are rest-weighted smoothing (`smoothing = rest`) and
 vertex-frame transport (`frameTransport = vertex`). Choose `smoothing = simple` or `lengthWeighted` with
 `frameTransport = corner` for deformation-dependent smoothing and corner-frame
-detail restoration.
+detail restoration. `frameTransport = triangle` keeps the vertex frame but sums
+its normal over the triangle at each face corner, which in a quad leaves out
+the opposite vertex, and takes its edge from the vertex's first corner in
+face order: the same mesh with its faces listed in another order restores
+its detail on other tangents, so a mesh matched against another application
+keeps the face order it was exported with.
 `smoothWeights` participates inside every smoothing iteration, separate from
 the final envelope. Explicit `edges` preserve loose edges, `onlySmooth`
 disables detail restoration, and `displacement` scales restored detail.
 `restPoints` stores the actual reference or saved bind coordinates.
 
+`inwardConstraint` and `outwardConstraint` keep the contour while smoothing.
+Every iteration takes each vertex's normal on the points it reads, the
+triangle transport's normal under any `frameTransport`, and the step loses
+that share of its component along it: `inwardConstraint` of a step below the
+surface, `outwardConstraint` of one above it, so at 1 a vertex does not sink
+or rise at all. Below and above follow the mesh's `orientation`. The
+reference is smoothed under the same constraints; the detail is restored
+unconstrained. Nonzero values need a uniform average, `smoothing = simple`
+or `rest` with `distanceWeight = 0`: `lengthWeighted` steps are not held, and
+a `distanceWeight` is unverified, so under either the mover fails.
+
+Other delta mush deformers scale their smoothing step by 0.9. To match one,
+author `smoothing = rest` with `frameTransport = triangle`, and `inputs:step`
+at 0.9 times its step: 0.5 there is `inputs:step = 0.45`. Inward and outward
+constraints carry over as they are.
+
 `computationToTarget`, optionally followed by the `rigExec:frame` provider,
 keeps smoothing in the original object's coordinate space under nonuniform
 scale. Saved rest points stay in that computation space.
 
-`.rigexec` exports carry these settings from format revision 21. A revision
-20 file has none of them and plays the default smoothing and transport.""",
+`.rigexec` exports carry these settings and the mesh's handedness.
+
+With `RIGEXEC_GPU_DEFORM=readback`, a mush that ends a chain of skins,
+layered skins, blend shapes and soft modifications runs on the GPU device
+after them, as float smoothing passes and one pass that restores the detail
+(`docs/specs/gpu-device.md`). With `shader` the same chain runs there too
+and its points are read back, since Storm draws one pass per point.
+Animating `displacement` or the mover's envelope weight rebuilds nothing
+there. A mush with `frameTransport = corner`, constraints under
+`frameTransport = vertex` or more than 1000 iterations stays on the CPU.""",
         "wiring": [("`rigExec:moves`", "Mesh points property to deform.", "yes")],
         "param_groups": [("Common mover envelope", "RigExecMoverAPI")],
         "example": "The animated mesh demonstrates smoothing with rest-detail restoration.",

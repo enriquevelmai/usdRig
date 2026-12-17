@@ -1,8 +1,8 @@
 #ifndef RIGEXEC_OPS_SOLVER_CHAIN_SOLVER_OPS_H
 #define RIGEXEC_OPS_SOLVER_CHAIN_SOLVER_OPS_H
 
-/// The FK chain and the analytic two-bone IK on rigExecRig frames. The kernel
-/// is rigExecMath/chainSolverKernel.h.
+/// The FK chain, the analytic two-bone IK and the spring IK on rigExecRig
+/// frames. The kernel is rigExecMath/chainSolverKernel.h.
 
 #include "rigExecOps/library.h"
 #include "rigExecMath/jointGroupKernel.h"
@@ -62,6 +62,7 @@ struct FkJointGroupsPayload {
 
 const rigExec::RigExecOpHandle &FkChain();
 const rigExec::RigExecOpHandle &TwoBoneIk();
+const rigExec::RigExecOpHandle &SpringIk();
 const rigExec::RigExecOpHandle &FkJointGroups();
 
 // FkChain: Controls (PointFrameArray, the posed controls and their rests),
@@ -95,6 +96,24 @@ const rigExec::RigExecPortHandle &TwoBoneIkLowerScale();
 const rigExec::RigExecPortHandle &TwoBoneIkSoftDistance();
 const rigExec::RigExecPortHandle &TwoBoneIkTwist();
 const rigExec::RigExecPortHandle &TwoBoneIkOut();
+
+// SpringIk: Root and Effector (PointFrame), optional Pole (PointFrame),
+// Rests (PointLandmarksList, the root, the inner and the end joint rests:
+// four or more), Space (Mat4r, identity), Bias (Float, 0.5), BendWeights
+// (RealArray: one per inner joint, else Bias shares a three-bone chain's
+// bend and a longer chain shares it evenly), MaxReach (Float, 1) and Twist
+// (Float, degrees, 0). Out (PointFrameArray, a frame per rest and the
+// rests).
+const rigExec::RigExecPortHandle &SpringIkRoot();
+const rigExec::RigExecPortHandle &SpringIkEffector();
+const rigExec::RigExecPortHandle &SpringIkPole();
+const rigExec::RigExecPortHandle &SpringIkRests();
+const rigExec::RigExecPortHandle &SpringIkSpace();
+const rigExec::RigExecPortHandle &SpringIkBias();
+const rigExec::RigExecPortHandle &SpringIkBendWeights();
+const rigExec::RigExecPortHandle &SpringIkTwist();
+const rigExec::RigExecPortHandle &SpringIkMaxReach();
+const rigExec::RigExecPortHandle &SpringIkOut();
 
 // FkJointGroups: In (PointFrameArray, an FkChain's Out), Selectors
 // (DoubleArray, each group's active member), optional Start (PointFrame) and

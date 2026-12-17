@@ -8,6 +8,7 @@
 #include "rigExecMath/affineFrameKernel.h"
 #include "rigExecMath/real.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -112,46 +113,71 @@ enum class AffineInputClass : uint8_t {
     Frame,
 };
 
+/// The class of a member of type \p T of the affine inputs.
+template <class AffineMath, class T>
+constexpr AffineInputClass
+AffineMemberClass()
+{
+    using C = AffineInputClass;
+    using Mat4 = typename AffineMath::Mat4;
+    if constexpr (std::is_same_v<T, Mat4>)
+        return C::Matrix;
+    else if constexpr (std::is_same_v<T, typename AffineMath::Vec3d>)
+        return C::Vector;
+    else if constexpr (std::is_same_v<T, typename AffineMath::Vec3i>)
+        return C::IntVector;
+    else if constexpr (std::is_same_v<T, RigExecReal>)
+        return C::Double;
+    else if constexpr (std::is_same_v<T, bool>)
+        return C::Bool;
+    else if constexpr (std::is_same_v<T, int>)
+        return C::Int;
+    else if constexpr (std::is_same_v<T, std::string>)
+        return C::Text;
+    else if constexpr (std::is_same_v<T, std::vector<int>>)
+        return C::IntItems;
+    else if constexpr (std::is_same_v<T, std::vector<RigExecReal>>)
+        return C::DoubleItems;
+    else if constexpr (std::is_same_v<T, std::vector<Mat4>>)
+        return C::MatrixItems;
+    else
+        return C::Frame;
+}
+
+/// The class of every field of the affine inputs.
+template <class AffineMath>
+std::array<AffineInputClass, size_t(RigExecAffineField::parent) + 1>
+AffineFieldClasses()
+{
+    std::array<AffineInputClass, size_t(RigExecAffineField::parent) + 1> out;
+    RigExecAffineFrameInputsT<AffineMath> scratch;
+    for (size_t f = 0; f < out.size(); ++f) {
+        out[f] = AffineInputClass::Frame;
+        RigExecVisitAffineField(
+            scratch, RigExecAffineField(f), [&](auto &value) {
+                out[f] = AffineMemberClass<AffineMath,
+                                           std::decay_t<decltype(value)>>();
+            });
+    }
+    return out;
+}
+
+/// AffineFieldClasses, built once at load.
+template <class AffineMath>
+inline const auto kAffineFieldClasses = AffineFieldClasses<AffineMath>();
+
 /// The class of input \p position of affine expression \p kind: its
 /// attributes' classes by member type, then frames (relations, targets,
-/// target objects).
+/// target objects). Every evaluation asks it for every input.
 template <class AffineMath>
 AffineInputClass
 AffineFrameInputClass(uint32_t kind, size_t position)
 {
-    using C = AffineInputClass;
-    using Mat4 = typename AffineMath::Mat4;
     if (kind >= RigExecAffineFrameTypeCount ||
         position >= RigExecAffineFrameTypes[kind].attributeCount)
-        return C::Frame;
-    RigExecAffineFrameInputsT<AffineMath> scratch;
-    C out = C::Frame;
-    RigExecVisitAffineField(
-        scratch, RigExecAffineFrameTypes[kind].attributes[position].field,
-        [&](auto &value) {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, Mat4>)
-                out = C::Matrix;
-            else if constexpr (std::is_same_v<T, typename AffineMath::Vec3d>)
-                out = C::Vector;
-            else if constexpr (std::is_same_v<T, typename AffineMath::Vec3i>)
-                out = C::IntVector;
-            else if constexpr (std::is_same_v<T, RigExecReal>)
-                out = C::Double;
-            else if constexpr (std::is_same_v<T, bool>)
-                out = C::Bool;
-            else if constexpr (std::is_same_v<T, int>)
-                out = C::Int;
-            else if constexpr (std::is_same_v<T, std::string>)
-                out = C::Text;
-            else if constexpr (std::is_same_v<T, std::vector<int>>)
-                out = C::IntItems;
-            else if constexpr (std::is_same_v<T, std::vector<RigExecReal>>)
-                out = C::DoubleItems;
-            else if constexpr (std::is_same_v<T, std::vector<Mat4>>)
-                out = C::MatrixItems;
-        });
-    return out;
+        return AffineInputClass::Frame;
+    return kAffineFieldClasses<AffineMath>[size_t(
+        RigExecAffineFrameTypes[kind].attributes[position].field)];
 }
 
 /// OpLookup::read of a ProviderInputs lookup: which typed input list of

@@ -129,10 +129,12 @@ nav:
       - View cube: specs/view-cube.md
   - Concepts:
       - concepts/how-operators-fire.md
+      - concepts/proxy-avars.md
       - concepts/baked-vs-dynamic.md
       - concepts/frame-cache-warming.md
       - concepts/wrinkle-deformation.md
       - concepts/secondary-motion.md
+      - concepts/soft-modification.md
       - concepts/riglogic.md
       - concepts/external-movers.md
       - concepts/skeletons-2d.md

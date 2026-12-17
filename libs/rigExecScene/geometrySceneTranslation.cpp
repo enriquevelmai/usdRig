@@ -232,6 +232,13 @@ RigExecTranslateSceneGeometry(const RigExecSceneDescriptors &scene,
         case RigExecRevisionOp::DeltaMush:
             binding.base = target;
             meshTopology(owner);
+            if (const auto *value = source.Attribute(
+                    owner.AppendProperty(_tokens->orientation)))
+                binding.normalsLeftHanded =
+                    !value->inputs.empty() &&
+                    value->inputs.front().raw.IsHolding<TfToken>() &&
+                    value->inputs.front().raw.UncheckedGet<TfToken>() ==
+                        UsdGeomTokens->leftHanded;
             binding.influences = targets(mover, _tokens->rigExecFrame);
             if (!phase(mover, _tokens->rigExecFrame, &binding.transformPhase))
                 return false;

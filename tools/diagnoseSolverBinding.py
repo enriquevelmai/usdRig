@@ -50,7 +50,7 @@ def _Bootstrap():
 
 _SOLVER_TYPES = ("RigExecFkChain", "RigExecTwoBoneIk",
                  "RigExecBlendPointFrames", "RigExecTwistDistribution",
-                 "RigExecRibbon", "RigExecSplineIk")
+                 "RigExecRibbon", "RigExecSplineIk", "RigExecSpringIk")
 
 
 def _Stacks(rig):

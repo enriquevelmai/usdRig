@@ -39,6 +39,11 @@ struct ChainBuffers {
     uint32_t pointCount = 0;
     Storage ops, staticF, staticI, frame, base, out, status;
     uint64_t opsBytes = 0, staticFBytes = 0, staticIBytes = 0;
+    // A chain that ends in a delta mush: its tables, the two point buffers
+    // its passes write in turn, and the entering points of a frame that
+    // carries them into a computation space.
+    Storage mushI, mushF, smoothA, smoothB, carried;
+    uint64_t mushIBytes = 0, mushFBytes = 0;
     uint64_t baseVersion = ~uint64_t(0);
 };
 
@@ -71,7 +76,9 @@ struct RigExecGpuDeviceRunner::Impl {
     RigExecGpuCapabilities caps;
     std::string description;
     std::string lastError;
+    std::string mushError;
     RigExecGpuKernel deform;
+    RigExecGpuKernel mush;
     RigExecGpuKernel xpbd;
     std::map<uint64_t, ChainBuffers> chains;
     std::map<uint64_t, SolveBuffers> solves;
@@ -158,6 +165,7 @@ struct RigExecGpuDeviceRunner::Impl {
             device.reset();
             return false;
         }
+        mush = device->RegisterKernel(RigExecGpuDeltaMushKernel(), &mushError);
         std::string solveError;
         xpbd = device->RegisterKernel(RigExecGpuXpbdSolveKernel(), &solveError);
         return true;
@@ -188,7 +196,8 @@ struct RigExecGpuDeviceRunner::Impl {
     void DropChain(ChainBuffers *b)
     {
         for (Storage *s : {&b->ops, &b->staticF, &b->staticI, &b->frame,
-                           &b->base, &b->out, &b->status})
+                           &b->base, &b->out, &b->status, &b->mushI, &b->mushF,
+                           &b->smoothA, &b->smoothB, &b->carried})
             Drop(s);
         *b = ChainBuffers();
     }
@@ -244,6 +253,24 @@ struct RigExecGpuDeviceRunner::Impl {
             if (b->staticIBytes)
                 commands.Upload(b->staticI.buffer, 0, L.staticI.data(),
                                 b->staticIBytes);
+            b->mushIBytes = b->mushFBytes = 0;
+            if (L.mush && !L.mush->passes.empty()) {
+                const RigExecGpuDeltaMushLayout &M = *L.mush;
+                b->mushIBytes = M.ints.size() * sizeof(int32_t);
+                b->mushFBytes = M.floats.size() * sizeof(float);
+                if (!Ensure(&b->mushI, b->mushIBytes, kUploadUsage) ||
+                    !Ensure(&b->mushF, b->mushFBytes, kUploadUsage) ||
+                    !Ensure(&b->smoothA, pointBytes, kDownloadUsage) ||
+                    !Ensure(&b->smoothB, pointBytes, kDownloadUsage) ||
+                    !Ensure(&b->carried, pointBytes, kDownloadUsage)) {
+                    DropChain(b);
+                    return false;
+                }
+                commands.Upload(b->mushI.buffer, 0, M.ints.data(),
+                                b->mushIBytes);
+                commands.Upload(b->mushF.buffer, 0, M.floats.data(),
+                                b->mushFBytes);
+            }
         }
         const uint64_t frameBytes = job.frame->frame.size() * sizeof(float);
         if (!Ensure(&b->frame, frameBytes, kUploadUsage)) {
@@ -261,6 +288,49 @@ struct RigExecGpuDeviceRunner::Impl {
         return true;
     }
 
+    // The delta mush that ends a chain, on the program's output: its passes
+    // in order, each reading the buffer the pass before it wrote and writing
+    // the other of the two, between the two carry passes of a frame whose
+    // mush runs in a computation space. Returns the buffer the last one
+    // wrote.
+    const Storage &DispatchMush(const RigExecGpuDeformFrame &frame,
+                                const ChainBuffers &b, uint64_t pointBytes)
+    {
+        const RigExecGpuDeltaMushLayout &M = *frame.layout->mush;
+        RigExecGpuBinding bindings[kRigExecGpuDeltaMushBindingCount];
+        bindings[kRigExecGpuDeltaMushInts] = Bind(b.mushI, b.mushIBytes);
+        bindings[kRigExecGpuDeltaMushFloats] = Bind(b.mushF, b.mushFBytes);
+        RigExecGpuDeltaMushUniforms u = RigExecGpuDeformMushUniforms(frame);
+        const float *maps = RigExecGpuDeformMushMaps(frame);
+        const Storage *entering = &b.out, *source = &b.out;
+        const auto run = [&](int32_t pass, const Storage &target) {
+            u.pass = pass;
+            bindings[kRigExecGpuDeltaMushEntering] =
+                Bind(*entering, pointBytes);
+            bindings[kRigExecGpuDeltaMushSource] = Bind(*source, pointBytes);
+            bindings[kRigExecGpuDeltaMushTarget] = Bind(target, pointBytes);
+            commands.Dispatch(mush, bindings, kRigExecGpuDeltaMushBindingCount,
+                              &u, sizeof u, uint32_t(M.tables.pointCount));
+            source = &target;
+        };
+        const auto other = [&]() -> const Storage & {
+            return source == &b.smoothA ? b.smoothB : b.smoothA;
+        };
+        if (maps) {
+            std::memcpy(u.map, maps, sizeof u.map);
+            run(kRigExecGpuDeltaMushCarry, b.carried);
+            entering = &b.carried;
+        }
+        for (const int32_t pass : M.passes)
+            run(pass, other());
+        if (maps) {
+            std::memcpy(u.map, maps + 12, sizeof u.map);
+            entering = &b.out;
+            run(kRigExecGpuDeltaMushCarryBack, other());
+        }
+        return *source;
+    }
+
     bool RunOnWorker(std::vector<RigExecGpuDeformJob> *jobs)
     {
         commands.Clear();
@@ -271,6 +341,9 @@ struct RigExecGpuDeviceRunner::Impl {
             job.ok = false;
             const RigExecGpuDeformFrame *f = job.frame;
             if (!f || !f->layout || !job.base || !job.out)
+                continue;
+            const bool mushes = RigExecGpuDeformMushApplies(*f);
+            if (mushes && !mush.IsValid())
                 continue;
             ChainBuffers &b = chains[job.chain];
             if (!PrepareChain(job, &b))
@@ -293,8 +366,10 @@ struct RigExecGpuDeviceRunner::Impl {
             u.opCount = int32_t(L.OpCount());
             commands.Dispatch(deform, bindings, kRigExecGpuDeformBindingCount,
                               &u, sizeof u, L.pointCount);
+            const Storage &result =
+                mushes ? DispatchMush(*f, b, pointBytes) : b.out;
             if (pointBytes)
-                commands.Download(b.out.buffer, 0, job.out, pointBytes);
+                commands.Download(result.buffer, 0, job.out, pointBytes);
             commands.Download(b.status.buffer, 0, &statuses[j],
                               sizeof(int32_t));
             used[j] = &b;
@@ -649,6 +724,14 @@ bool
 RigExecGpuDeviceRunner::HasSolve() const
 {
     return _impl->xpbd.IsValid();
+}
+
+bool
+RigExecGpuDeviceRunner::HasMush(std::string *why) const
+{
+    if (!_impl->mush.IsValid() && why)
+        *why = _impl->mushError;
+    return _impl->mush.IsValid();
 }
 
 size_t

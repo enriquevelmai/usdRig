@@ -1406,7 +1406,9 @@ RigExecBakeComputedCapture::RigExecBakeComputedCapture(
                                     &s.upperScale,
                                     &s.lowerScale,
                                     &s.softDistance,
-                                    &s.limbTwist};
+                                    &s.limbTwist,
+                                    &s.springBias,
+                                    &s.springMaxReach};
             static_assert(
                 std::size(fields) == RigExecWireSolverFixedFieldCount,
                 "solver fixed fields: format.h, serialize.cpp, store.h");

@@ -344,6 +344,13 @@ TestFilledPayloads()
         p.settings.edges = {0, 1, 1, 2};
         p.settings.onlySmooth = true;
         CheckRoundTrip(Op(DeltaMush()), &p);
+        p.settings.frameTransport = RigExecDeltaMushFrameTransport::Triangle;
+        CheckRoundTrip(Op(DeltaMush()), &p);
+        p.settings.inwardConstraint = 0.75f;
+        p.settings.outwardConstraint = 0.25f;
+        CheckRoundTrip(Op(DeltaMush()), &p);
+        p.settings.leftHanded = true;
+        CheckRoundTrip(Op(DeltaMush()), &p);
     }
     {
         NormalsPayload p;
@@ -818,8 +825,8 @@ TestDeformSavedBytes()
     {
         DeltaMushPayload p;
         CheckSaved(DeltaMush(), &p,
-                   "010000000a0000000000003f01000000000000803f00000000000000"
-                   "00000000000000000000000000000000000000");
+                   "030000000a0000000000003f01000000000000803f00000000000000"
+                   "00000000000000000000000000000000000000000000000000000000");
         p.iterations = 4;
         p.step = 0.25;
         p.pinBorders = false;
@@ -829,9 +836,16 @@ TestDeformSavedBytes()
         p.settings.edges = {0, 1, 1, 2};
         p.settings.onlySmooth = true;
         CheckSaved(DeltaMush(), &p,
-                   "01000000040000000000803e00000000000000803f02000000010000"
+                   "03000000040000000000803e00000000000000803f02000000010000"
                    "000300000000000000000000000000803f0000003f04000000000000"
-                   "00000000000100000001000000020000000100");
+                   "00000000000100000001000000020000000100000000000000000000");
+        p.settings.inwardConstraint = 0.5f;
+        p.settings.outwardConstraint = 1.0f;
+        p.settings.leftHanded = true;
+        CheckSaved(DeltaMush(), &p,
+                   "03000000040000000000803e00000000000000803f02000000010000"
+                   "000300000000000000000000000000803f0000003f04000000000000"
+                   "000000000001000000010000000200000001000000003f0000803f01");
     }
     {
         LatticePayload p;

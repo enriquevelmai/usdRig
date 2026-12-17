@@ -3520,13 +3520,27 @@ _BinaryForEachRead(const _BinaryFile &file,
             one(interp.mask);
         }
         for (const auto &s : pose.solvers) {
-            for (const auto *read :
-                 {&s.bend, &s.upperOffset, &s.lowerOffset, &s.stretch,
-                  &s.softness, &s.blendWeight, &s.preserveVolume,
-                  &s.midFollowWeight, &s.roll, &s.twist, &s.minLengthRatio,
-                  &s.twistTurns, &s.ribbonSampleCount, &s.ikSpace, &s.pin,
-                  &s.upperScale, &s.lowerScale, &s.softDistance,
-                  &s.limbTwist}) {
+            for (const auto *read : {&s.bend,
+                                     &s.upperOffset,
+                                     &s.lowerOffset,
+                                     &s.stretch,
+                                     &s.softness,
+                                     &s.blendWeight,
+                                     &s.preserveVolume,
+                                     &s.midFollowWeight,
+                                     &s.roll,
+                                     &s.twist,
+                                     &s.minLengthRatio,
+                                     &s.twistTurns,
+                                     &s.ribbonSampleCount,
+                                     &s.ikSpace,
+                                     &s.pin,
+                                     &s.upperScale,
+                                     &s.lowerScale,
+                                     &s.softDistance,
+                                     &s.limbTwist,
+                                     &s.springBias,
+                                     &s.springMaxReach}) {
                 one(*read);
             }
             if (s.skeleton2d) {

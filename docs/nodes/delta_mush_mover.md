@@ -35,23 +35,53 @@ A point whose result is not finite, or whose transport frame is degenerate,
 keeps its incoming position while the rest of the mesh deforms. Invalid rest
 data, a displacement out of range or an invalid `computationToTarget` passes
 the whole mesh through. With fixed topology, `edges` and `iterations`, each
-vertex group runs on its own and reads only the groups its smoothing reaches.
+vertex group runs on its own and reads only the groups its smoothing reaches;
+a constrained mush runs whole.
 
 The defaults are rest-weighted smoothing (`smoothing = rest`) and
 vertex-frame transport (`frameTransport = vertex`). Choose `smoothing = simple` or `lengthWeighted` with
 `frameTransport = corner` for deformation-dependent smoothing and corner-frame
-detail restoration.
+detail restoration. `frameTransport = triangle` keeps the vertex frame but sums
+its normal over the triangle at each face corner, which in a quad leaves out
+the opposite vertex, and takes its edge from the vertex's first corner in
+face order: the same mesh with its faces listed in another order restores
+its detail on other tangents, so a mesh matched against another application
+keeps the face order it was exported with.
 `smoothWeights` participates inside every smoothing iteration, separate from
 the final envelope. Explicit `edges` preserve loose edges, `onlySmooth`
 disables detail restoration, and `displacement` scales restored detail.
 `restPoints` stores the actual reference or saved bind coordinates.
 
+`inwardConstraint` and `outwardConstraint` keep the contour while smoothing.
+Every iteration takes each vertex's normal on the points it reads, the
+triangle transport's normal under any `frameTransport`, and the step loses
+that share of its component along it: `inwardConstraint` of a step below the
+surface, `outwardConstraint` of one above it, so at 1 a vertex does not sink
+or rise at all. Below and above follow the mesh's `orientation`. The
+reference is smoothed under the same constraints; the detail is restored
+unconstrained. Nonzero values need a uniform average, `smoothing = simple`
+or `rest` with `distanceWeight = 0`: `lengthWeighted` steps are not held, and
+a `distanceWeight` is unverified, so under either the mover fails.
+
+Other delta mush deformers scale their smoothing step by 0.9. To match one,
+author `smoothing = rest` with `frameTransport = triangle`, and `inputs:step`
+at 0.9 times its step: 0.5 there is `inputs:step = 0.45`. Inward and outward
+constraints carry over as they are.
+
 `computationToTarget`, optionally followed by the `rigExec:frame` provider,
 keeps smoothing in the original object's coordinate space under nonuniform
 scale. Saved rest points stay in that computation space.
 
-`.rigexec` exports carry these settings from format revision 21. A revision
-20 file has none of them and plays the default smoothing and transport.
+`.rigexec` exports carry these settings and the mesh's handedness.
+
+With `RIGEXEC_GPU_DEFORM=readback`, a mush that ends a chain of skins,
+layered skins, blend shapes and soft modifications runs on the GPU device
+after them, as float smoothing passes and one pass that restores the detail
+(`docs/specs/gpu-device.md`). With `shader` the same chain runs there too
+and its points are read back, since Storm draws one pass per point.
+Animating `displacement` or the mover's envelope weight rebuilds nothing
+there. A mush with `frameTransport = corner`, constraints under
+`frameTransport = vertex` or more than 1000 iterations stays on the CPU.
 
 ## Wiring
 
@@ -139,9 +169,9 @@ Rest uses fixed reference edge weights, each edge's reference length to the powe
 
 *Type:* `uniform token`. *Default:* `"vertex"`.
 
-Valid values: `vertex`, `corner`.
+Valid values: `vertex`, `corner`, `triangle`.
 
-Vertex uses an averaged surface normal and reference edge. Corner transports detail in each directed face-corner frame and combines posed corner-angle weights. Degenerate corners contribute zero weight.
+Vertex uses an averaged surface normal and reference edge. Corner transports detail in each directed face-corner frame and combines posed corner-angle weights. Degenerate corners contribute zero weight. Triangle is a vertex frame whose normal sums the triangle at each face corner and whose edge is the first corner's; a quad corner under half the area of a triangle on its diagonal, on the reference points, uses that triangle.
 
 #### `inputs:smoothWeights`
 
@@ -160,6 +190,18 @@ Optional flattened unique undirected edge pairs, including all polygon edges and
 *Type:* `bool`. *Default:* `false`.
 
 Return the smoothed incoming shape without restoring detail.
+
+#### `inputs:inwardConstraint`
+
+*Type:* `float`. *Default:* `0`.
+
+The share, in [0,1], every smoothing step loses of its motion below the surface, along the vertex normal of the iteration it reads, in both reference and incoming iterations. That normal sums the triangle at each face corner, as the triangle frame transport's does, under any frameTransport. Nonzero needs simple smoothing or rest smoothing with no distanceWeight.
+
+#### `inputs:outwardConstraint`
+
+*Type:* `float`. *Default:* `0`.
+
+The share, in [0,1], every smoothing step loses of its motion above the surface; otherwise as inwardConstraint.
 
 #### `inputs:computationToTarget`
 

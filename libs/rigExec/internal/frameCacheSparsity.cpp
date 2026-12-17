@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <map>
 #include <tuple>
+#include <utility>
 
 namespace rigExec {
 
@@ -51,6 +52,62 @@ size_t
 RigExecRetainedFrameState::RetainedBytes() const
 {
     return RigExecRetainedSourcesBytes(*this);
+}
+
+RigExecRetainedCost
+RigExecRetainedFrameState::RetainedCost() const
+{
+    RigExecRetainedCost cost(RetainedBytes());
+    if (const RigExecFrozenStaticSamples *table = inputs.staticSamples.get()) {
+        const size_t bytes =
+            sizeof(*table) +
+            table->samples.size() * sizeof(RigExecSampledInput) +
+            table->level1.size() * sizeof(uint64_t) + table->digestible.size();
+        cost.tables.push_back({{table, bytes}, &table->arrays});
+    }
+    if (const RigExecHeadLeafConstants *table =
+            inputs.headLeafConstants.get()) {
+        const size_t bytes =
+            sizeof(*table) +
+            table->keys.size() * (sizeof(SdfPath) + sizeof(VtValue) +
+                                  sizeof(uint64_t) + 2 * sizeof(char));
+        cost.tables.push_back({{table, bytes}, &table->arrays});
+    }
+    if (const RigExecFrameDigestOrder *order = inputs.digestOrder.get()) {
+        cost.tables.push_back(
+            {{order, RigExecFrameDigestOrderBytes(*order)}, nullptr});
+    }
+    if (const std::vector<int32_t> *entries = inputs.staticEntries.get()) {
+        cost.tables.push_back(
+            {{entries, sizeof(*entries) + entries->size() * sizeof(int32_t)},
+             nullptr});
+    }
+    // Buffers the frames usually share with each other and not through a
+    // table: the sparse layouts, the external inputs' arrays and the windowed
+    // operations' packets, each of which rides the window of several frames.
+    std::vector<RigExecSharedBytes> buffers;
+    for (const auto *rows : {&inputs.layoutLeaves, &inputs.revisionLeaves}) {
+        for (const std::vector<VtValue> &row : *rows) {
+            for (const VtValue &value : row) {
+                RigExecNoteSharedArray(value, &buffers);
+            }
+        }
+    }
+    for (const RigExecWindowRing &ring : inputs.windowRings) {
+        for (const RigExecWindowPacketPtr &packet : ring) {
+            if (packet) {
+                buffers.push_back(
+                    {packet.get(),
+                     sizeof(*packet) +
+                         packet->scalars.size() * sizeof(RigExecReal) +
+                         packet->points.size() * sizeof(float)});
+            }
+        }
+    }
+    for (const RigExecSharedBytes &buffer : buffers) {
+        cost.tables.push_back({buffer, nullptr});
+    }
+    return cost;
 }
 
 namespace {
@@ -98,33 +155,85 @@ _ArrayBytes(const VtValue &value)
     return sizeof(VtValue);
 }
 
+template <class Array>
+bool
+_NoteArray(const VtValue &value, std::vector<RigExecSharedBytes> *arrays)
+{
+    if (!value.IsHolding<Array>()) {
+        return false;
+    }
+    const Array &array = value.UncheckedGet<Array>();
+    if (!array.empty()) {
+        arrays->push_back(
+            {array.cdata(), array.size() * sizeof(typename Array::value_type)});
+    }
+    return true;
+}
+
+// Whether \p sample is the entry of \p inputs' static table it is marked as.
+bool
+_CopiesStaticEntry(const RigExecFrameInputs &inputs,
+                   const RigExecSampledInput &sample)
+{
+    const RigExecFrozenStaticSamples *table = inputs.staticSamples.get();
+    return table && sample.staticSample >= 0 &&
+           size_t(sample.staticSample) < table->samples.size() &&
+           table->samples[size_t(sample.staticSample)].path == sample.path;
+}
+
+// Every sample \p state was captured with, in the vector's order.
+template <class Visit>
+void
+_ForEachRetainedSample(const RigExecRetainedFrameState &state, Visit &&visit)
+{
+    const RigExecFrameInputs &inputs = state.inputs;
+    if (!state.sharesStatics) {
+        for (const RigExecSampledInput &sample : inputs.values) {
+            visit(sample);
+        }
+        return;
+    }
+    size_t own = 0;
+    for (const int32_t entry : *inputs.staticEntries) {
+        visit(entry >= 0 ? inputs.staticSamples->samples[size_t(entry)]
+                         : inputs.values[own++]);
+    }
+}
+
 } // namespace
+
+void
+RigExecNoteSharedArray(const VtValue &value,
+                       std::vector<RigExecSharedBytes> *arrays)
+{
+    if (!value.IsArrayValued()) {
+        return;
+    }
+    (void)(_NoteArray<VtVec3fArray>(value, arrays) ||
+           _NoteArray<VtFloatArray>(value, arrays) ||
+           _NoteArray<VtIntArray>(value, arrays) ||
+           _NoteArray<VtVec3dArray>(value, arrays) ||
+           _NoteArray<VtVec2fArray>(value, arrays) ||
+           _NoteArray<VtVec4fArray>(value, arrays) ||
+           _NoteArray<VtDoubleArray>(value, arrays) ||
+           _NoteArray<VtBoolArray>(value, arrays) ||
+           _NoteArray<VtStringArray>(value, arrays));
+}
 
 size_t
 RigExecRetainedSourcesBytes(const RigExecRetainedFrameState &state)
 {
-    // The constant head leaves and the static samples (staticSamples) are
-    // tables every frame sampled under one program state shares, so no
-    // frame counts them; a retained frame keeps its state's tables alive.
+    // The constant head leaves, the static samples (staticSamples), the
+    // digest order and the list of the static entries are tables every frame
+    // sampled under one program state shares, so no frame counts them: the
+    // cache charges each once (RetainedCost).
     size_t total = sizeof(RigExecRetainedFrameState);
-    // A vector that still repeats its recorded digest order counts the
-    // order's path text total, recorded once: the same sum per sample.
-    const RigExecFrameDigestOrder *order = state.inputs.digestOrder.get();
-    const bool ordered =
-        RigExecFrameDigestOrderMatches(order, state.inputs.values);
-    if (ordered) {
-        total += RigExecFrameDigestOrderPathTextBytes(order);
-    }
-    const RigExecFrozenStaticSamples *table = state.inputs.staticSamples.get();
     for (const RigExecSampledInput &sampled : state.inputs.values) {
-        total += ordered ? sizeof(bool)
-                         : sampled.path.GetString().size() + sizeof(bool);
+        // The frame's own part of a sample is its entry: a path's text is
+        // kept once by Sdf, however many frames name it.
+        total += sizeof(RigExecSampledInput);
         // A copy of a static table entry shares the table's payload.
-        const bool fromTable =
-            table && sampled.staticSample >= 0 &&
-            size_t(sampled.staticSample) < table->samples.size() &&
-            table->samples[size_t(sampled.staticSample)].path == sampled.path;
-        if (sampled.hasValue && !fromTable) {
+        if (sampled.hasValue && !_CopiesStaticEntry(state.inputs, sampled)) {
             total += _ArrayBytes(sampled.value);
         }
     }
@@ -137,6 +246,22 @@ RigExecRetainedSourcesBytes(const RigExecRetainedFrameState &state)
     for (const RigExecUpstreamValue &value : state.inputs.upstream) {
         total += value.path.GetString().size() + _ArrayBytes(value.value);
     }
+    // The leaves' and the rings' entries; their buffers are RetainedCost's.
+    const auto rowBytes = [&total](const auto &rows) {
+        for (const auto &row : rows) {
+            total += sizeof(row) + row.size() * sizeof(row[0]);
+        }
+    };
+    rowBytes(state.inputs.layoutLeaves);
+    rowBytes(state.inputs.layoutSourcePaths);
+    rowBytes(state.inputs.revisionLeaves);
+    rowBytes(state.inputs.windowRings);
+    const RigExecStageFrameSeeds &seeds = state.inputs.stageSeeds;
+    for (const auto *frames : {&seeds.xformBase, &seeds.nativeBase,
+                               &seeds.deltaBase, &seeds.intervening}) {
+        total += frames->size() * sizeof(GfMatrix4d);
+    }
+    total += seeds.nativeOk.size() + seeds.deltaOk.size();
     return total;
 }
 
@@ -176,9 +301,9 @@ RigExecChangedControls(
 {
     // First sample per path wins on both sides, matching FrameInputs::Find.
     std::map<SdfPath, const RigExecSampledInput *> before, after;
-    for (const RigExecSampledInput &sampled : cached.inputs.values) {
+    _ForEachRetainedSample(cached, [&](const RigExecSampledInput &sampled) {
         before.emplace(sampled.path, &sampled);
-    }
+    });
     for (const RigExecSampledInput &sampled : requested.values) {
         after.emplace(sampled.path, &sampled);
     }
@@ -332,12 +457,13 @@ RigExecCanReuseRetainedPose(const RigExecOutputAffectedIndex &index,
                             const RigExecFrameInputs &requested,
                             const std::vector<RigExecValueOverride> &overrides)
 {
-    // The external inputs the control digest folds have no control id the
-    // index routes, so any difference among them misses, like upstream.
+    // The external inputs and the stage frames the control digest folds have
+    // no control id the index routes, so any difference among them misses.
     if (index.Empty() || index.CompiledRigSignature() != requestCompiledRig ||
         cached.compiledRigSignature != requestCompiledRig ||
         cached.clusterCount != index.ClusterCount() ||
         !RigExecSameUpstream(cached.inputs.upstream, requested.upstream) ||
+        cached.inputs.stageSeeds != requested.stageSeeds ||
         !_SameVaryingRevisionLeaves(cached.inputs, requested)) {
         return false;
     }
@@ -408,13 +534,50 @@ RigExecFullEvalProvenance(const RigExecBakedProgramImpl &program,
 }
 
 RigExecRetainedFrameState
-RigExecCaptureRetainedState(const RigExecFrameInputs &inputs,
+RigExecCaptureRetainedState(RigExecFrameInputs inputs,
                             const std::vector<RigExecValueOverride> &overrides,
                             uint64_t compiledRigSignature, size_t clusterCount,
                             uint64_t constantDigest)
 {
     RigExecRetainedFrameState state;
-    state.inputs = inputs;
+    state.inputs = std::move(inputs);
+    std::vector<RigExecSampledInput> &values = state.inputs.values;
+    const std::vector<int32_t> *entries = state.inputs.staticEntries.get();
+    bool shares = entries && entries->size() == values.size();
+    size_t own = 0;
+    for (size_t i = 0; shares && i < values.size(); ++i) {
+        const bool copy = _CopiesStaticEntry(state.inputs, values[i]);
+        shares =
+            copy ? (*entries)[i] == values[i].staticSample : (*entries)[i] < 0;
+        own += copy ? 0 : 1;
+    }
+    if (shares) {
+        std::vector<RigExecSampledInput> kept;
+        kept.reserve(own);
+        for (size_t i = 0; i < values.size(); ++i) {
+            if ((*entries)[i] < 0) {
+                kept.push_back(std::move(values[i]));
+            }
+        }
+        values = std::move(kept);
+        state.sharesStatics = true;
+    }
+    // What only the worker reads: reuse compares the samples, the layouts,
+    // the rings, the stage frames and the external inputs the digest folds.
+    state.inputs.derivedLeaves = {};
+    state.inputs.overrides = {};
+    state.inputs.overridePaths = {};
+    std::vector<std::vector<VtValue>> compared;
+    for (const auto &[row, key] : state.inputs.varyingRevisionLeaves) {
+        std::vector<std::vector<VtValue>> &rows = state.inputs.revisionLeaves;
+        if (row >= rows.size() || key >= rows[row].size()) {
+            continue;
+        }
+        compared.resize(std::max(compared.size(), size_t(row) + 1));
+        compared[row].resize(std::max(compared[row].size(), size_t(key) + 1));
+        compared[row][key] = std::move(rows[row][key]);
+    }
+    state.inputs.revisionLeaves = std::move(compared);
     state.overrides = overrides;
     state.compiledRigSignature = compiledRigSignature;
     state.clusterCount = clusterCount;
@@ -488,6 +651,14 @@ RigExecNoteCaptureIndex(RigExecFrameCache &cache, RigExecTaskListCache &memo,
     }
     RigExecInvalidateCompiledRig(cache, memo, compiledRigSignature);
     return true;
+}
+
+size_t
+RigExecFrameCacheByteCapRequested()
+{
+    const int mebibytes = TfGetenvInt("RIGEXEC_FRAME_CACHE_MB", 0);
+    return mebibytes > 0 ? size_t(mebibytes) * 1024 * 1024
+                         : kRigExecFrameCacheDefaultByteCap;
 }
 
 bool

@@ -31,6 +31,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -40,6 +41,16 @@ namespace {
 
 const TfToken &_tRigRootType = SchemaType::RigExecRoot;
 
+// A machine with threads to spare gives warming the most workers a pool runs.
+int
+_WarmingWorkerCount()
+{
+    constexpr unsigned kManyThreads = 16;
+    return std::thread::hardware_concurrency() >= kManyThreads
+               ? kRigExecBackgroundSchedulerMaxWorkers
+               : kRigExecBackgroundSchedulerDefaultWorkers;
+}
+
 // The warming pool a context owns while it has an active rig. The hook holds
 // the index shared: transitions record into shared state past whatever the
 // sessions do next, and a shutdown purge during destruction still lands (the
@@ -47,7 +58,8 @@ const TfToken &_tRigRootType = SchemaType::RigExecRoot;
 std::shared_ptr<RigExecBackgroundScheduler>
 _MakeScheduler(const std::shared_ptr<RigExecWarmFrameIndex> &warmIndex)
 {
-    auto scheduler = std::make_shared<RigExecBackgroundScheduler>();
+    auto scheduler =
+        std::make_shared<RigExecBackgroundScheduler>(_WarmingWorkerCount());
     std::shared_ptr<RigExecWarmFrameIndex> index = warmIndex;
     scheduler->SetTransitionHook(
         [index](const RigExecWarmTransition &transition) {

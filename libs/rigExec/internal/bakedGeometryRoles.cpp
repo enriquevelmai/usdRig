@@ -1,5 +1,6 @@
 #include "rigExecSchema/schemaNames.h"
 #include "rigExecScene/geometryProgram.h"
+#include "rigExecScene/layeredSkinInputs.h"
 #include "rigExecMath/blendLayoutKernel.h"
 #include "rigExecMath/blendRangeKernel.h"
 #include "rigExec/internal/weightField.h"
@@ -693,7 +694,23 @@ ClassifyRevision(const RoleReads &reads,
                 return false;
             }
         }
-        for (const int k : keys) {
+        // inputs:inwardConstraint and inputs:outwardConstraint, pinned at
+        // zero: a constrained mush reads every point from each group
+        // (RigExecDeltaMushGroupReads), so it runs whole.
+        const std::array<int, 2> constraints = {leaves.decl.scalarBegin + 5,
+                                                leaves.decl.scalarBegin + 6};
+        for (const int k : constraints) {
+            if (size_t(k) >= leaves.hops.size() || !reads.Usable(leaves, k) ||
+                reads.Reaches(leaves.hops[size_t(k)])) {
+                return false;
+            }
+            const VtValue held = reads.Value(leaves, k);
+            if (held.IsHolding<float>() && held.UncheckedGet<float>() != 0) {
+                return false;
+            }
+        }
+        for (const int k : {keys[0], keys[1], keys[2], keys[3], constraints[0],
+                            constraints[1]}) {
             if (k < 0) {
                 continue;
             }
@@ -1159,6 +1176,40 @@ KeyBlendChannels(const RoleReads &reads,
     }
 }
 
+/// Whether opExternal \p revision is a layered skin the device program
+/// skins as one entry: from the points entering it or the chain's base,
+/// carried by no transform. Its element size, method and useBaseInput are
+/// the inputs its binder pins.
+void
+ClassifyLayeredSkin(RigExecBakedProgramImpl::GeomRevision *revision)
+{
+    using namespace layeredSkinInputs;
+    revision->opLayeredSkin = false;
+    const std::vector<VtValue> &pinned = revision->opExternalPinnable;
+    if (revision->binding.externalSchema.GetString() !=
+            SchemaTypeName::RigExecLayeredSkinMover ||
+        pinned.size() != kInputCount ||
+        !pinned[kElementSize].IsHolding<int>() ||
+        !pinned[kUseBaseInput].IsHolding<bool>() ||
+        !pinned[kTransformInput].IsHolding<bool>())
+        return;
+    const VtValue &method = pinned[kSkinningMethod];
+    const std::string name =
+        method.IsHolding<TfToken>() ? method.UncheckedGet<TfToken>().GetString()
+        : method.IsHolding<std::string>() ? method.UncheckedGet<std::string>()
+                                          : std::string();
+    const bool dualQuat = name == SchemaValueText::dualQuaternion;
+    if ((!dualQuat && name != SchemaValueText::classicLinear) ||
+        pinned[kTransformInput].UncheckedGet<bool>())
+        return;
+    revision->opLayeredSkin = true;
+    revision->opLayeredSkinElementSize =
+        pinned[kElementSize].UncheckedGet<int>();
+    revision->opLayeredSkinDualQuat = dualQuat;
+    revision->opLayeredSkinFromBase =
+        pinned[kUseBaseInput].UncheckedGet<bool>();
+}
+
 void
 AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
                  RigExecBakedProgramImpl::GeomChain *chain, size_t points)
@@ -1192,6 +1243,7 @@ AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
         revision.opSurfaceTriangles = VtIntArray();
         revision.opWhole = false;
         revision.opExternal = false;
+        revision.opLayeredSkin = false;
         revision.opExternalPinnable.clear();
         revision.opExternalSampled.clear();
         revision.blendChunked = false;
@@ -1246,9 +1298,12 @@ AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
             }
         }
         if (mush && revision.leaves.decl.scalarBegin >= 0) {
-            rebuildOn(revision.leaves.decl
-                          .keys[size_t(revision.leaves.decl.scalarBegin)]
-                          .path);
+            for (const int scalar : {0, 5, 6}) {
+                rebuildOn(
+                    revision.leaves.decl
+                        .keys[size_t(revision.leaves.decl.scalarBegin + scalar)]
+                        .path);
+            }
         }
         if (!ClassifyRevision(reads, &revision, &pinned[r])) {
             revision.pins.clear();
@@ -1336,6 +1391,7 @@ AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
                     !reads.Reaches(leaves.hops[size_t(k)]))
                     revision.opExternalPinnable[i] = reads.Value(leaves, k);
             }
+            ClassifyLayeredSkin(&revision);
         }
         std::vector<char> written;
         if (split && !revision.opExternal &&
@@ -1356,6 +1412,23 @@ AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
                            revision.leaves.decl.Role(Role::TopologyIndices));
         }
         revision.opMush = revision.op == RigExecRevisionOp::DeltaMush;
+        revision.opMushCornerFrames = false;
+        if (revision.opMush) {
+            using Role = RigExecRevisionLeafRole;
+            const RigExecBakedPathLeaves &leaves = revision.leaves;
+            const int transport = leaves.decl.Role(Role::MushFrameTransport);
+            const int onlySmooth = leaves.decl.Role(Role::OnlySmooth);
+            RigExecDeltaMushFrameTransport frames =
+                RigExecDeltaMushFrameTransport::Vertex;
+            if (transport >= 0)
+                RigExecParseDeltaMushFrameTransport(
+                    reads.Token(leaves, transport).GetString(), &frames);
+            const VtValue smooths =
+                onlySmooth >= 0 ? reads.Value(leaves, onlySmooth) : VtValue();
+            revision.opMushCornerFrames =
+                frames == RigExecDeltaMushFrameTransport::Corner &&
+                !(smooths.IsHolding<bool>() && smooths.UncheckedGet<bool>());
+        }
         if (revision.opMush && !revision.opWhole) {
             using Role = RigExecRevisionLeafRole;
             const RigExecBakedPathLeaves &leaves = revision.leaves;

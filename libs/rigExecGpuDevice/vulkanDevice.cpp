@@ -1079,8 +1079,13 @@ private:
             pending = true;
         }
         uint64_t staging = 0;
-        VkDescriptorSet set = VK_NULL_HANDLE;
-        const RigExecGpuCommandList::Command *previous = nullptr;
+        // The sets the last dispatches wrote, and the dispatch each was
+        // written for: passes that swap two buffers come back to a set of
+        // two dispatches before, so a run of them writes three in all.
+        constexpr size_t kRecentSets = 4;
+        VkDescriptorSet sets[kRecentSets] = {};
+        const RigExecGpuCommandList::Command *wrote[kRecentSets] = {};
+        size_t written = 0;
         for (const RigExecGpuCommandList::Command &c : list.Commands()) {
             if (c.kind != Kind::Dispatch && !c.bytes)
                 continue;
@@ -1113,14 +1118,20 @@ private:
             const Kernel &kernel = _kernels[c.kernel.index];
             const RigExecGpuBinding *bindings =
                 list.Bindings().data() + c.firstBinding;
-            if (!previous || !SameBindings(list, *previous, c)) {
-                if (!WriteSet(kernel, bindings, c.bindingCount, s, &set,
-                              error)) {
+            size_t recent = 0;
+            while (recent < kRecentSets &&
+                   !(wrote[recent] && SameBindings(list, *wrote[recent], c)))
+                ++recent;
+            if (recent == kRecentSets) {
+                recent = written++ % kRecentSets;
+                wrote[recent] = &c;
+                if (!WriteSet(kernel, bindings, c.bindingCount, s,
+                              &sets[recent], error)) {
                     _api.vkEndCommandBuffer(cb);
                     return false;
                 }
             }
-            previous = &c;
+            const VkDescriptorSet set = sets[recent];
             for (uint32_t i = 0; i < c.bindingCount; ++i)
                 Touch(bindings[i].buffer);
             _api.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE,

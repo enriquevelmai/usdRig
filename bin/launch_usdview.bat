@@ -11,8 +11,16 @@ rem   with - is passed to usdview untouched, except
 rem   --deform cpu^|gpu^|shader, which picks how deformers run: on the CPU
 rem   (the default), on the GPU with the points read back, or in Storm's
 rem   own compute shaders. Sets RIGEXEC_GPU_DEFORM.
+rem   --no-build, anywhere, opens the tree as it was last built: no toolchain
+rem   set up and no build, only a warning when a source is newer.
+rem   own compute shaders. Sets RIGEXEC_GPU_DEFORM. And --cache-mb N, the
+rem   memory each rig's frame cache may hold, in MiB (1280 when not given).
+rem   Sets RIGEXEC_FRAME_CACHE_MB.
 setlocal EnableDelayedExpansion
-call "%~dp0_vcvars.bat"
+set "NO_BUILD="
+set ARGS=%*
+if defined ARGS if not "!ARGS:--no-build=!"=="!ARGS!" set "NO_BUILD=1"
+if not defined NO_BUILD call "%~dp0_vcvars.bat"
 call "%~dp0_env.bat"
 call "%~dp0_require_python.bat"
 if errorlevel 1 exit /b 1
@@ -50,7 +58,9 @@ if not exist "%USDVIEW%" (
 
 rem Build if the tree is already configured; a no-op when up to date. Silent
 rem unless it fails, because these scripts are run to see their own output.
-if exist "%_RIGEXEC_BUILD%\CMakeCache.txt" (
+if defined NO_BUILD (
+    "%PY%" "%~dp0_stale_build.py" "%RIG%" "%_RIGEXEC_BUILD%"
+) else if exist "%_RIGEXEC_BUILD%\CMakeCache.txt" (
     cmake --build "%_RIGEXEC_BUILD%" >nul 2>&1
     if errorlevel 1 (
         >&2 echo ERROR: build failed; run bin\build_rigexec.bat to see why.
@@ -76,6 +86,7 @@ if exist "%_RIGEXEC_BUILD%\python\UsdNoodles\plugInfo.json" (
 )
 
 rem A leading non-flag argument is the stage; otherwise open a blank one.
+if /i "%~1"=="--no-build" shift
 set "ARG=%~1"
 if defined ARG if not "!ARG:~0,1!"=="-" goto :stage_arg
 
@@ -100,6 +111,7 @@ rem left over is handed to usdview untouched.
 :renderer
 set "RENDERER="
 set "FLAGS="
+if /i "%~1"=="--no-build" shift
 set "ARG=%~1"
 if not defined ARG goto :run
 if "!ARG:~0,1!"=="-" goto :collect
@@ -108,8 +120,22 @@ shift
 
 :collect
 if "%~1"=="" goto :run
+if /i "%~1"=="--no-build" (
+    shift
+    goto :collect
+)
 if /i "%~1"=="--deform" (
     if /i "%~2"=="cpu" (set "RIGEXEC_GPU_DEFORM=") else set "RIGEXEC_GPU_DEFORM=%~2"
+    shift
+    shift
+    goto :collect
+)
+if /i "%~1"=="--cache-mb" (
+    if "%~2"=="" (
+        echo ERROR: --cache-mb needs the number of MB.
+        exit /b 1
+    )
+    set "RIGEXEC_FRAME_CACHE_MB=%~2"
     shift
     shift
     goto :collect

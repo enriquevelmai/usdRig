@@ -2846,8 +2846,8 @@ class GizmoController(QtCore.QObject):
         try:
             import ikfkMatch
             switches = set(h.switch for h in halves)
-            limbs = [l for l in self._MatchLimbs(stage)
-                     if l.switchPath in switches]
+            limbs = ikfkMatch.LimbsOnSwitches(
+                stage, self._MatchLimbs(stage), switches)
             if not limbs:
                 return False
             ikfkMatch.SwitchLimbs(stage, limbs, time, self._writeMode,

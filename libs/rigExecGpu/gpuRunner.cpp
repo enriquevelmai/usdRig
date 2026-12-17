@@ -77,6 +77,14 @@ RigExecGpuRunDeform(std::vector<RigExecGpuDeformJob> *jobs)
     return runner && runner->Run(jobs);
 }
 
+// With no device no job runs, a delta mush's or any other.
+bool
+RigExecGpuRunsDeltaMush(std::string *why)
+{
+    RigExecGpuDeviceRunner *runner = _Runner();
+    return !runner || runner->HasMush(why);
+}
+
 bool
 RigExecGpuRunSolve(std::vector<RigExecGpuSolveJob> *jobs)
 {
@@ -101,6 +109,7 @@ RigExecGpuRegisterDeformRunner()
         return;
     RigExecSetGpuDeviceReleaser(&RigExecGpuReleaseKey);
     RigExecSetGpuDeformRunner(&RigExecGpuRunDeform);
+    RigExecSetGpuDeformMushProbe(&RigExecGpuRunsDeltaMush);
 }
 
 void

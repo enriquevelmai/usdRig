@@ -153,6 +153,21 @@ def ReadsScaleAvars(prim):
     return not prim.IsA(SchemaType("RigExecVolumeWeight"))
 
 
+def ProxySource(attr):
+    """
+    The avar a PROXY avar stands for, or None when `attr` is not one.
+
+    The rule is the engine's, rigexec.proxy_source (docs/concepts/
+    proxy-avars.md): an edit, a key or a reset of a proxy belongs on that
+    attribute, and nothing is authored on the proxy itself. Imported here
+    because the package loads the native evaluator.
+    """
+    if not attr or not attr.HasAuthoredConnections():
+        return None
+    import rigexec
+    return rigexec.proxy_source(attr)
+
+
 class _EvalContext(object):
     """
     Everything ONE top-level ComputeRigFrames call reads, read once.

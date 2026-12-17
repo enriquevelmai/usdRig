@@ -11,6 +11,7 @@ libs/rigExecPlayback/backgroundScheduler.h | lock | _lock = std::unique_lock<std
 libs/rigExecPlayback/backgroundScheduler.h | lock | std::unique_lock<std::mutex> _lock;
 
 libs/rigExec/api/frameCache.h | lock | mutable std::mutex mutex;
+libs/rigExec/api/frameCache.h | lock | mutable std::mutex _sharedMutex;
 libs/rigExec/api/frameCache.h | lock | mutable std::mutex _callbackMutex;
 
 libs/rigExec/api/profiler.h | lock | std::lock_guard<std::mutex> lock(_mutex);
@@ -103,6 +104,8 @@ libs/rigExec/internal/compileGolden.h | env | const char *unit = std::getenv("RI
 libs/rigExec/internal/frameCache.cpp | env | TfGetenvBool("RIGEXEC_VERIFY_FROZEN_STATIC", false);
 libs/rigExec/internal/frameCache.cpp | lock | std::lock_guard<std::mutex> lock(_callbackMutex);
 libs/rigExec/internal/frameCache.cpp | lock | std::lock_guard<std::mutex> lock(_callbackMutex);
+libs/rigExec/internal/frameCache.cpp | lock | std::lock_guard<std::mutex> lock(_sharedMutex);
+libs/rigExec/internal/frameCache.cpp | lock | std::lock_guard<std::mutex> lock(_sharedMutex);
 libs/rigExec/internal/frameCache.cpp | lock | std::lock_guard<std::mutex> lock(shard.mutex);
 libs/rigExec/internal/frameCache.cpp | lock | std::lock_guard<std::mutex> lock(shard.mutex);
 libs/rigExec/internal/frameCache.cpp | lock | std::lock_guard<std::mutex> lock(shard.mutex);
@@ -118,6 +121,7 @@ libs/rigExec/internal/frameCacheSparsity.cpp | lock | std::lock_guard<std::mutex
 libs/rigExec/internal/frameCacheSparsity.cpp | lock | std::lock_guard<std::mutex> lock(_mutex);
 libs/rigExec/internal/frameCacheSparsity.cpp | lock | std::lock_guard<std::mutex> lock(_mutex);
 libs/rigExec/internal/frameCacheSparsity.cpp | lock | std::lock_guard<std::mutex> lock(_mutex);
+libs/rigExec/internal/frameCacheSparsity.cpp | env | const int mebibytes = TfGetenvInt("RIGEXEC_FRAME_CACHE_MB", 0);
 libs/rigExec/internal/frameCacheSparsity.cpp | env | return TfGetenvBool("RIGEXEC_FRAME_CACHE_VERIFY", false);
 
 libs/rigExec/internal/frameCacheSparsity.h | lock | mutable std::mutex _mutex;

@@ -71,6 +71,7 @@ _PER_STAGE = {
     "SetTime": (_i, [_d]),
     "OnEditCommitted": (_i, []),
     "OnIdle": (_i, []),
+    "OnPlaybackAdvanced": (_i, []),
     "ServiceFrameDemand": (_i, []),
     "HasFrameDemand": (_i, []),
     "SetOnionSkin": (_i, [_i, _i, _i, _i, _f, _fp, _fp]),
@@ -302,6 +303,9 @@ class ImagingHandle(object):
 
     def OnIdle(self):
         return self._Entry("OnIdle")()
+
+    def OnPlaybackAdvanced(self):
+        return self._Entry("OnPlaybackAdvanced")()
 
     def ServiceFrameDemand(self):
         """Frames on demand: cached frames Hydra readers asked for become

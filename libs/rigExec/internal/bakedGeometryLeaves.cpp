@@ -297,6 +297,23 @@ RigExecBakedStoreRevisionEnabled(RigExecBakedProgramImpl &B, uint32_t id,
     return true;
 }
 
+void
+RigExecBakedPublishMeasuredWeight(RigExecBakedProgramImpl *program, uint32_t id,
+                                  const std::vector<float> &weights)
+{
+    RigExecBakedProgramImpl &B = *program;
+    const auto &[chain, r] = B.revisionIndex[id];
+    RigExecBakedProgramImpl::GeomRevision &revision =
+        B.chains[size_t(chain)].revisions[size_t(r)];
+    auto &field = B.weightFields[size_t(revision.weightField)];
+    field.values = weights;
+    field.count = weights.size();
+    field.ok = true;
+    field.error.clear();
+    if (BuildCurrentPhasePacket(B, &revision))
+        PublishRevisionWeights(B, &revision, weights.size(), true);
+}
+
 namespace {
 bool gPoisonReleasedGathers = false;
 } // namespace
@@ -888,6 +905,10 @@ RigExecBakedLookUpRevision(RigExecBakedProgramImpl &B, uint32_t index,
         return put(scalar(3, 0.0f));
     case Read::MushDisplacement:
         return put(scalar(4, 1.0f));
+    case Read::MushInwardConstraint:
+        return put(scalar(5, 0.0f));
+    case Read::MushOutwardConstraint:
+        return put(scalar(6, 0.0f));
     case Read::MushSmoothing: {
         RigExecDeltaMushSmoothing smoothing;
         return put(int32_t(RigExecParseDeltaMushSmoothing(

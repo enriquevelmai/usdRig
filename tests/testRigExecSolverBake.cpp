@@ -540,7 +540,8 @@ MakeGuideOnlyBlendRig()
     return stage;
 }
 
-// The latent guards: RigExecTwoBoneIk, RigExecSplineIk and the blend.
+// The latent guards: RigExecTwoBoneIk, RigExecSpringIk, RigExecSplineIk and
+// the blend.
 // Every one of these malformed bindings makes the computation warn and
 // publish an EMPTY aggregate; the warning never reaches the pose, so the
 // only observable consequence is that the joints fall back to their rest
@@ -616,6 +617,173 @@ MakeTwoBoneIkRigWithANonProviderPole()
     const UsdPrim marker = Define(stage, "/Asset/Geom/Marker", "Xform");
     SetTargets(stage->GetPrimAtPath(SdfPath("/Asset/Rig/Solvers/LegIK")),
                "rigExec:poleControl", {marker.GetPath()});
+    return stage;
+}
+
+/// A spring IK hind leg with its three controls and its four bound joints,
+/// a zig-zag in the XY plane with the pole in front of it.
+UsdStageRefPtr
+MakeSpringIkRig()
+{
+    const UsdStageRefPtr stage = UsdStage::CreateInMemory();
+    Define(stage, "/Asset", "Xform");
+    Define(stage, "/Asset/Rig", "RigExecRoot");
+    const auto at = [](const GfVec3d &translation) {
+        GfMatrix4d rest(1.0);
+        rest.SetTranslateOnly(translation);
+        return rest;
+    };
+
+    const UsdPrim hipRoot =
+        Define(stage, "/Asset/Rig/Controls/HipRoot", "RigExecControl");
+    hipRoot.GetAttribute(TfToken("rest:space")).Set(at(GfVec3d(0, 6, 0)));
+    const UsdPrim footIk =
+        Define(stage, "/Asset/Rig/Controls/FootIK", "RigExecControl");
+    footIk.GetAttribute(TfToken("rest:space")).Set(at(GfVec3d(0.6, 0.4, 0)));
+    UsdAttribute ty = footIk.GetAttribute(TfToken("avars:ty"));
+    ty.Set(0.0, UsdTimeCode(1.0));
+    ty.Set(2.5, UsdTimeCode(3.0));
+    ty.Set(-1.5, UsdTimeCode(5.0));
+    const UsdPrim stiflePole =
+        Define(stage, "/Asset/Rig/Controls/StiflePole", "RigExecControl");
+    stiflePole.GetAttribute(TfToken("rest:space")).Set(at(GfVec3d(4, 4, 1)));
+
+    const UsdPrim hip = Define(stage, "/Asset/Rig/Joints/Hip", "RigExecJoint");
+    hip.GetAttribute(TfToken("rest:space")).Set(at(GfVec3d(0, 6, 0)));
+    const UsdPrim stifle =
+        Define(stage, "/Asset/Rig/Joints/Hip/Stifle", "RigExecJoint");
+    stifle.GetAttribute(TfToken("rest:space")).Set(at(GfVec3d(1.2, -2, 0)));
+    const UsdPrim hock =
+        Define(stage, "/Asset/Rig/Joints/Hip/Stifle/Hock", "RigExecJoint");
+    hock.GetAttribute(TfToken("rest:space")).Set(at(GfVec3d(-1.4, -2, 0)));
+    const UsdPrim foot =
+        Define(stage, "/Asset/Rig/Joints/Hip/Stifle/Hock/Foot", "RigExecJoint");
+    foot.GetAttribute(TfToken("rest:space")).Set(at(GfVec3d(0.8, -1.6, 0)));
+
+    const UsdPrim ik =
+        Define(stage, "/Asset/Rig/Solvers/LegIK", "RigExecSpringIk");
+    SetTargets(ik, "rigExec:rootControl", {hipRoot.GetPath()});
+    SetTargets(ik, "rigExec:effectorControl", {footIk.GetPath()});
+    SetTargets(ik, "rigExec:poleControl", {stiflePole.GetPath()});
+    SetTargets(
+        ik, "rigExec:joints",
+        {hip.GetPath(), stifle.GetPath(), hock.GetPath(), foot.GetPath()});
+    ik.GetAttribute(TfToken("inputs:bias")).Set(0.3f);
+    ik.GetAttribute(TfToken("inputs:maxReach")).Set(0.95f);
+    return stage;
+}
+
+/// The spring leg one joint longer, its bend shared by inputs:bendWeights
+/// (\p weights of them) and its plane turned by a keyed inputs:twist.
+UsdStageRefPtr
+MakeSpringIkChainRig(size_t weights)
+{
+    const UsdStageRefPtr stage = MakeSpringIkRig();
+    const UsdPrim toe = Define(
+        stage, "/Asset/Rig/Joints/Hip/Stifle/Hock/Foot/Toe", "RigExecJoint");
+    GfMatrix4d rest(1.0);
+    rest.SetTranslateOnly(GfVec3d(-0.9, -1.1, 0));
+    toe.GetAttribute(TfToken("rest:space")).Set(rest);
+    const UsdPrim ik =
+        stage->GetPrimAtPath(SdfPath("/Asset/Rig/Solvers/LegIK"));
+    SetTargets(ik, "rigExec:joints",
+               {SdfPath("/Asset/Rig/Joints/Hip"),
+                SdfPath("/Asset/Rig/Joints/Hip/Stifle"),
+                SdfPath("/Asset/Rig/Joints/Hip/Stifle/Hock"),
+                SdfPath("/Asset/Rig/Joints/Hip/Stifle/Hock/Foot"),
+                toe.GetPath()});
+    VtFloatArray bendWeights;
+    for (size_t j = 0; j < weights; ++j)
+        bendWeights.push_back(j == 1 ? 0.0f : 1.0f + 0.5f * float(j));
+    ik.GetAttribute(TfToken("inputs:bendWeights")).Set(bendWeights);
+    UsdAttribute twist = ik.GetAttribute(TfToken("inputs:twist"));
+    twist.Set(0.0f, UsdTimeCode(1.0));
+    twist.Set(40.0f, UsdTimeCode(5.0));
+    return stage;
+}
+
+UsdStageRefPtr
+MakeSpringIkChainRigSharedEvenly()
+{
+    return MakeSpringIkChainRig(0);
+}
+
+UsdStageRefPtr
+MakeSpringIkChainRigWeighted()
+{
+    return MakeSpringIkChainRig(3);
+}
+
+/// The weights are read once, at compile: a key added later at their own
+/// value recompiles the rig, which sets the solver aside and says why.
+void
+CheckSpringIkRefusesKeyedBendWeights()
+{
+    const UsdStageRefPtr stage = MakeSpringIkChainRigWeighted();
+    const UsdPrim ik =
+        stage->GetPrimAtPath(SdfPath("/Asset/Rig/Solvers/LegIK"));
+    RigExecRigEvaluator evaluator(stage, kRigPath);
+    std::vector<std::string> errors;
+    CHECK(evaluator.Compile(&errors));
+    evaluator.Evaluate(UsdTimeCode(1.0));
+    CHECK(evaluator.GetSkippedOperations().count(ik.GetPath()) == 0);
+    const UsdAttribute weights = ik.GetAttribute(TfToken("inputs:bendWeights"));
+    VtFloatArray value;
+    CHECK(weights.Get(&value));
+    weights.Set(value, UsdTimeCode(2.0));
+    evaluator.Evaluate(UsdTimeCode(1.0));
+    CHECK(evaluator.GetSkippedOperations().count(ik.GetPath()) == 1);
+}
+
+/// rigExec:joints reduced to three, so the solver has no third bone to
+/// measure: Build refuses it.
+UsdStageRefPtr
+MakeSpringIkRigWithThreeJoints()
+{
+    const UsdStageRefPtr stage = MakeSpringIkRig();
+    SetTargets(stage->GetPrimAtPath(SdfPath("/Asset/Rig/Solvers/LegIK")),
+               "rigExec:joints",
+               {SdfPath("/Asset/Rig/Joints/Hip"),
+                SdfPath("/Asset/Rig/Joints/Hip/Stifle"),
+                SdfPath("/Asset/Rig/Joints/Hip/Stifle/Hock")});
+    return stage;
+}
+
+/// rigExec:poleControl aimed at a plain Xform, which publishes no
+/// computePointFrame: Build refuses the solver.
+UsdStageRefPtr
+MakeSpringIkRigWithANonProviderPole()
+{
+    const UsdStageRefPtr stage = MakeSpringIkRig();
+    const UsdPrim marker = Define(stage, "/Asset/Geom/Marker", "Xform");
+    SetTargets(stage->GetPrimAtPath(SdfPath("/Asset/Rig/Solvers/LegIK")),
+               "rigExec:poleControl", {marker.GetPath()});
+    return stage;
+}
+
+/// The spring leg measured in rigExec:space, a master control that turns
+/// and scales over the frames, with a keyed rigExec:spaceMatrix on top.
+UsdStageRefPtr
+MakeSpringIkRigWithASpace()
+{
+    const UsdStageRefPtr stage = MakeSpringIkRig();
+    const UsdPrim master =
+        Define(stage, "/Asset/Rig/Controls/Master", "RigExecControl");
+    UsdAttribute ry = master.GetAttribute(TfToken("avars:ry"));
+    ry.Set(0.0, UsdTimeCode(1.0));
+    ry.Set(30.0, UsdTimeCode(5.0));
+    for (const char *name : {"avars:sx", "avars:sy", "avars:sz"}) {
+        UsdAttribute scale = master.GetAttribute(TfToken(name));
+        scale.Set(1.0, UsdTimeCode(1.0));
+        scale.Set(1.5, UsdTimeCode(5.0));
+    }
+    const UsdPrim ik =
+        stage->GetPrimAtPath(SdfPath("/Asset/Rig/Solvers/LegIK"));
+    SetTargets(ik, "rigExec:space", {master.GetPath()});
+    UsdAttribute matrix = ik.GetAttribute(TfToken("rigExec:spaceMatrix"));
+    matrix.Set(GfMatrix4d(1.0).SetScale(1.25), UsdTimeCode(1.0));
+    matrix.Set(GfMatrix4d(1.0).SetScale(GfVec3d(0.8, 0.9, 0.7)),
+               UsdTimeCode(5.0));
     return stage;
 }
 
@@ -1180,6 +1348,10 @@ RestFixtureRigs(const std::string &examples)
         {"preceding_own_chain", file(fixtures + "/preceding_own_chain.usda")},
         {"volume_placements", file(fixtures + "/volume_placements.usda")},
         {"two-bone ik rig", MakeTwoBoneIkRig},
+        {"spring ik rig", MakeSpringIkRig},
+        {"spring ik rig with a space", MakeSpringIkRigWithASpace},
+        {"spring ik rig over four weighted bones",
+         MakeSpringIkChainRigWeighted},
         {"spline ik rig", MakeSplineIkRig},
         {"twist distribution rig", MakeTwistRig},
         {"ik/fk blend rig", MakeBlendRig},
@@ -1815,6 +1987,23 @@ main(int argc, char **argv)
                         "that are pose providers: /Asset/Rig/Solvers/LegIK");
     CheckEvaluatorConsistency("fk chain with a non-provider control",
                               MakeFkChainWithANonProviderControl, frames, true);
+
+    CheckEvaluatorConsistency("spring ik", MakeSpringIkRig, frames, true);
+    CheckRefusedAtBuild("spring ik binding three joints",
+                        MakeSpringIkRigWithThreeJoints,
+                        "spring IK joints do not bind the four joints or "
+                        "more of its chain: /Asset/Rig/Solvers/LegIK");
+    CheckRefusedAtBuild("spring ik with a non-provider pole",
+                        MakeSpringIkRigWithANonProviderPole,
+                        "spring IK needs root, effector and pole controls "
+                        "that are pose providers: /Asset/Rig/Solvers/LegIK");
+    CheckEvaluatorConsistency("spring ik with a space",
+                              MakeSpringIkRigWithASpace, frames, true);
+    CheckEvaluatorConsistency("spring ik over four bones",
+                              MakeSpringIkChainRigSharedEvenly, frames, true);
+    CheckEvaluatorConsistency("spring ik over four weighted bones",
+                              MakeSpringIkChainRigWeighted, frames, true);
+    CheckSpringIkRefusesKeyedBendWeights();
 
     CheckEvaluatorConsistency("spline ik", MakeSplineIkRig, frames, true);
     CheckRefusedAtBuild("spline ik with an unsupported restLength",

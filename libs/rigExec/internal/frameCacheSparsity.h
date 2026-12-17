@@ -64,6 +64,10 @@ RigExecSparsityDecision RigExecStream0SparsityDecision();
 /// Sampled sources and compiled rig metadata used to prove whole-pose cache reuse.
 struct RigExecRetainedFrameState {
     RigExecFrameInputs inputs;
+    /// Whether `inputs.values` holds only the samples that are the frame's
+    /// own, the rest being the entries of the shared static table that
+    /// `inputs.staticEntries` lists, each -1 there the next of `values`.
+    bool sharesStatics = false;
     std::vector<RigExecValueOverride> overrides;
     uint64_t compiledRigSignature = 0;
     /// The compiled rig constant digest (RigExecCompiledRigConstantDigest) the frame was
@@ -78,11 +82,20 @@ struct RigExecRetainedFrameState {
     /// The source snapshot's accounted bytes: the retained
     /// half of the entry's cap accounting, beside the pose's.
     size_t RetainedBytes() const;
+    /// RetainedBytes() and the tables the frame shares with the others
+    /// sampled under its program state: what the cache charges for it.
+    RigExecRetainedCost RetainedCost() const;
 };
 
-/// Accounted bytes of the source snapshot: path strings plus value
-/// payloads (array payloads and scalar sizes). An estimate the cap holds
-/// monotonically, not a heap measure.
+/// Appends the buffer of the array \p value holds, if it holds one, to
+/// \p arrays (RigExecSharedTable::arrays).
+void RigExecNoteSharedArray(const VtValue &value,
+                            std::vector<RigExecSharedBytes> *arrays);
+
+/// Accounted bytes of the source snapshot: each sample's entry plus its
+/// value payload (array payloads and scalar sizes), the entries of its leaves
+/// and rings, and nothing for what frames share (RetainedCost lists it). An
+/// estimate the cap holds monotonically, not a heap measure.
 size_t RigExecRetainedSourcesBytes(const RigExecRetainedFrameState &state);
 
 /// Whether two source samples are the same value: presence and hasValue
@@ -130,11 +143,13 @@ RigExecEntryProvenance
 RigExecFullEvalProvenance(const RigExecProgramView &program, RigExecTicks time);
 
 /// Captures the retained frame state for a just-evaluated frame: the sampled
-/// inputs and standing overrides by value, plus the compiled rig, the
-/// compiled rig constant digest, and the cluster count the plan checks.
+/// inputs (moved in by a caller done with them) and standing overrides, plus
+/// the compiled rig, the compiled rig constant digest, and the cluster count
+/// the plan checks. The samples that copy the static table are dropped for
+/// its list of them, and so is all that reuse does not compare.
 /// Retains sampled inputs only; evaluation uses the normal frozen workspace.
 RigExecRetainedFrameState
-RigExecCaptureRetainedState(const RigExecFrameInputs &inputs,
+RigExecCaptureRetainedState(RigExecFrameInputs inputs,
                             const std::vector<RigExecValueOverride> &overrides,
                             uint64_t compiledRigSignature, size_t clusterCount,
                             uint64_t constantDigest = 0);
@@ -192,6 +207,11 @@ bool RigExecNoteCaptureIndex(RigExecFrameCache &cache,
                              uint64_t compiledRigSignature,
                              const RigExecBakedProgram &program,
                              const UsdNotice::ObjectsChanged &notice);
+
+/// The byte cap a rig's frame cache starts with: RIGEXEC_FRAME_CACHE_MB
+/// mebibytes when that is a whole number above zero, else
+/// kRigExecFrameCacheDefaultByteCap.
+size_t RigExecFrameCacheByteCapRequested();
 
 // RIGEXEC_FRAME_CACHE_VERIFY shadow mode.
 

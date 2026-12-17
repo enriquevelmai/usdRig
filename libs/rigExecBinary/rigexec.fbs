@@ -685,6 +685,11 @@ table Solver {
   /// A ribbon whose driver curve a point chain moves: the Points
   /// cross_domain_reads row its driver points resolve through, else -1.
   ribbon_points_read: int = -1;
+  /// Format 78: a RigExecSpringIk's inputs:bias and inputs:maxReach. Its
+  /// root, effector and pole are root, end and pole, and the rests of
+  /// its joints, four or more, are joint_rests.
+  spring_bias: Input;
+  spring_max_reach: Input;
 }
 table Constraint {
   path: uint;
@@ -1068,8 +1073,9 @@ table RevisionBinding {
   phases: [ReadPhase];
   transform_phase: ReadPhase (native_inline);
   /// Format 32: a RecomputeNormals target holds one normal per face corner
-  /// (faceVarying), and a leftHanded mesh's normals are negated. False on
-  /// every other op and in older files.
+  /// (faceVarying), and a leftHanded mesh's normals are negated. Format 79: a
+  /// DeltaMush target holds the side its constraints take on a leftHanded
+  /// mesh. False on every other op and in older files.
   normals_per_corner: bool;
   normals_left_handed: bool;
 }

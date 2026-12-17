@@ -1,0 +1,116 @@
+#usda 1.0
+(
+    """
+    Proxy avars: ONE authoritative avar, and on
+    another control an avar of the same name connected to it.
+
+    Main holds avars:rz and the custom avars:ikfk. Arm, the first control
+    of a two-segment FK chain, carries both as proxies: a single connection
+    to Main's avar. Relay.avars:rz is a proxy of a proxy. Driven.avars:tx is connected to a math output instead,
+    which is the rig's own wiring and not something an animator edits.
+    """
+    defaultPrim = "ProxyAsset"
+    endTimeCode = 24
+    metersPerUnit = 0.01
+    startTimeCode = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def Xform "ProxyAsset"
+{
+    def RigExecRoot "Rig"
+    {
+        uniform token rigExec:partition = "ProxyAsset"
+        custom int rigExec:restFrameVersion = 2
+
+        def Scope "Controls"
+        {
+            def RigExecControl "Main" (
+                prepend apiSchemas = ["RigExecControlAPI"]
+            )
+            {
+                custom double avars:ikfk = 0
+                double avars:rz = 0
+                double guide:scaleX = 3
+                double guide:scaleY = 3
+                double guide:scaleZ = 3
+                matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-6, 5, 0, 1) )
+            }
+
+            def RigExecControl "Arm" (
+                prepend apiSchemas = ["RigExecControlAPI"]
+            )
+            {
+                custom double avars:ikfk.connect = </ProxyAsset/Rig/Controls/Main.avars:ikfk>
+                double avars:rz.connect = </ProxyAsset/Rig/Controls/Main.avars:rz>
+                double guide:scaleX = 1.6
+                double guide:scaleY = 1.6
+                double guide:scaleZ = 1.6
+                matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 5, 0, 1) )
+            }
+
+            def RigExecControl "Tip" (
+                prepend apiSchemas = ["RigExecControlAPI"]
+            )
+            {
+                double guide:scaleX = 1.6
+                double guide:scaleY = 1.6
+                double guide:scaleZ = 1.6
+                matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (2, 5, 0, 1) )
+            }
+
+            def RigExecControl "Relay" (
+                prepend apiSchemas = ["RigExecControlAPI"]
+            )
+            {
+                double avars:rz.connect = </ProxyAsset/Rig/Controls/Arm.avars:rz>
+                matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (6, 5, 0, 1) )
+            }
+
+            def RigExecControl "Driven" (
+                prepend apiSchemas = ["RigExecControlAPI"]
+            )
+            {
+                double avars:tx.connect = </ProxyAsset/Rig/Math/Sum.outputs:result>
+                matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (10, 5, 0, 1) )
+            }
+        }
+
+        def Scope "Math"
+        {
+            def Scope "Sum"
+            {
+                custom double outputs:result = 2
+            }
+        }
+
+        def Scope "Solvers"
+        {
+            def RigExecFkChain "ArmFK"
+            {
+                rel rigExec:controls = [
+                    </ProxyAsset/Rig/Controls/Arm>,
+                    </ProxyAsset/Rig/Controls/Tip>,
+                ]
+                rel rigExec:joints = [
+                    </ProxyAsset/Rig/Joints/Seg1>,
+                    </ProxyAsset/Rig/Joints/Seg1/Seg2>,
+                ]
+            }
+        }
+
+        def Scope "Joints"
+        {
+            def RigExecJoint "Seg1"
+            {
+                matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 5, 0, 1) )
+
+                def RigExecJoint "Seg2"
+                {
+                    matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (2, 0, 0, 1) )
+                }
+            }
+        }
+    }
+}

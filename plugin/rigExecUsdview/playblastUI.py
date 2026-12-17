@@ -232,7 +232,7 @@ def _PlayblastState(controller, offScreen):
         controller._ui.playButton.click()
     frame = dataModel.currentFrame
     # Frames step as they do in playback: no property-view refresh per
-    # frame, and the rig warms no idle frames between them.
+    # frame, and the rig warms the frames ahead instead of idle ones.
     dataModel.playing = True
     if offScreen:
         view.setUpdatesEnabled(False)

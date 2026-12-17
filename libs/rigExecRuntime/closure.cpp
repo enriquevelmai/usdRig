@@ -868,6 +868,11 @@ RrCompileCommonGraph(RrProgram *p, std::string *error)
                          SchemaAttrText::rigExecEffectorControl,
                          SchemaAttrText::rigExecPoleControl,
                          SchemaAttrText::rigExecSpace};
+            else if (type == SchemaTypeName::RigExecSpringIk)
+                ports = {SchemaAttrText::rigExecRootControl,
+                         SchemaAttrText::rigExecEffectorControl,
+                         SchemaAttrText::rigExecPoleControl,
+                         SchemaAttrText::rigExecSpace};
             else if (type == SchemaTypeName::RigExecBlendPointFrames)
                 ports = {SchemaAttrText::rigExecInputA,
                          SchemaAttrText::rigExecInputB};

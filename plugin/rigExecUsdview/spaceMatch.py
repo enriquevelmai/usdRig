@@ -29,7 +29,7 @@ class Switch(object):
     places, and the channels of that control a match may write."""
 
     def __init__(self, active, control, writable):
-        self.active = active        # Sdf.Path of the selector
+        self.active = active        # Sdf.Path of the selector, as authored
         self.control = control      # Sdf.Path
         self.writable = writable    # channel names, in _CHANNELS order
 
@@ -39,7 +39,9 @@ _cache = {"stage": None, "switches": None}
 
 
 def Switches(stage):
-    """{selector path: Switch} for every space switch on `stage`."""
+    """{selector path: [Switch]} for every space switch on `stage`. The path
+    is the one a write lands on, a proxy avar's source: every switch listed
+    under it changes space with that one value."""
     if _cache["stage"] is stage and _cache["switches"] is not None:
         return _cache["switches"]
     written = set()
@@ -60,7 +62,8 @@ def Switches(stage):
     for actives, control in found:
         writable = ikfkMatch._Writable(stage, control, _CHANNELS, written)
         for path in actives:
-            switches[path] = Switch(path, control, writable)
+            switches.setdefault(gizmoTargets.WrittenPath(stage, path),
+                                []).append(Switch(path, control, writable))
     _cache["stage"] = stage
     _cache["switches"] = switches
     return switches
@@ -74,15 +77,32 @@ def Forget():
 
 def SwitchTarget(stage, attrPath):
     """The control whose space `attrPath` selects -- the target of the
-    RigExecSpaceSwitch reading it -- or None when no switch reads it."""
-    switch = Switches(stage).get(Sdf.Path(str(attrPath)))
-    return switch.control if switch is not None else None
+    RigExecSpaceSwitch reading it -- or None when no switch reads it. Where
+    several share its source, the one reading `attrPath` itself."""
+    attrPath = Sdf.Path(str(attrPath))
+    switches = Switches(stage).get(gizmoTargets.WrittenPath(stage, attrPath))
+    if not switches:
+        return None
+    for switch in switches:
+        if switch.active == attrPath:
+            return switch.control
+    return switches[0].control
+
+
+def _Row(read, control, index):
+    """{channel: value} published for `control` in space `index`, or None."""
+    values = read(control.AppendProperty(MATCH_VALUES))
+    stride = len(_CHANNELS)
+    if not values or index < 0 or (index + 1) * stride > len(values):
+        return None
+    return dict(zip(_CHANNELS, values[index * stride:(index + 1) * stride]))
 
 
 def Plan(stage, control, spaceAttr, value, time, read=None):
     """{attribute path: value} that sets `spaceAttr` to `value` and keeps
     `control`'s posed frame where it is at `time`: the space value and the
-    row the rig published for it. `read(path)` returns published values;
+    row the rig published for it. Every other control the same value
+    switches is kept where it is too. `read(path)` returns published values;
     it defaults to the host session drawing `stage`."""
     control = Sdf.Path(str(control))
     spaceAttr = Sdf.Path(str(spaceAttr))
@@ -90,25 +110,30 @@ def Plan(stage, control, spaceAttr, value, time, read=None):
         read = ikfkMatch.PublishedValueReader(stage, time)
     if read is None:
         raise RuntimeError("no rig publishes space matches for this stage")
-    values = read(control.AppendProperty(MATCH_VALUES))
     index = int(round(float(value)))
-    stride = len(_CHANNELS)
-    if not values or index < 0 or (index + 1) * stride > len(values):
+    if _Row(read, control, index) is None:
         raise RuntimeError("%s publishes no match for space %d"
                            % (control.name, index))
-    row = dict(zip(_CHANNELS, values[index * stride:(index + 1) * stride]))
-    switch = Switches(stage).get(spaceAttr)
-    writable = switch.writable if switch is not None else \
-        ikfkMatch._Writable(stage, control, _CHANNELS, set())
+    writable = {switch.control: switch.writable for switch in
+                Switches(stage).get(
+                    gizmoTargets.WrittenPath(stage, spaceAttr), ())}
+    if control not in writable:
+        writable[control] = ikfkMatch._Writable(stage, control, _CHANNELS,
+                                                set())
     plan = {spaceAttr: float(value)}
-    for name in writable:
-        plan[control.AppendProperty("avars:" + name)] = row[name]
+    for switched, names in writable.items():
+        row = _Row(read, switched, index)
+        if row is None:
+            continue
+        for name in names:
+            plan[switched.AppendProperty("avars:" + name)] = row[name]
     return plan
 
 
 def Apply(stage, plan, time, mode, undoStack=None, label="Switch space"):
     """Author `plan` as one edit and one undo entry, landing the way a drag
     does (`mode` is a gizmoTargets write mode: keyed in animation mode)."""
+    plan = gizmoTargets.WrittenValues(stage, plan)
     scope = None
     if undoStack is not None:
         import rigExecUndo

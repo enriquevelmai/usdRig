@@ -6,7 +6,9 @@
 // translation adds no reads of its own. What a compiled rig fixes is translated once
 // into a shared layout and reused while every op's static key holds; each
 // frame then copies only matrices, palettes, sample scales and control-point
-// deltas.
+// deltas. A delta mush that ends the chain is translated to the passes that
+// follow the program (rigExecMath/gpuDeltaMushProgram.h), whose displacement,
+// constant envelope and computation space are frame floats.
 #ifndef RIGEXEC_GPU_DEFORM_TRANSLATION_H
 #define RIGEXEC_GPU_DEFORM_TRANSLATION_H
 
@@ -14,7 +16,9 @@
 #include "rigExec/api/types.h"
 #include "rigExecMath/gpuDeformProgram.h"
 
+#include "pxr/base/gf/matrix3d.h"
 #include "pxr/base/gf/matrix4d.h"
+#include "pxr/base/gf/vec3d.h"
 #include "pxr/base/gf/vec3f.h"
 #include "pxr/base/vt/array.h"
 
@@ -28,6 +32,22 @@ namespace rigExec {
 
 struct RigExecMoverParameters;
 
+/// A sphere weight the program measures on the points that reach it, under
+/// the clamp range policy. Its falloff samples are layout, the rest moves
+/// with the frame.
+struct RigExecGpuSphereWeight {
+    /// False when no revision it feeds applies this run.
+    bool applies = true;
+    /// The sphere's centre, and the row-vector map from there to its axes.
+    GfVec3d centre{0.0};
+    GfMatrix3d toSphere{1.0};
+    GfVec3f positive{1.0f}, negative{1.0f};
+    float falloffMin = 0.0f, falloffMax = 1.0f;
+    float invert = 0.0f, strength = 1.0f;
+    const float *falloff = nullptr;
+    size_t falloffCount = 0;
+};
+
 /// One revision of a chain, as the translation reads it.
 struct RigExecGpuRevisionInput {
     RigExecRevisionOp op = RigExecRevisionOp::Matrix;
@@ -37,16 +57,28 @@ struct RigExecGpuRevisionInput {
     /// The status and influence checks passed: the revision applies this
     /// run. False passes its points through, as the fuse does.
     bool applies = true;
+    /// A skin of the points that entered the chain, blended by its envelope
+    /// into the points that reach it (a layered skin's useBaseInput).
+    bool fromBase = false;
     /// The shared weight packet the parameters carry, by object and op
     /// value revision: equal pairs hold equal packets, so the steady state
     /// skips comparing the weights by value. -1 when not known.
     int weightsObject = -1;
     uint64_t weightsRevision = 0;
+    /// Which influence lists a skin's parameters carry: equal values other
+    /// than 0 hold equal lists, so the steady state compares neither.
+    uint64_t skinRevision = 0;
+    /// A sphere weight measured on the points entering this revision, for
+    /// the revisions from here on that are `measured`, or null.
+    const RigExecGpuSphereWeight *measures = nullptr;
+    /// A matrix blended by the last weight measured, not by its packet's.
+    bool measured = false;
 };
 
-/// Whether \p op with packet \p p has a GPU program op at all. A chain is
-/// translated only when every revision answers true; anything else stays on
-/// the CPU kernels.
+/// Whether \p op with packet \p p has a GPU program op at all, or is a
+/// delta mush the device's passes run: one whose frames are per vertex. A
+/// chain is translated only when every revision answers true; anything
+/// else stays on the CPU kernels.
 bool RigExecGpuDeformSupports(RigExecRevisionOp op,
                               const RigExecMoverParameters &p,
                               const std::vector<RigExecBlendChannel> *channels,
@@ -60,7 +92,8 @@ enum class RigExecGpuDeformMode {
     /// publication; everything downstream sees ordinary points.
     Readback,
     /// The program is published for a renderer to run (a Storm
-    /// ExtComputation); the points stay on the GPU.
+    /// ExtComputation); the points stay on the GPU. A chain with passes
+    /// after its program (a delta mush) is read back.
     Shader,
 };
 
@@ -77,6 +110,16 @@ using RigExecGpuDeformRunner = bool (*)(std::vector<RigExecGpuDeformJob> *jobs);
 /// with no runner, Readback chains run their CPU kernels at publication.
 void RigExecSetGpuDeformRunner(RigExecGpuDeformRunner runner);
 RigExecGpuDeformRunner RigExecGetGpuDeformRunner();
+
+/// Whether a runner's device runs the passes of a delta mush after a
+/// program; false with \p why when it holds no kernel for them.
+using RigExecGpuDeformMushProbe = bool (*)(std::string *why);
+
+/// The probe the GPU library registers beside its runner. With none, a
+/// chain that ends in a delta mush is selected as any other: whatever
+/// runner there is refuses its jobs, and it runs its CPU kernels.
+void RigExecSetGpuDeformMushProbe(RigExecGpuDeformMushProbe probe);
+bool RigExecGpuDeformRunsMush(std::string *why);
 
 /// Names one owner's device buffers (a chain's, a cloth compiled rig's) in
 /// device jobs. Keys are distinct for the process's life, so a runner never
@@ -180,7 +223,8 @@ public:
 
     /// Fills \p frame for \p revisions over \p pointCount points, rebuilding
     /// the layout only when a static key moved. Returns false, leaving
-    /// \p frame untouched, when a revision is unsupported.
+    /// \p frame untouched, when a revision is unsupported, a delta mush is
+    /// not the last one or its rest data is what the CPU kernel refuses.
     bool Translate(const std::vector<RigExecGpuRevisionInput> &revisions,
                    size_t pointCount, RigExecGpuDeformFrame *frame,
                    std::string *why = nullptr);
@@ -191,15 +235,20 @@ public:
         return _layoutBuilds;
     }
 
+    /// The program entry of the weight revision \p r measures, or -1.
+    int MeasureEntry(size_t r) const;
+
 private:
     struct _Key;
-    static bool _KeyHolds(const _Key &key, const RigExecGpuRevisionInput &in);
+    static bool _KeyHolds(_Key &key, const RigExecGpuRevisionInput &in);
     void _FillFrame(const std::vector<RigExecGpuRevisionInput> &revisions,
                     RigExecGpuDeformFrame *frame) const;
     std::vector<_Key> _keys;
     std::shared_ptr<const RigExecGpuDeformLayout> _layout;
     size_t _pointCount = 0;
     size_t _layoutBuilds = 0;
+    /// The layout's delta mush, when the keys name one, was buildable.
+    bool _mushOk = true;
 };
 
 } // namespace rigExec

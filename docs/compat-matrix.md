@@ -109,9 +109,11 @@ in usdRig history.
 | 75 | 2026-12-01 | `File.bake_time` is an integer tick count (705,600 ticks per time code, `INT64_MIN` for Default; `rigExec/api/ticks.h`), no longer an `F64`; a bake time off the tick grid is refused |
 | 76 | 2026-12-01 | engine results are float32: an `Affine34f` struct (row-vector 3x4 floats, the three linear rows then the translation row) replaces `Matrix4d` in the pose constants and `Revision.mesh_world_inverse`; `Landmarks` and `Frame` hold `Vec3f` points; `ConstraintSource`, `SplineIkParams`, `Constraint.scene_up`, `SpaceSwitch.twist_axis`, `ProviderValue.frame_points`, the constraint-array weights and offsets, `avar_constants`, the 2D skeleton, match, harmonics and auto-clavicle constants, `Solver.scale_calibration` and `AutoClavicle.ik_value`/`gain` are float; host-input and authored values (`Value`, `PathValue`, `File.double_arrays`/`vec3d_arrays`/`matrix4d_arrays`, `TransformInput.value`), the provider plain values' double kinds and the schedule costs stay double |
 | 77 | 2026-12-02 | version 76 with version 72's IK/FK match presentation: `OpGraph.control_frames` and the IkFkMatchPresent op nodes in a float32 file |
+| 78 | 2026-12-14 | spring IK: `Solver.spring_bias` and `Solver.spring_max_reach`, a RigExecSpringIk's two inputs, read as solver inputs 38 and 39 by its SpringIk op node |
+| 79 | 2026-12-15 | delta mush constraints: a DeltaMush op node's payload is version 3 and ends in `inwardConstraint`, `outwardConstraint` and `leftHanded`, its mover's `inputs:inwardConstraint` and `inputs:outwardConstraint` are revision reads 61 and 62, and a DeltaMush revision's binding carries `normals_left_handed`, the side of a leftHanded mesh its constraints hold |
 | 80 | 2026-12-15 | driven switches: a Bool input's connected operand may have double candidates (`double_candidates`), and `File.scalar_primvar_chains` may name a prim's `rigExec:visible`; **the only version a reader opens** |
 
-Versions 6, 11–16, 78 and 79 never appeared on `main`. Files written before version 80
+Versions 6 and 11–16 never appeared on `main`. Files written before version 80
 are outside every current reader: bake them again.
 
 ## Mover plugin API history (retired)

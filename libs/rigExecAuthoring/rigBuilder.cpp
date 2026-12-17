@@ -605,6 +605,53 @@ RigExecTwoBoneIkHandle::SetUnreachablePolicy(const TfToken &policy)
 }
 
 void
+RigExecSpringIkHandle::SetRootControl(const SdfPath &path)
+{
+    _RequireTypedPrim(_stage, path, TfToken(SchemaTypeName::RigExecControl),
+                      "SpringIK root control");
+    _SetSingleRel(SchemaAttrText::rigExecRootControl, path);
+}
+void
+RigExecSpringIkHandle::SetEffectorControl(const SdfPath &path)
+{
+    _RequireTypedPrim(_stage, path, TfToken(SchemaTypeName::RigExecControl),
+                      "SpringIK effector control");
+    _SetSingleRel(SchemaAttrText::rigExecEffectorControl, path);
+}
+void
+RigExecSpringIkHandle::SetPoleControl(const SdfPath &path)
+{
+    _RequireTypedPrim(_stage, path, TfToken(SchemaTypeName::RigExecControl),
+                      "SpringIK pole control");
+    _SetSingleRel(SchemaAttrText::rigExecPoleControl, path);
+}
+void
+RigExecSpringIkHandle::SetBias(float bias)
+{
+    _AuthorAttr(GetPrim(), SchemaAttrText::inputsBias, SdfValueTypeNames->Float,
+                VtValue(bias));
+}
+void
+RigExecSpringIkHandle::SetMaxReach(float maxReach)
+{
+    _AuthorAttr(GetPrim(), SchemaAttrText::inputsMaxReach,
+                SdfValueTypeNames->Float, VtValue(maxReach));
+}
+void
+RigExecSpringIkHandle::SetBendWeights(const std::vector<float> &weights)
+{
+    _AuthorAttr(GetPrim(), SchemaAttrText::inputsBendWeights,
+                SdfValueTypeNames->FloatArray,
+                VtValue(VtFloatArray(weights.begin(), weights.end())));
+}
+void
+RigExecSpringIkHandle::SetTwist(float degrees)
+{
+    _AuthorAttr(GetPrim(), SchemaAttrText::inputsTwist,
+                SdfValueTypeNames->Float, VtValue(degrees));
+}
+
+void
 RigExecBlendPointFramesHandle::SetInputA(const SdfPath &path)
 {
     _SetSingleRel(SchemaAttrText::rigExecInputA, path);
@@ -4032,6 +4079,32 @@ RigExecRigBuilder::AddTwoBoneIk(const std::string &name,
     UsdPrim prim = _DefineTyped(scope, SchemaTypeName::RigExecTwoBoneIk, name);
     _ApplyApiRequired(prim, _kNodeGraphApi);
     RigExecTwoBoneIkHandle handle(_stage, prim.GetPath());
+    handle.SetRootControl(rootControl);
+    handle.SetEffectorControl(effectorControl);
+    handle.SetPoleControl(poleControl);
+    return handle;
+}
+
+RigExecSpringIkHandle
+RigExecRigBuilder::AddSpringIk(const std::string &name,
+                               const SdfPath &rootControl,
+                               const SdfPath &effectorControl,
+                               const SdfPath &poleControl)
+{
+    _RequireName(name, "SpringIK name");
+    _RequireTypedPrim(_stage, rootControl,
+                      TfToken(SchemaTypeName::RigExecControl),
+                      "SpringIK root control");
+    _RequireTypedPrim(_stage, effectorControl,
+                      TfToken(SchemaTypeName::RigExecControl),
+                      "SpringIK effector control");
+    _RequireTypedPrim(_stage, poleControl,
+                      TfToken(SchemaTypeName::RigExecControl),
+                      "SpringIK pole control");
+    const SdfPath scope = _EnsureScope("Solvers");
+    UsdPrim prim = _DefineTyped(scope, SchemaTypeName::RigExecSpringIk, name);
+    _ApplyApiRequired(prim, _kNodeGraphApi);
+    RigExecSpringIkHandle handle(_stage, prim.GetPath());
     handle.SetRootControl(rootControl);
     handle.SetEffectorControl(effectorControl);
     handle.SetPoleControl(poleControl);

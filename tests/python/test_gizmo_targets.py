@@ -15,10 +15,13 @@ import rigexec_test_env
 
 rigexec_test_env.SetupPluginTest()
 
-from pxr import Gf, Plug, Usd, UsdGeom  # noqa: E402
+from pxr import Gf, Plug, Sdf, Usd, UsdGeom  # noqa: E402
 
 import gizmoFrames  # noqa: E402
 import gizmoTargets  # noqa: E402
+import ikfkMatch  # noqa: E402
+import rigExecUndo  # noqa: E402
+import spaceMatch  # noqa: E402
 
 
 def _Check(condition, message):
@@ -123,11 +126,168 @@ def TestWriterAuthorsTimeSample():
     _Check(_Close(attr.Get(frame), 4.0), "knot value")
 
 
+def TestProxyAvars():
+    """A handle on a proxy avar writes the avar it is connected to; any
+    other connection is still refused."""
+    stage, first, second = _PairStage()
+    time = Usd.TimeCode.Default()
+    source = first.GetAttribute("avars:rz")
+    proxy = second.GetAttribute("avars:rz")
+    proxy.AddConnection(source.GetPath())
+    writer = gizmoTargets.Writer(stage, time, gizmoTargets.WRITE_DEFAULT)
+    target, reason = gizmoTargets.MakeTarget(
+        stage, second, gizmoTargets.CHANNELS_POSE, writer)
+    _Check(target is not None, "a proxy avar is editable: %s" % reason)
+    paths = target.AttributePaths()
+    _Check(source.GetPath() in paths and proxy.GetPath() not in paths,
+           "the undo recorder watches the source")
+    target.BeginDrag()
+    target.ApplyRotateChannel(2, 20.0)
+    _Check(source.GetPath() in writer.Pending()
+           and proxy.GetPath() not in writer.Pending(),
+           "the drag collects on the source")
+    _Check(_Close(gizmoFrames.ScalarAvar(second, "avars:rz", time, 0.0),
+                  20.0), "and the proxy reads it while it is pending")
+    writer.CommitToStage()
+    _Check(_Close(source.Get(time), 20.0), "the release authors the source")
+    _Check(not proxy.HasAuthoredValue(),
+           "nothing is authored on the connected attribute")
+
+    undo = rigExecUndo.UndoStack()
+    plan = {proxy.GetPath(): 35.0, second.GetPath().AppendProperty(
+        "avars:rx"): 5.0}
+    spaceMatch.Apply(stage, plan, time, gizmoTargets.WRITE_DEFAULT, undo)
+    _Check(_Close(source.Get(time), 35.0) and not proxy.HasAuthoredValue()
+           and _Close(second.GetAttribute("avars:rx").Get(time), 5.0),
+           "a matched switch authors a proxy's source")
+    undo.Undo()
+    _Check(_Close(source.Get(time), 20.0), "and its undo restores it")
+
+    ry = second.GetAttribute("avars:ry")
+    ry.AddConnection(source.GetPath())
+    target, reason = gizmoTargets.MakeTarget(
+        stage, second, gizmoTargets.CHANNELS_POSE, writer)
+    _Check(target is None and "share one source" in reason,
+           "two channels of one source are refused, got %r" % reason)
+    ry.ClearConnections()
+
+    stage.DefinePrim("/Asset/Rig/Math", "Scope").CreateAttribute(
+        "outputs:result", Sdf.ValueTypeNames.Double).Set(2.0)
+    joint = stage.DefinePrim("/Asset/Rig/Joint", "RigExecJoint")
+    for path in ("/Asset/Rig/Math.outputs:result",
+                 joint.GetAttribute("avars:tx").GetPath()):
+        attr = first.GetAttribute("avars:tx")
+        attr.SetConnections([path])
+        target, reason = gizmoTargets.MakeTarget(
+            stage, first, gizmoTargets.CHANNELS_POSE, writer)
+        _Check(target is None and "avars:tx is connected" in reason,
+               "a connection to %s is refused, got %r" % (path, reason))
+
+
+def TestProxySelections():
+    """Two controls of one source are not both dragged, a drag that moves
+    an ancestor re-reads the whole frame, and a space dial is found from
+    its proxy."""
+    stage, first, second = _PairStage()
+    time = Usd.TimeCode.Default()
+    child = stage.DefinePrim(first.GetPath().AppendChild("Child"),
+                             "RigExecControl")
+    source = first.GetAttribute("avars:rz")
+    for prim in (second, child):
+        prim.GetAttribute("avars:rz").AddConnection(source.GetPath())
+    writer = gizmoTargets.Writer(stage, time, gizmoTargets.WRITE_DEFAULT)
+    group, reason = gizmoTargets.MakeGroupTarget(
+        stage, [first, second], gizmoTargets.CHANNELS_POSE, writer)
+    _Check(group is not None and len(group.members) == 1
+           and group.lead.prim == first
+           and "Second: shares an avar" in group.Advisory(),
+           "the second control of one source sits out: %s"
+           % (group.Advisory() if group else reason))
+
+    target, reason = gizmoTargets.MakeTarget(
+        stage, child, gizmoTargets.CHANNELS_POSE, writer)
+    _Check(target is not None, "the child is editable: %s" % reason)
+    target.BeginDrag()
+    target.ApplyRotateChannel(2, 30.0)
+    target.RefreshDuringDrag()
+    during = Gf.Matrix4d(target.frames.posed)
+    target.Refresh()
+    _Check(Gf.IsClose(during, target.frames.posed, 1e-9),
+           "a drag of an ancestor's avar draws the moved parent frame")
+    writer.CommitToStage()
+
+    rz, childRz = source, child.GetAttribute("avars:rz")
+    childRz.ClearConnections()
+    rz.AddConnection(childRz.GetPath())
+    target, reason = gizmoTargets.MakeTarget(
+        stage, child, gizmoTargets.CHANNELS_POSE, writer)
+    _Check(target is not None, "the source is editable: %s" % reason)
+    target.BeginDrag()
+    target.ApplyRotateChannel(2, 55.0)
+    target.RefreshDuringDrag()
+    during = Gf.Matrix4d(target.frames.posed)
+    target.Refresh()
+    _Check(Gf.IsClose(during, target.frames.posed, 1e-9),
+           "and so does a drag of an avar an ancestor reads")
+    writer.CommitToStage()
+
+    dial = first.CreateAttribute("avars:space", Sdf.ValueTypeNames.Double)
+    offered = second.CreateAttribute("avars:space",
+                                     Sdf.ValueTypeNames.Double)
+    offered.AddConnection(dial.GetPath())
+    switch = stage.DefinePrim("/Asset/Rig/Switch", "RigExecSpaceSwitch")
+    switch.CreateRelationship("rigExec:target").SetTargets([child.GetPath()])
+    for read in (dial, offered):
+        switch.CreateRelationship("rigExec:activeSpaceAttribute").SetTargets(
+            [read.GetPath()])
+        spaceMatch.Forget()
+        for asked in (dial, offered):
+            _Check(spaceMatch.SwitchTarget(stage, asked.GetPath())
+                   == child.GetPath(),
+                   "a switch on %s is found from %s"
+                   % (read.GetPath(), asked.GetPath()))
+
+    # Two switches of one value: each is found from its own dial, and a
+    # switch keeps both controls where they are.
+    other = stage.DefinePrim("/Asset/Rig/Other", "RigExecSpaceSwitch")
+    other.CreateRelationship("rigExec:target").SetTargets([second.GetPath()])
+    other.CreateRelationship("rigExec:activeSpaceAttribute").SetTargets(
+        [dial.GetPath()])
+    spaceMatch.Forget()
+    published = {
+        child.GetPath(): [0.0] * 6 + [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        second.GetPath(): [0.0] * 6 + [7.0, 8.0, 9.0, 10.0, 11.0, 12.0]}
+    for asked, control in ((offered, child), (dial, second)):
+        _Check(spaceMatch.SwitchTarget(stage, asked.GetPath())
+               == control.GetPath(),
+               "%s is the dial of %s" % (asked.GetPath(), control.GetPath()))
+        plan = spaceMatch.Plan(
+            stage, control.GetPath(), asked.GetPath(), 1.0, time,
+            read=lambda path: published.get(path.GetPrimPath()))
+        _Check(plan.get(child.GetPath().AppendProperty("avars:tx")) == 1.0
+               and plan.get(second.GetPath().AppendProperty("avars:tx"))
+               == 7.0,
+               "switching %s matches both controls" % asked.GetPath())
+    spaceMatch.Forget()
+
+    class Limb(object):
+        def __init__(self, switchPath):
+            self.switchPath = switchPath
+
+    limbs = [Limb(dial.GetPath()), Limb(offered.GetPath()),
+             Limb(second.GetAttribute("avars:rx").GetPath())]
+    _Check(ikfkMatch.LimbsOnSwitches(stage, limbs, [offered.GetPath()])
+           == [limbs[1], limbs[0]],
+           "every limb of one source switches, the asked one first")
+
+
 def main():
     _RegisterSchema()
     groups = [
         ("group transform delta", TestGroupTransformDelta),
         ("writer authors a time sample", TestWriterAuthorsTimeSample),
+        ("proxy avars", TestProxyAvars),
+        ("proxy avars in a selection", TestProxySelections),
     ]
     for name, fn in groups:
         fn()

@@ -99,6 +99,7 @@ except ImportError as _exc:  # pragma: no cover - environment diagnostic
 
 __version__ = _native.__version__
 
+from .avars import authoritative_avar, is_proxy_avar, proxy_source
 from .bake import export_baked
 from .inverse import InverseResult, solve_parameters
 from . import binding
@@ -123,6 +124,7 @@ BlendPointFrames = _native.BlendPointFrames
 TwistDistribution = _native.TwistDistribution
 Ribbon = _native.Ribbon
 SplineIk = _native.SplineIk
+SpringIk = _native.SpringIk
 
 Constraint = _native.Constraint
 SourceConstraint = _native.SourceConstraint
@@ -176,7 +178,7 @@ __all__ = [
     "Builder", "SchemaPrim", "schema", "ControlAPI", "MoverAPI",
     "Rig", "Pose", "PointFrame",
     "Handle", "Mover", "Control", "Joint", "Solver", "FkChain", "TwoBoneIk",
-    "BlendPointFrames", "TwistDistribution", "Ribbon", "SplineIk",
+    "BlendPointFrames", "TwistDistribution", "Ribbon", "SplineIk", "SpringIk",
     "Constraint", "SourceConstraint", "AimConstraint", "PositionConstraint",
     "RotationConstraint", "ScaleConstraint", "ParentConstraint",
     "SingleChainIkConstraint", "HarmonicsConstraint",
@@ -192,6 +194,7 @@ __all__ = [
     "MoverChain",
     "bone2d_clamp_local_angle", "bone2d_cross_scale",
     "load_schema_plugin", "identity",
+    "proxy_source", "is_proxy_avar", "authoritative_avar",
     "export_baked", "InverseResult", "solve_parameters",
     "binding", "generate_skin_weights",
 ]
@@ -329,6 +332,7 @@ _CONCRETE_SCHEMA_NAMES = (
     "WrinkleMover",
     "SphereWeight",
     "SplineIk",
+    "SpringIk",
     "StaticWeight",
     "SurfaceMover",
     "TwistDistribution",
