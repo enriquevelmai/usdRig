@@ -401,8 +401,11 @@ RigExecImagingRegistry::_RetireAffectedTimesLocked(
         const RigExecFrameCacheKey &oldKey = entry.second;
         const double stamped = time.IsDefault() ? 0.0 : time.GetValue();
         RigExecEntryProvenance provenance;
+        // A time an earlier edit retired holds the pose from before that
+        // edit: carrying it would file that pose under the current key.
         bool affected = true;
-        if (cache && cache->LookupProvenance(oldKey, &provenance) &&
+        if (cache && !_warmIndex->IsDirtied(rig, stamped) &&
+            cache->LookupProvenance(oldKey, &provenance) &&
             provenance.unfoldedControlDigest != 0) {
             affected = _EntryAffectedByEdit(provenance, dirty, noticePaths);
         }

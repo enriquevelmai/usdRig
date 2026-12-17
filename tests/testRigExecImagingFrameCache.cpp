@@ -83,6 +83,8 @@
 //   * CARRY. A constant patch re-keys provenance-clean entries (new key,
 //     old evicted, proof re-pointed) with zero recompute while full
 //     siblings retire; the carried frame serves with zero pulls.
+//   * STAYS RETIRED. An edit that reaches nothing in the rig never carries
+//     a frame an earlier edit retired.
 //   * SCOPED-CANCEL. A gated old job for a purged time drops on fence-token
 //     mismatch (never overwriting the requeued result) while untouched
 //     times publish under the same generation.
@@ -2861,6 +2863,13 @@ TestWarmFrameIndexStates()
     CHECK(index.State(rig, 2.0, 3, 7) == RigExecWarmFrameState::Cached);
     CHECK(index.State(rig, 2.0, 2, 7) == RigExecWarmFrameState::Dirty);
     CHECK(index.State(rig, 2.0, 3, 8) == RigExecWarmFrameState::Dirty);
+    // A retired time stays so until a completion replaces it.
+    CHECK(!index.IsDirtied(rig, 1.0));
+    CHECK(!index.IsDirtied(rig, 2.0));
+    index.NoteDirtied(rig, 2.0);
+    CHECK(index.IsDirtied(rig, 2.0));
+    index.NoteCompleted(rig, 2.0, key, 3);
+    CHECK(!index.IsDirtied(rig, 2.0));
     // A drained old key retires nothing; the recorded key retires.
     index.NoteEvicted(rig, RigExecFrameCacheKey{7, 10}, 2.0);
     CHECK(index.State(rig, 2.0, 3, 7) == RigExecWarmFrameState::Cached);
@@ -4334,6 +4343,65 @@ TestCarryOverRekeysCleanEntries()
     CHECK(registry->SetTime(UsdTimeCode(1.0)));
     CHECK(registry->SetTime(UsdTimeCode(2.0)));
     CHECK(registry->GetSessionEvaluationCount(rig) == pulls + 2);
+    registry->Deactivate();
+}
+
+// STAYS RETIRED. A frame an edit retired stays retired through the edits that
+// follow it: one that reaches nothing in the rig must not carry the pose from
+// before the first edit into the key of the pose after it. With nothing
+// animated, every frame shares that key.
+void
+TestUnrelatedEditKeepsRetiredFramesRetired()
+{
+    std::printf("progress: TestUnrelatedEditKeepsRetiredFramesRetired\n");
+    std::fflush(stdout);
+    SetEnv("RIGEXEC_FRAME_CACHE", "on");
+    SetEnv("RIGEXEC_FRAME_CACHE_VERIFY", "0");
+    if (RigExecFrameCacheModeFromEnvironment() == RigExecFrameCacheMode::Off) {
+        return;
+    }
+    const SdfPath rig("/Asset/Rig");
+    const SdfPath moved("/Asset/Geom/Mesh_0");
+    const SdfPath other("/Asset/Geom/Other");
+    UsdStageRefPtr stage = MakeTinyRig(/*staticY=*/true);
+    stage->DefinePrim(other, TfToken("Mesh"));
+    UsdAttribute tx =
+        stage->GetAttributeAtPath(SdfPath("/Asset/Rig/AlongX.avars:tx"));
+    UsdAttribute ty =
+        stage->GetAttributeAtPath(SdfPath("/Asset/Rig/AlongY.avars:ty"));
+    tx.Clear();
+    tx.Set(10.0);
+
+    const RigExecImagingRegistry::Ptr registry =
+        RigExecImagingRegistry::ForStage(stage, /* create = */ true);
+    CHECK(registry);
+    if (!registry) {
+        return;
+    }
+    std::vector<std::string> errors;
+    CHECK(registry->Activate(stage, rig, UsdTimeCode(1.0), &errors));
+
+    double pose = 20.0;
+    for (const SdfPath &hidden : {other, moved}) {
+        for (const double frame : {1.0, 2.0, 3.0}) {
+            CHECK(registry->SetTime(UsdTimeCode(frame)));
+        }
+        const _GenerationGeometry before =
+            _CaptureGeometry(registry->GetStore()->Get());
+        ty.Set(pose += 5.0);
+        const _GenerationGeometry posed =
+            _CaptureGeometry(registry->GetStore()->Get());
+        CHECK(!posed.points.empty());
+        CHECK(!_SameGeometry(before, posed));
+        stage->GetPrimAtPath(hidden)
+            .GetAttribute(TfToken("visibility"))
+            .Set(TfToken("invisible"));
+        for (const double frame : {3.0, 2.0, 1.0}) {
+            CHECK(registry->SetTime(UsdTimeCode(frame)));
+            CHECK(_SameGeometry(posed,
+                                _CaptureGeometry(registry->GetStore()->Get())));
+        }
+    }
     registry->Deactivate();
 }
 
@@ -7568,6 +7636,7 @@ main(int argc, char **argv)
     TestConnectedChainSourceRetiresFrames(examplesDir);
     TestWrinkleParameterEditsRetireAndRewarm();
     TestCarryOverRekeysCleanEntries();
+    TestUnrelatedEditKeepsRetiredFramesRetired();
     TestScopedCancelDropsOldJobsOnTokenMismatch();
     TestRunningFirstFillEditDropsOldResult();
     TestEditOneControlRetiresAndRewarms();

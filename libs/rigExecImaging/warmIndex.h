@@ -8,8 +8,9 @@
 //     key for a republished time retires nothing) and by Clear;
 //   * the queue visibility (queued/running), fed by the scheduler's
 //     per-frame transition hooks.
-// Dirtiness is computed, not stored: a completion under an older generation
-// or compiled rig than the query's is dirty.
+// A completion under an older generation or compiled rig than the query's is
+// dirty, which is computed, and so is one an edit retired by its time, which is
+// stored (NoteDirtied).
 // Proofs are NOT consulted here -- no per-frame sampling on the query path,
 // and no callbacks into bridges, which sessions may destroy under live jobs.
 // Locking: the index mutex is a leaf, taken under the registry mutex (query,
@@ -139,6 +140,10 @@ public:
     /// reads uncached, never dirty). Cleared by the next completion,
     /// eviction, or reset.
     void NoteDirtied(const SdfPath &rig, double timeValue);
+
+    /// Whether the time holds a completion that NoteDirtied retired and
+    /// nothing has replaced yet.
+    bool IsDirtied(const SdfPath &rig, double timeValue) const;
 
     /// Every time value holding a completion for the rig, in index order.
     /// The scoped-cancel path uses these (plus the scheduler's queued
