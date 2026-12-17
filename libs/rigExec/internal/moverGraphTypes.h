@@ -268,7 +268,7 @@ struct RigExecProviderValues {
     /// revision's declared phase, or null when the mover named none. A
     /// POINTER because "named" is the guard, never "identity": a
     /// transform-driven wire whose points are posed carries both control
-    /// polygons by it (RigExecCarryWireCurves), and a rig naming nothing
+    /// polygons by it (RigExecWireDriverFrame), and a rig naming nothing
     /// must take the untouched branch.
     const GfMatrix4d *carry = nullptr;
     /// Bound computeWeightPacket, or null to use inputs:defaultWeight.

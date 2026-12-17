@@ -79,12 +79,21 @@ enum WireField : uint32_t {
 };
 
 /// One driver measured in its space, kept for the control points that
-/// share the pair.
+/// share the pair. Measured in the posed frame, \c m and \c at are the
+/// driver's and the space's own maps; otherwise \c m alone is the offset.
 struct Measured {
     size_t driver = 0;
     size_t space = 0;
     Mat4r m;
-    Vec3r scale;
+    Mat4r at;
+    bool posed = false;
+    Vec3r scale = Vec3r(1.0, 1.0, 1.0);
+
+    /// How far the driver moves \p p from where its space has it.
+    Vec3r Offset(const Vec3r &p) const
+    {
+        return m.TransformAffine(p) - (posed ? at.TransformAffine(p) : p);
+    }
 };
 
 /// What every range of a node reads this frame: the curves, their layout
@@ -118,9 +127,10 @@ ToDouble(const Vec3f &v)
 }
 
 /// Poses \p state's rest curve by \p table as the wire's drivers move it:
-/// the base drivers move the rest curve too, the drivers add their offset
-/// from their spaces, scaled into a posed point frame or carried by
-/// \p carry.
+/// the base drivers move the rest curve too, always by their local offset,
+/// since the drivers and \p carry map the curve they leave. The drivers add
+/// their offset from their spaces, brought to a posed point frame by the
+/// space's scale or by \p carry.
 void
 PoseDrivers(const RigExecArray<Mat4r> &table, size_t t, size_t s, size_t bt,
             const RigExecArray<float> *weights,
@@ -136,17 +146,17 @@ PoseDrivers(const RigExecArray<Mat4r> &table, size_t t, size_t s, size_t bt,
     };
     state->measured.clear();
     const auto measured = [&](size_t first, size_t count, size_t spaceFirst,
-                              size_t spaceCount, size_t j, Vec3r *spaceScale) {
+                              size_t spaceCount, size_t j, bool inPosedSpace) {
         const size_t ti = first + pick(count, j);
-        if (spaceCount == 0)
-            return table[ti];
+        if (spaceCount == 0) {
+            Measured plain;
+            plain.m = table[ti];
+            return plain;
+        }
         const size_t si = spaceFirst + pick(spaceCount, j);
         for (const Measured &hit : state->measured)
-            if (hit.driver == ti && hit.space == si) {
-                if (spaceScale)
-                    *spaceScale = hit.scale;
-                return hit.m;
-            }
+            if (hit.driver == ti && hit.space == si)
+                return hit;
         Mat4r m = table[ti];
         Mat4r space = table[si];
         const Vec3r k = rigExec::RigExecFrameScaleT<Vec3r>(space);
@@ -158,38 +168,38 @@ PoseDrivers(const RigExecArray<Mat4r> &table, size_t t, size_t s, size_t bt,
             m = m * unscale;
             space = space * unscale;
         }
-        m = posedDelta ? rigExec::RigExecMeasureInPosedSpaceT(m, space)
-                       : rigExec::RigExecMeasureInSpaceT(m, space);
-        if (spaceScale)
-            *spaceScale = k;
-        state->measured.push_back({ti, si, m, k});
-        return m;
+        if (!inPosedSpace)
+            m = rigExec::RigExecMeasureInSpaceT(m, space);
+        state->measured.push_back({ti, si, m, space, inPosedSpace, k});
+        return state->measured.back();
     };
     const bool carried = posedPoints && carry;
     state->posed.resize(state->rest.size());
     for (size_t j = 0; j < state->rest.size(); ++j) {
         Vec3f &rest = state->rest[j];
         if (bt > 0) {
-            const Mat4r b = measured(t + s, bt, t + s + bt, bs, j, nullptr);
-            const float wb = weightAt(baseWeights, j);
-            const Vec3f moved = ToFloat(b.TransformAffine(ToDouble(rest)));
-            rest = rest + (moved - rest) * wb;
+            const Measured b = measured(t + s, bt, t + s + bt, bs, j, false);
+            rest = rest +
+                   ToFloat(b.Offset(ToDouble(rest))) * weightAt(baseWeights, j);
         }
-        Vec3r scale(1.0, 1.0, 1.0);
-        const Mat4r m = measured(0, t, t, s, j, &scale);
-        const float w = weightAt(weights, j);
-        const Vec3f moved = ToFloat(m.TransformAffine(ToDouble(rest)));
-        Vec3f displacement = (moved - rest) * w;
-        if (posedPoints && !carried)
-            displacement = Vec3f(displacement[0] * float(scale[0]),
-                                 displacement[1] * float(scale[1]),
-                                 displacement[2] * float(scale[2]));
-        state->posed[j] = rest + displacement;
+        const Measured driver = measured(0, t, t, s, j, posedDelta);
+        Vec3f displacement =
+            ToFloat(driver.Offset(ToDouble(rest))) * weightAt(weights, j);
+        if (posedPoints && (!carried || driver.posed))
+            displacement = Vec3f(displacement[0] * float(driver.scale[0]),
+                                 displacement[1] * float(driver.scale[1]),
+                                 displacement[2] * float(driver.scale[2]));
+        if (!carried) {
+            state->posed[j] = rest + displacement;
+            continue;
+        }
+        // A posed offset is already where the carry takes the curve.
+        const Vec3f from = rest;
+        rest = ToFloat(carry->TransformAffine(ToDouble(from)));
+        state->posed[j] = driver.posed ? rest + displacement
+                                       : ToFloat(carry->TransformAffine(
+                                             ToDouble(from + displacement)));
     }
-    if (carried)
-        for (std::vector<Vec3f> *curve : {&state->rest, &state->posed})
-            for (Vec3f &p : *curve)
-                p = ToFloat(carry->TransformAffine(ToDouble(p)));
 }
 
 rigExec::RigExecRangePlan

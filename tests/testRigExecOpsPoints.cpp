@@ -2858,12 +2858,13 @@ PoseWireDriversReal(const std::vector<GfMatrix4d> &gfTable, size_t t, size_t s,
     const auto pick = [](size_t count, size_t j) {
         return count <= 1 ? size_t(0) : j % count;
     };
-    const auto measured = [&](size_t first, size_t count, size_t spaceFirst,
-                              size_t spaceCount, size_t j, RrVec3r *scale) {
-        const size_t ti = first + pick(count, j);
+    const auto offset = [&](size_t first, size_t count, size_t spaceFirst,
+                            size_t spaceCount, size_t j, const GfVec3f &p,
+                            bool inPosedSpace, RrVec3r *scale) {
+        RrMat4r m = table[first + pick(count, j)];
         if (spaceCount == 0)
-            return table[ti];
-        RrMat4r m = table[ti], space = table[spaceFirst + pick(spaceCount, j)];
+            return TransformReal(m, p) - p;
+        RrMat4r space = table[spaceFirst + pick(spaceCount, j)];
         const RrVec3r k = RigExecFrameScaleT<RrVec3r>(space);
         if ((posedPoints || posedDelta) && k != RrVec3r(1.0, 1.0, 1.0)) {
             RrMat4r unscale(RigExecReal(1.0));
@@ -2875,38 +2876,140 @@ PoseWireDriversReal(const std::vector<GfMatrix4d> &gfTable, size_t t, size_t s,
         }
         if (scale)
             *scale = k;
-        return posedDelta ? RigExecMeasureInPosedSpaceT(m, space)
-                          : RigExecMeasureInSpaceT(m, space);
+        return inPosedSpace
+                   ? TransformReal(m, p) - TransformReal(space, p)
+                   : TransformReal(RigExecMeasureInSpaceT(m, space), p) - p;
     };
     const bool carried = posedPoints && gfCarry;
+    const bool inPosedSpace = posedDelta && s > 0;
     posed->resize(rest->size());
     for (size_t j = 0; j < rest->size(); ++j) {
         GfVec3f &r = (*rest)[j];
-        if (bt > 0) {
-            const RrMat4r b = measured(t + s, bt, t + s + bt, bs, j, nullptr);
-            const float wb = baseWeights.empty()
-                                 ? 1.0f
-                                 : baseWeights[pick(baseWeights.size(), j)];
-            const GfVec3f moved = TransformReal(b, r);
-            r = r + (moved - r) * wb;
-        }
+        if (bt > 0)
+            r = r + offset(t + s, bt, t + s + bt, bs, j, r, false, nullptr) *
+                        (baseWeights.empty()
+                             ? 1.0f
+                             : baseWeights[pick(baseWeights.size(), j)]);
         RrVec3r scale(1.0, 1.0, 1.0);
-        const RrMat4r m = measured(0, t, t, s, j, &scale);
-        const float w =
-            weights.empty() ? 1.0f : weights[pick(weights.size(), j)];
-        const GfVec3f moved = TransformReal(m, r);
-        GfVec3f d = (moved - r) * w;
-        if (posedPoints && !carried)
+        GfVec3f d = offset(0, t, t, s, j, r, inPosedSpace, &scale) *
+                    (weights.empty() ? 1.0f : weights[pick(weights.size(), j)]);
+        if (posedPoints && (!carried || inPosedSpace))
             d = GfVec3f(d[0] * float(scale[0]), d[1] * float(scale[1]),
                         d[2] * float(scale[2]));
-        (*posed)[j] = r + d;
-    }
-    if (carried) {
+        if (!carried) {
+            (*posed)[j] = r + d;
+            continue;
+        }
         const RrMat4r carry = RigExecToRr(*gfCarry);
-        for (std::vector<GfVec3f> *curve : {rest, posed})
-            for (GfVec3f &p : *curve)
-                p = TransformReal(carry, p);
+        const GfVec3f from = r;
+        r = TransformReal(carry, from);
+        (*posed)[j] = inPosedSpace ? r + d : TransformReal(carry, from + d);
     }
+}
+
+// A posed wire bends a limb the same wherever the limb is: turning and
+// moving the driver and its space together only turns the bend with them,
+// with the master that moved them named as the carry or not, and with a base
+// motion under the driver or not.
+void
+TestPosedWireRidesItsSpace()
+{
+    using namespace rigExecOps;
+    Grid grid(5, 9);
+    const std::vector<GfVec3f> rest = {
+        {0, 0, 0}, {2, 1, 0}, {4, 1, 0}, {6, 0, 0}};
+    WirePayload payload;
+    payload.order = 4;
+    payload.knots = {0, 0, 0, 0, 1, 1, 1, 1};
+    payload.dropoffDistance = 10.0;
+    payload.drivers = payload.spaces = 1;
+    const std::vector<RrVec3f> curvePoints = RigExecTestRr(rest);
+    const std::vector<GfVec2f> bind = RigExecBindWire(
+        grid.points,
+        RigExecNurbsCurve{&curvePoints, payload.order, &payload.knots});
+    RigExecArray<rigExecStd::Vec2f> bindArray(bind.size());
+    for (size_t i = 0; i < bind.size(); ++i)
+        bindArray[i] = rigExecStd::Vec2f(bind[i][0], bind[i][1]);
+    const Points restArray = ToStd(rest);
+    // The driver's bend about its pivot at (3, 1, 0).
+    const GfVec3d pivot(3, 1, 0);
+    GfMatrix4d to(1.0), turn(1.0), back(1.0);
+    to.SetTranslate(-pivot);
+    turn.SetRotate(GfRotation(GfVec3d(0, 0, 1), 25.0));
+    back.SetTranslate(pivot);
+    const GfMatrix4d bend = to * turn * back;
+    GfMatrix4d baseMotion(1.0);
+    baseMotion.SetRotate(GfRotation(GfVec3d(1, 0, 1), 10.0));
+    baseMotion.SetTranslateOnly(GfVec3d(0.5, 1.0, 1.5));
+    const uint8_t yes = 1, no = 0;
+    const auto bent = [&](const GfMatrix4d &placed, const GfMatrix4d *carry,
+                          bool based, bool spaced = true,
+                          bool posedDelta = true) {
+        payload.spaces = spaced ? 1 : 0;
+        payload.bases = based ? 1 : 0;
+        std::vector<GfVec3f> skinned;
+        for (const GfVec3f &p : grid.points)
+            skinned.emplace_back(placed.TransformAffine(GfVec3d(p)));
+        const Points in = ToStd(skinned);
+        std::vector<GfMatrix4d> matrices = {spaced ? bend * placed : bend};
+        if (spaced)
+            matrices.push_back(placed);
+        if (based) {
+            matrices.push_back(baseMotion * placed);
+            matrices.push_back(placed);
+        }
+        RigExecArray<rigExecStd::Mat4r> table(matrices.size());
+        for (size_t k = 0; k < matrices.size(); ++k)
+            table[k] = ToStd(matrices[k]);
+        const rigExecStd::Mat4r carried = ToStd(placed);
+        std::vector<const RigExecPortHandle *> ports = {
+            &WirePoints(),  &WireRestCurve(),   &WireBindCoords(),
+            &WireDrivers(), &WirePosedPoints(), &WirePosedDelta()};
+        std::vector<const void *> values = {
+            &in, &restArray, &bindArray, &table, &yes, posedDelta ? &yes : &no};
+        if (carry) {
+            ports.push_back(&WireCarry());
+            values.push_back(&carried);
+        }
+        Node node(Wire(), ports, WireOut(), &payload);
+        Points out;
+        std::string error;
+        CHECK(node.Run(values, &out, &error));
+        return out;
+    };
+    GfMatrix4d placed(1.0);
+    placed.SetRotate(GfRotation(GfVec3d(1, 2, 0), 70.0));
+    placed.SetTranslateOnly(GfVec3d(100.0, -20.0, 35.0));
+    GfMatrix4d doubled(1.0);
+    doubled.SetScale(2.0);
+    for (const bool based : {false, true}) {
+        const Points at = bent(GfMatrix4d(1.0), nullptr, based);
+        double bend0 = 0.0;
+        for (size_t i = 0; i < at.Size(); ++i)
+            bend0 = std::max(
+                bend0, std::abs(double(at[i][1]) - double(grid.points[i][1])));
+        CHECK(bend0 > 0.5);
+        for (const GfMatrix4d &where : {placed, doubled * placed})
+            for (const GfMatrix4d *carry :
+                 {(const GfMatrix4d *)nullptr, &where}) {
+                const Points moved = bent(where, carry, based);
+                double worst = 0.0;
+                for (size_t i = 0; i < at.Size(); ++i) {
+                    const GfVec3d want = where.TransformAffine(
+                        GfVec3d(at[i][0], at[i][1], at[i][2]));
+                    for (int c = 0; c < 3; ++c)
+                        worst = std::max(
+                            worst, std::abs(want[c] - double(moved[i][c])));
+                }
+                CHECK(worst < 1e-3);
+            }
+    }
+    // Without a space there is no posed frame to measure in.
+    const Points posedFrame = bent(placed, &placed, false, false, true),
+                 localFrame = bent(placed, &placed, false, false, false);
+    CHECK(posedFrame.Size() == localFrame.Size() &&
+          std::equal(posedFrame.Data(), posedFrame.Data() + posedFrame.Size(),
+                     localFrame.Data()));
 }
 
 void
@@ -6041,6 +6144,7 @@ main()
     TestRecomputeExtent();
     TestWire();
     TestWireWeights();
+    TestPosedWireRidesItsSpace();
     TestRibbon();
     TestSurfaceProjector();
     TestShaderDials();

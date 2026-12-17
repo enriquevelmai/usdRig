@@ -124,12 +124,6 @@ RigExecMeasureFromReference(const GfMatrix4d &transform,
     return RigExecMeasureFromReferenceT(transform, reference);
 }
 
-inline GfMatrix4d
-RigExecMeasureInPosedSpace(const GfMatrix4d &transform, const GfMatrix4d &space)
-{
-    return RigExecMeasureInPosedSpaceT(transform, space);
-}
-
 /// The offset a cluster applies in the frame its points are in
 /// (RigExecClusterInPointFrameT).
 inline GfMatrix4d
@@ -139,91 +133,60 @@ RigExecClusterInPointFrame(const GfMatrix4d &m, const GfMatrix4d &space,
     return RigExecClusterInPointFrameT<GfVec3d>(m, space, posedPoints, carry);
 }
 
-/// Carries a transform-driven wire's two control polygons into the frame
-/// its POINTS are already in. The wire's counterpart of
-/// RigExecClusterInPointFrame: the same correction, applied to a
-/// difference vector instead of an offset matrix.
-///
-/// The applier adds `posed(u) - rest(u)`, and for a driver measured as
-/// `T * S^-1` that difference is master-invariant by construction: under a
-/// master motion M both T and S pick up M and it cancels. The control
-/// points the driver is applied to are the curve's AUTHORED ones, so the
-/// delta is computed wholly in the uncarried frame -- and then added to
-/// points a skin has already carried by M:
-///
-///     gets    p*M + d
-///     wants   (p + d)*M  =  p*M + d*M_linear
-///
-/// A translation leaves a difference vector alone, which is why this is
-/// invisible under a moved master and shows only under a rotated or
-/// scaled one. Transforming BOTH polygons by the carry makes the kernel's
-/// difference `d*M_linear`: the translation cancels in the subtraction,
-/// and NURBS evaluation commutes with an affine map because the basis is
-/// a partition of unity, so Evaluate(carried CVs) == carry(Evaluate(CVs)).
-/// The bind table (u, d) was measured against the authored rest curve and
-/// stays valid, because the carry moves both curves equally. Without the
-/// carry, wires under a turned master leave a non-rigid residual; with it,
-/// the rig is rigid to the floor every other mover leaves.
-///
-/// Same guard rule as the cluster: called when a carry was NAMED, never because
-/// it is identity. A named carry already holds the master's scale, so the
-/// scale-only correction an uncarried posed wire gets (its displacement
-/// multiplied by the measuring space's scale) is NOT applied beside it; the two
-/// never compose.
-inline void
-RigExecCarryWireCurves(std::vector<GfVec3f> *rest, std::vector<GfVec3f> *posed,
-                       const GfMatrix4d &carry)
-{
-    for (GfVec3f &p : *rest) {
-        p = GfVec3f(carry.TransformAffine(GfVec3d(p)));
-    }
-    for (GfVec3f &p : *posed) {
-        p = GfVec3f(carry.TransformAffine(GfVec3d(p)));
-    }
-}
-
 /// How a transform-driven wire measures its drivers.
 ///
 /// \p posedPoints is rigExec:pointFrame == "posed" (the wire runs after a
 /// skin on its target), \p posedDelta is rigExec:driverDeltaFrame ==
 /// "posed" (the offset is applied in the space's current frame), and
 /// \p carry is rigExec:space's computeMatrix, or null when none is named.
+///
+/// Carrying a local offset moves both control polygons by \p carry, so the
+/// displacement turns and scales with the points a skin already carried (the
+/// translation cancels, and the bind table stays valid because both curves
+/// move equally); the space's scale is not applied beside it. A posed offset
+/// is measured where the rig already is: only the rest polygon is carried,
+/// and the space's scale goes back on as on an uncarried wire.
 struct RigExecWireDriverFrame {
     bool posedPoints = false;
     bool posedDelta = false;
     const GfMatrix4d *carry = nullptr;
 };
 
-/// One driver's offset from its space, as a wire applies it.
+/// How far one driver moves \p point, a control point of the rest curve.
 ///
-/// "local" is RigExecMeasureInSpace and "posed" RigExecMeasureInPosedSpace.
+/// "local" applies the driver's offset from its space (RigExecMeasureInSpace)
+/// to the point where it is authored. "posed" compares where the driver and
+/// its space each take the point: both are rest -> pose maps, so this is the
+/// offset about the driver's posed pivot, read where the space carries the
+/// curve. Without a \p space the driver's own map moves the point.
 /// When either frame option is posed and the space carries a scale, both
 /// matrices are unscaled first so the offset is measured in the asset's own
 /// units; \p spaceScale receives that scale for the posed-point correction.
-/// A wire asking for neither keeps the plain measurement bit for bit. The
-/// runtime twin is the `measured` lambda in RrGeoAssembleWire.
-inline GfMatrix4d
-RigExecMeasureWireDriver(const GfMatrix4d &transform, const GfMatrix4d &space,
-                         const RigExecWireDriverFrame &frame,
-                         GfVec3d *spaceScale)
+/// The runtime twin is PoseDrivers in wireOp.cpp.
+inline GfVec3d
+RigExecWireDriverOffset(const GfMatrix4d &transform, const GfMatrix4d *space,
+                        const RigExecWireDriverFrame &frame,
+                        const GfVec3d &point, GfVec3d *spaceScale)
 {
-    const GfVec3d k = RigExecFrameScale(space);
+    if (!space) {
+        return transform.TransformAffine(point) - point;
+    }
+    const GfVec3d k = RigExecFrameScale(*space);
     if (spaceScale) {
         *spaceScale = k;
     }
+    GfMatrix4d driver = transform, at = *space;
     if ((frame.posedPoints || frame.posedDelta) &&
         k != GfVec3d(1.0, 1.0, 1.0)) {
         GfMatrix4d unscale(1.0);
         unscale.SetScale(GfVec3d(1.0 / k[0], 1.0 / k[1], 1.0 / k[2]));
-        const GfMatrix4d unscaledTransform = transform * unscale;
-        const GfMatrix4d unscaledSpace = space * unscale;
-        return frame.posedDelta
-                   ? RigExecMeasureInPosedSpace(unscaledTransform,
-                                                unscaledSpace)
-                   : RigExecMeasureInSpace(unscaledTransform, unscaledSpace);
+        driver = driver * unscale;
+        at = at * unscale;
     }
-    return frame.posedDelta ? RigExecMeasureInPosedSpace(transform, space)
-                            : RigExecMeasureInSpace(transform, space);
+    return frame.posedDelta
+               ? driver.TransformAffine(point) - at.TransformAffine(point)
+               : RigExecMeasureInSpace(driver, at).TransformAffine(point) -
+                     point;
 }
 
 /// RIGEXEC_ENABLE_SIMD (default true), read once when the library loads.
