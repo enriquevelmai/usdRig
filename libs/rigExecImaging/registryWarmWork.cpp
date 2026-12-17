@@ -377,9 +377,9 @@ RigExecImagingRegistry::BuildWarmWork(const SdfPath &rig, UsdTimeCode time,
     }
     const RigExecRigEvaluator &evaluator = session->bridge->GetEvaluator();
     // The cached route, when the burst prepared one for this rig's
-    // program: prepared pins, visit sets, and compiled rig signature, with static
-    // reads and digests served from the burst maps. Anything else takes
-    // the plain per-frame route below, which re-derives everything.
+    // program: prepared pins, override placement, and compiled rig signature,
+    // with static reads and digests served from the burst maps. Anything else
+    // takes the plain per-frame route below, which re-derives everything.
     const std::vector<RigExecValueOverride> overrides =
         session->bridge->GetInteractiveOverrides();
     const RigExecBakedProgram *program = evaluator.GetBakedProgram();
@@ -552,7 +552,7 @@ RigExecImagingRegistry::BuildWarmWork(const SdfPath &rig, UsdTimeCode time,
     warmPhase("Warm.EnqueueProofRetained");
     auto retained =
         std::make_shared<RigExecRetainedFrameState>(std::move(retainedState));
-    const size_t retainedBytes = retained->RetainedBytes();
+    const RigExecRetainedCost retainedCost = retained->RetainedCost();
     RigExecEntryProvenance provenance = RigExecFullEvalProvenance(
         RigExecProgramView(program), RigExecTicksOf(time));
     provenance.unfoldedControlDigest = unfoldedDigest;
@@ -563,7 +563,7 @@ RigExecImagingRegistry::BuildWarmWork(const SdfPath &rig, UsdTimeCode time,
         std::make_shared<RigExecFrameInputs>(std::move(inputs));
     RigExecWarmWork work = [jobInputs, context, key, cache, scheduler, rig,
                             cancel, runner, frozen, frozenPatch, workspaces,
-                            warmIndex, retained, retainedBytes, provenance,
+                            warmIndex, retained, retainedCost, provenance,
                             progressPublication, publishObserver](
                                const RigExecWarmRequest &request) {
         // Phase marks go to the scheduler's per-run timings (null unless
@@ -619,7 +619,7 @@ RigExecImagingRegistry::BuildWarmWork(const SdfPath &rig, UsdTimeCode time,
         }
         const bool pubOk = RigExecPublishBackgroundCompletion(
             cache, key, request.time, frame, request.generation, scheduler, rig,
-            request.fenceToken, retained, retainedBytes, &provenance,
+            request.fenceToken, retained, retainedCost, &provenance,
             warmIndex.get());
         workerPhase("Warm.WorkerPublish");
         if (!pubOk) {

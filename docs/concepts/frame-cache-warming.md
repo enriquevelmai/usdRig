@@ -23,8 +23,11 @@ re-evaluation.
 - **Edit a mover parameter** and the strip shows affected frames as dirty
   while the edit is in progress. Once the edit settles, warming samples
   the changed inputs and refills those frames automatically.
-- **During playback** warming gets out of the way: the sweep skips frames
-  the playhead already passed.
+- **During playback** warming runs ahead of the playhead: with every frame
+  played, usdview hands the workers the next missing frames they can have
+  ready in time. The sweep of the rest of the range pauses, and its jobs the
+  playhead already passed are dropped. The first pass over a range plays from
+  the cache after its first frames, when the workers keep up with it.
 
 The usdview integration paces playback with a Qt timer rather than sleeping on
 the UI thread. This leaves time for each requested frame to paint while keeping
@@ -51,11 +54,19 @@ the stage's playback rate and frame step. Deactivation restores usdview's timer.
 
 ## What it costs
 
-- **Memory, bounded per rig:** 1280 MiB by default — about 420 full biped
-  frames, against the 80 of the ±8 neighborhood plus a ±32 sweep — with
-  least-recently-used eviction past the cap. Long sessions cannot grow it.
-- **CPU:** two background workers at below-normal priority. They run hot
-  while the UI is idle and yield while it is busy.
+- **Memory, bounded per rig:** 1280 MiB by default, with least-recently-used
+  eviction past the cap. The cap counts each frame's pose and the samples that
+  are its own, and once each table of constants the frames share. An edit
+  starts a new table, which goes with the last frame sampled under it, so a
+  long session of edits stays under the cap too.
+  A range longer than the cap holds warms the frames nearest the playhead
+  and no farther; `RIGEXEC_FRAME_CACHE_MB` moves the cap.
+- **CPU:** background workers at below-normal priority: two, or four on a
+  machine with 16 or more hardware threads. They run hot while the UI is idle
+  and during a first pass of playback, and yield while the UI is busy.
+- **Memory, per worker:** each worker that has run a job for a rig keeps its
+  own copy of the rig's evaluated state, outside the cache's cap: about 1 GB
+  on the heaviest character measured.
 - **One short burst per edit:** sampling the ±8 neighborhood's inputs at
   enqueue costs about 1.2 ms on the heaviest measured rig, then the pool
   drains it in about 25 ms.
@@ -77,11 +88,13 @@ reason. It does not select a different evaluator.
 |---|---|---|
 | `RIGEXEC_FRAME_CACHE` | `on` | `on`, `off`, or `warm-off` (serve cached frames, but fill nothing in the background). `off` restores exact current behavior — the rollback is one variable. |
 | `RIGEXEC_ENABLE_PARALLEL_EVAL=0` | unset | Cache reads are still served; background fill is disabled. |
+| `RIGEXEC_FRAME_CACHE_MB` | `1280` | The memory bound of each rig's cache, in MiB. Raise it when a shot's range is longer than the frames the cache holds: frames past the bound are evaluated every time they play. |
 | `RIGEXEC_FRAME_CACHE_VERIFY=1` | off | Shadow mode: every cache hit is also live-evaluated and compared, and mismatches are reported as diagnostics. For debugging, not for production. |
 
 Each rig reads `RIGEXEC_FRAME_CACHE` and `RIGEXEC_FRAME_CACHE_VERIFY` when it
 activates. To apply a change to rigs that are already active, call
-`RigExecImagingRegistry::RefreshFrameCacheSettings()`.
+`RigExecImagingRegistry::RefreshFrameCacheSettings()`. `RIGEXEC_FRAME_CACHE_MB`
+is read when a rig activates and stands until it deactivates.
 
 ## Limits worth knowing
 
@@ -93,6 +106,17 @@ activates. To apply a change to rigs that are already active, call
   frame cache.
 - The cache is **in memory only** — there is no on-disk persistence, so
   restarting the session starts cold.
+
+## Warming ahead of playback
+
+A host calls `OnPlaybackAdvanced` after `SetTime` for each frame it plays. For
+each rig the call keeps at most two jobs per worker in flight, and samples
+their inputs for half the idle sweep's time (4 ms). It leaves alone the frames nearest the
+playhead: a job started for one of them would still run when it is played, and
+the frame would be evaluated twice. That lead is two frames per worker, and
+grows by one for each frame a job is late by, so a rig the workers take long to
+evaluate gets its frames farther ahead. It starts again when the playhead jumps
+back. A frame that is not ready evaluates live, as without warming.
 
 ## Implementation
 

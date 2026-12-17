@@ -1,10 +1,11 @@
 // benchPlayback -- what pressing play costs, tick by tick, with warming on.
 // Simulates exactly what the usdview plugin does on every playback tick
-// (_OnFrameChanged with no pending edit): SetTime(frame) then OnIdle().
+// (_OnFrameChanged with no pending edit): SetTime(frame) then
+// OnPlaybackAdvanced(), with the played frames as the warm range.
 // Two passes: a cold first play paced at 24 fps (the playhead a user
 // watches), then an unpaced SetTime-only replay of the same frames (what
 // memoization alone serves on a second visit). Reports per-tick SetTime /
-// OnIdle costs, evaluator pulls, frame-cache hits/misses, and scheduler
+// warming costs, evaluator pulls, frame-cache hits/misses, and scheduler
 // completions, so a "playback feels slow" report can be attributed to the
 // tick path, the warming race, or the cache rather than guessed at.
 // Prints human-readable numbers; asserts nothing, so it is built but
@@ -195,6 +196,11 @@ main(int argc, char **argv)
             return 1;
         }
     }
+    std::vector<double> range;
+    for (int tick = 0; tick < frameCount; ++tick) {
+        range.push_back(startValue + double(tick));
+    }
+    registry->SetWarmRange(rig, range);
     // Cold first play: no priming commit. A real session warms the held
     // playhead only after an edit (the release flush) or a scrub, so a
     // user who opens the stage and immediately presses play starts here.
@@ -209,10 +215,11 @@ main(int argc, char **argv)
         }
     }
     const size_t evalsAtOpen = registry->GetSessionEvaluationCount(rig);
-    std::printf("pass 1: cold first play, %d ticks (SetTime + OnIdle)\n",
+    std::printf("pass 1: cold first play, %d ticks (SetTime + "
+                "OnPlaybackAdvanced)\n",
                 frameCount);
     std::vector<double> setTimes;
-    std::vector<double> idles;
+    std::vector<double> warmTimes;
     const auto playStart = std::chrono::steady_clock::now();
     for (int tick = 0; tick < frameCount; ++tick) {
         const auto tickStart = std::chrono::steady_clock::now();
@@ -223,17 +230,17 @@ main(int argc, char **argv)
             return 1;
         }
         const double setUs = NowUs() - setStart;
-        const double idleStart = NowUs();
-        const size_t enqueued = registry->OnIdle();
-        const double idleUs = NowUs() - idleStart;
+        const double warmStart = NowUs();
+        const size_t enqueued = registry->OnPlaybackAdvanced();
+        const double warmUs = NowUs() - warmStart;
         setTimes.push_back(setUs);
-        idles.push_back(idleUs);
+        warmTimes.push_back(warmUs);
         if (tick < 12 || tick % 8 == 7) {
             const RigExecBackgroundSchedulerStats progress =
                 registry->GetBackgroundStats();
-            std::printf("  tick %3d f=%6g set=%8.1f us idle=%8.1f us "
+            std::printf("  tick %3d f=%6g set=%8.1f us warm=%8.1f us "
                         "(enq %zu) completed=%zu queued=%zu\n",
-                        tick, time.GetValue(), setUs, idleUs, enqueued,
+                        tick, time.GetValue(), setUs, warmUs, enqueued,
                         progress.completed, progress.queuedDepth);
         }
         if (paceMs > 0.0) {
@@ -254,8 +261,8 @@ main(int argc, char **argv)
         registry->GetBackgroundStats();
     std::printf("  SetTime: median %8.1f us, max %8.1f us\n", Median(setTimes),
                 MaxOf(setTimes));
-    std::printf("  OnIdle:  median %8.1f us, max %8.1f us\n", Median(idles),
-                MaxOf(idles));
+    std::printf("  OnPlaybackAdvanced: median %8.1f us, max %8.1f us\n",
+                Median(warmTimes), MaxOf(warmTimes));
     std::printf("  wall: %.1f ms for %d ticks (%.1f fps equivalent)\n", playMs,
                 frameCount,
                 playMs > 0.0 ? 1000.0 * double(frameCount) / playMs : 0.0);

@@ -13,6 +13,8 @@
 #   RIGEXEC_GPU_DEFORM.
 #   --no-build, anywhere, opens the tree as it was last built: no build, only
 #   a warning when a source is newer.
+#   RIGEXEC_GPU_DEFORM. And --cache-mb N, the memory each rig's frame cache
+#   may hold, in MiB (1280 when not given). Sets RIGEXEC_FRAME_CACHE_MB.
 #
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]:-$0}")/_env.sh"
@@ -80,11 +82,15 @@ if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
     set -- --renderer "$@"
 fi
 
-# --deform <mode> is ours, not usdview's: taken out of the arguments.
+# --deform <mode> and --cache-mb <N> are ours, not usdview's: taken out of
+# the arguments.
 ARGS=()
 while [ $# -gt 0 ]; do
     if [ "$1" = "--deform" ] && [ $# -gt 1 ]; then
         if [ "$2" = "cpu" ]; then unset RIGEXEC_GPU_DEFORM; else export RIGEXEC_GPU_DEFORM="$2"; fi
+        shift 2
+    elif [ "$1" = "--cache-mb" ] && [ $# -gt 1 ]; then
+        export RIGEXEC_FRAME_CACHE_MB="$2"
         shift 2
     else
         ARGS+=("$1"); shift

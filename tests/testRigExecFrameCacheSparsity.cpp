@@ -607,8 +607,8 @@ TestUpstreamMissesSparseReuse()
 
 // A sample copied from the vector's static table shares its payload with
 // every frame sampled under that table, which the frame keeps alive, so
-// only its path and flag are the frame's own. A marked sample the table
-// does not hold is counted in full.
+// only its entry is the frame's own. A marked sample the table does not
+// hold is counted in full.
 void
 TestRetainedBytesShareTheStaticTable()
 {
@@ -632,9 +632,9 @@ TestRetainedBytesShareTheStaticTable()
     inputs.Add(fresh, VtValue(mesh));
     const size_t bytes =
         RigExecCaptureRetainedState(inputs, {}, 7, 3, 0).RetainedBytes();
-    const size_t expected =
-        sizeof(RigExecRetainedFrameState) + points.GetString().size() +
-        fresh.GetString().size() + 2 * sizeof(bool) + 1000 * sizeof(GfVec3f);
+    const size_t expected = sizeof(RigExecRetainedFrameState) +
+                            2 * sizeof(RigExecSampledInput) +
+                            1000 * sizeof(GfVec3f);
     CHECK(bytes == expected);
 
     RigExecFrameInputs stray = inputs;
@@ -647,10 +647,176 @@ TestRetainedBytesShareTheStaticTable()
           expected + 1000 * sizeof(GfVec3f));
 }
 
-// Retained bytes are the same number whether the path text comes from the
-// vector's recorded digest order or from each sample: every sample's path
-// text (a repeated path twice), a flag, and its payload. An order recorded
-// for another sequence is not used.
+// A retained frame drops what only a worker reads and is charged for the
+// rest. The buffers that frames share (a sparse layout, an external input's
+// array, a window's packet) are charged once between them, and reuse still
+// compares each.
+void
+TestRetainedFrameKeepsWhatReuseCompares()
+{
+    const auto program = MakeDiamond(false);
+    RigExecOutputAffectedIndex index;
+    index.Build(program, 7);
+    const VtVec3fArray layout(500, GfVec3f(1.0f));
+    const VtFloatArray external(300, 0.5f);
+    auto packet = std::make_shared<RigExecWindowPacket>();
+    packet->points.assign(900, 1.0f);
+
+    RigExecFrameInputs inputs =
+        MakeInputs(RigExecTicksOfTimeCodes(1), {{"/Ctl/A", 1.0}});
+    inputs.layoutLeaves = {{VtValue(layout)}};
+    inputs.layoutSourcePaths = {{SdfPath("/Rig/Geo.offsets")}};
+    inputs.revisionLeaves = {{VtValue(VtVec3fArray(4000, GfVec3f(2.0f)))},
+                             {VtValue(1.0f), VtValue(external)}};
+    inputs.varyingRevisionLeaves = {{1u, 1u}};
+    inputs.derivedLeaves = {{VtValue(VtVec3fArray(4000, GfVec3f(3.0f)))}};
+    inputs.stageSeeds.xformBase.assign(100, GfMatrix4d(1.0));
+    inputs.windowRings = {{packet, nullptr}};
+
+    auto retained = std::make_shared<RigExecRetainedFrameState>(
+        RigExecCaptureRetainedState(inputs, {}, 7, index.ClusterCount(), 0));
+    CHECK(retained->inputs.derivedLeaves.empty());
+    CHECK(retained->RetainedBytes() > 100 * sizeof(GfMatrix4d));
+    CHECK(retained->inputs.revisionLeaves.size() == 2 &&
+          retained->inputs.revisionLeaves[0].empty() &&
+          retained->inputs.revisionLeaves[1][0].IsEmpty());
+
+    const size_t sharedBytes = 500 * sizeof(GfVec3f) + 300 * sizeof(float) +
+                               sizeof(RigExecWindowPacket) +
+                               900 * sizeof(float);
+    const RigExecSharedFrame pose =
+        rigExecTest::ShareHandPose(MakePose(1.0, 4));
+    const size_t frameBytes =
+        RigExecFrameBytes(*pose) + retained->RetainedBytes();
+    RigExecFrameCache cache;
+    for (const uint64_t digest : {1, 2}) {
+        CHECK(cache.Publish({7, digest}, RigExecTicksOfTimeCodes(1), pose,
+                            retained->RetainedCost(), retained));
+        CHECK(cache.Stats().sharedBytes == sharedBytes);
+        CHECK(cache.Stats().bytes == digest * frameBytes + sharedBytes);
+    }
+
+    CHECK(RigExecCanReuseRetainedPose(index, *retained, 7, inputs, {}));
+    RigExecFrameInputs moved = inputs;
+    moved.revisionLeaves[1][1] = VtValue(VtFloatArray(300, 0.75f));
+    CHECK(!RigExecCanReuseRetainedPose(index, *retained, 7, moved, {}));
+    moved = inputs;
+    moved.layoutLeaves[0][0] = VtValue(VtVec3fArray(500, GfVec3f(4.0f)));
+    CHECK(RigExecChangedControls(*retained, moved, {}) ==
+          std::vector<RigExecControlId>{"/Rig/Geo.offsets"});
+    moved = inputs;
+    moved.windowRings[0][0] = nullptr;
+    CHECK(!RigExecCanReuseRetainedPose(index, *retained, 7, moved, {}));
+    // A prim outside the rig that a constraint reads was moved: no control
+    // changed, and the pose did.
+    moved = inputs;
+    moved.stageSeeds.xformBase[3].SetTranslate(GfVec3d(1, 0, 0));
+    CHECK(RigExecChangedControls(*retained, moved, {}).empty());
+    CHECK(!RigExecCanReuseRetainedPose(index, *retained, 7, moved, {}));
+}
+
+// A buffer one frame lists many times counts once against the cap, as it is
+// charged once.
+void
+TestOneBufferListedTwiceFitsOnce()
+{
+    const VtVec3fArray layout(1000, GfVec3f(1.0f));
+    const size_t layoutBytes = 1000 * sizeof(GfVec3f);
+    RigExecFrameInputs inputs;
+    inputs.layoutLeaves = {{VtValue(layout), VtValue(layout), VtValue(layout)}};
+    auto retained = std::make_shared<RigExecRetainedFrameState>(
+        RigExecCaptureRetainedState(std::move(inputs), {}, 7, 3, 0));
+    const RigExecSharedFrame pose =
+        rigExecTest::ShareHandPose(MakePose(1.0, 4));
+    const size_t needed =
+        RigExecFrameBytes(*pose) + retained->RetainedBytes() + layoutBytes;
+    for (const size_t cap : {needed, needed - 1}) {
+        RigExecFrameCache cache;
+        cache.SetByteCap(cap);
+        CHECK(cache.Publish({7, 1}, RigExecTicksOfTimeCodes(1), pose,
+                            retained->RetainedCost(),
+                            retained) == (cap == needed));
+    }
+}
+
+// A frame whose vector lists its static marks keeps and is charged for its
+// own samples alone, and still compares every sample it was captured with: a
+// constant edited, overridden, keyed, gone or added since is a changed
+// control. A list that no longer answers the vector shares nothing.
+void
+TestRetainedFrameSharesItsConstants()
+{
+    const auto tableOf = [](double held) {
+        auto table = std::make_shared<RigExecFrozenStaticSamples>();
+        for (const auto &[path, value] :
+             {std::pair<const char *, double>{"/Rig/A.rest:tx", held},
+              {"/Rig/B.rest:tx", 2.0}}) {
+            RigExecSampledInput entry;
+            entry.path = SdfPath(path);
+            entry.value = VtValue(value);
+            entry.hasValue = true;
+            entry.staticSample = int32_t(table->samples.size());
+            table->level1.push_back(RigExecSampleDigest(entry));
+            table->digestible.push_back(1);
+            table->samples.push_back(entry);
+        }
+        return table;
+    };
+    const auto vectorOf =
+        [](const std::shared_ptr<const RigExecFrozenStaticSamples> &table,
+           double own) {
+            RigExecFrameInputs inputs;
+            inputs.ticks = RigExecTicksOf(UsdTimeCode(3.0));
+            inputs.staticSamples = table;
+            inputs.values.push_back(table->samples[0]);
+            inputs.Add(SdfPath("/Rig/Ctl.avars:tx"), VtValue(own));
+            inputs.values.push_back(table->samples[1]);
+            inputs.staticEntries = std::make_shared<const std::vector<int32_t>>(
+                std::vector<int32_t>{0, -1, 1});
+            return inputs;
+        };
+    const auto table = tableOf(1.0);
+    const RigExecFrameInputs inputs = vectorOf(table, 0.5);
+    const RigExecRetainedFrameState kept =
+        RigExecCaptureRetainedState(inputs, {}, 7, 3, 0);
+    CHECK(kept.sharesStatics && kept.inputs.values.size() == 1);
+    CHECK(kept.RetainedBytes() == sizeof(RigExecRetainedFrameState) +
+                                      sizeof(RigExecSampledInput) +
+                                      sizeof(VtValue));
+
+    using Controls = std::vector<RigExecControlId>;
+    const Controls constant{"/Rig/A.rest:tx"};
+    CHECK(RigExecChangedControls(kept, inputs, {}).empty());
+    CHECK(RigExecChangedControls(kept, vectorOf(table, 0.75), {}) ==
+          Controls{"/Rig/Ctl.avars:tx"});
+    CHECK(RigExecChangedControls(kept, vectorOf(tableOf(1.5), 0.5), {}) ==
+          constant);
+    CHECK(
+        RigExecChangedControls(kept, vectorOf(tableOf(1.0), 0.5), {}).empty());
+    // Read for the frame: an override's value, or a key's.
+    RigExecFrameInputs read = inputs;
+    read.values[0].staticSample = -1;
+    CHECK(RigExecChangedControls(kept, read, {}).empty());
+    read.values[0].value = VtValue(4.0);
+    CHECK(RigExecChangedControls(kept, read, {}) == constant);
+    // Its list now answers another vector, so it is kept whole.
+    const RigExecRetainedFrameState whole =
+        RigExecCaptureRetainedState(read, {}, 7, 3, 0);
+    CHECK(!whole.sharesStatics && whole.inputs.values.size() == 3);
+    CHECK(RigExecChangedControls(whole, inputs, {}) == constant);
+    RigExecFrameInputs fewer = inputs;
+    fewer.values.erase(fewer.values.begin());
+    CHECK(RigExecChangedControls(kept, fewer, {}) == constant);
+    const RigExecRetainedFrameState less =
+        RigExecCaptureRetainedState(fewer, {}, 7, 3, 0);
+    CHECK(!less.sharesStatics);
+    CHECK(RigExecChangedControls(less, inputs, {}) == constant);
+}
+
+// Retained bytes are a sample's entry and its payload, a repeated path
+// twice, with or without the vector's recorded digest order: the order and
+// the paths' text are shared by the frames, so a long path costs a frame no
+// more than a short one.
 void
 TestRetainedBytesUnchangedByTheOrder()
 {
@@ -668,11 +834,7 @@ TestRetainedBytesUnchangedByTheOrder()
     const RigExecFrameDigestOrder *order = inputs.digestOrder.get();
     CHECK(RigExecFrameDigestOrderMatches(order, inputs.values));
 
-    // The order's text total counts the repeat; HasPath answers its
-    // first-win paths and nothing else.
-    CHECK(RigExecFrameDigestOrderPathTextBytes(order) ==
-          points.size() + 2 * tx.size() + ty.size());
-    CHECK(RigExecFrameDigestOrderPathTextBytes(nullptr) == 0);
+    // HasPath answers the order's first-win paths and nothing else.
     CHECK(RigExecFrameDigestOrderHasPath(order, SdfPath(points)));
     CHECK(RigExecFrameDigestOrderHasPath(order, SdfPath(tx)));
     CHECK(RigExecFrameDigestOrderHasPath(order, SdfPath(ty)));
@@ -681,13 +843,12 @@ TestRetainedBytesUnchangedByTheOrder()
     CHECK(!RigExecFrameDigestOrderHasPath(order, SdfPath()));
     CHECK(!RigExecFrameDigestOrderHasPath(nullptr, SdfPath(tx)));
 
-    // The per-sample sum frameCacheSparsity.cpp kept before the order:
-    // path text and a flag per sample, an array's elements, a scalar's
-    // VtValue, nothing for a valueless sample.
+    // The per-sample sum: an entry per sample, an array's elements, a
+    // scalar's VtValue, nothing more for a valueless sample.
     const auto reference = [](const RigExecFrameInputs &sampled) {
         size_t total = sizeof(RigExecRetainedFrameState);
         for (const RigExecSampledInput &sample : sampled.values) {
-            total += sample.path.GetString().size() + sizeof(bool);
+            total += sizeof(RigExecSampledInput);
             if (!sample.hasValue) {
                 continue;
             }
@@ -698,8 +859,8 @@ TestRetainedBytesUnchangedByTheOrder()
         }
         return total;
     };
-    const size_t expected = sizeof(RigExecRetainedFrameState) + points.size() +
-                            2 * tx.size() + ty.size() + 4 * sizeof(bool) +
+    const size_t expected = sizeof(RigExecRetainedFrameState) +
+                            4 * sizeof(RigExecSampledInput) +
                             5 * sizeof(GfVec3f) + 2 * sizeof(VtValue);
     CHECK(reference(inputs) == expected);
     const auto bytes = [](const RigExecFrameInputs &sampled) {
@@ -713,26 +874,30 @@ TestRetainedBytesUnchangedByTheOrder()
     plain.digestOrder.reset();
     CHECK(bytes(plain) == expected);
 
-    // Without the repeat, both routes drop one path's text, flag and value.
+    // Without the repeat, both routes drop one entry and its value.
     RigExecFrameInputs single = inputs;
     single.values.pop_back();
     single.digestOrder = RigExecRecordFrameDigestOrder(single.values);
     const size_t singleExpected =
-        expected - tx.size() - sizeof(bool) - sizeof(VtValue);
+        expected - sizeof(RigExecSampledInput) - sizeof(VtValue);
     CHECK(reference(single) == singleExpected);
     CHECK(bytes(single) == singleExpected);
     single.digestOrder.reset();
     CHECK(bytes(single) == singleExpected);
 
     // A grown vector keeps the shorter sequence's order, which no longer
-    // matches: every sample counts its own text.
+    // matches, and counts the same.
     RigExecFrameInputs grown = inputs;
     grown.Add(SdfPath(rz), VtValue(4.0));
     CHECK(
         !RigExecFrameDigestOrderMatches(grown.digestOrder.get(), grown.values));
     CHECK(bytes(grown) == reference(grown));
     CHECK(bytes(grown) ==
-          expected + rz.size() + sizeof(bool) + sizeof(VtValue));
+          expected + sizeof(RigExecSampledInput) + sizeof(VtValue));
+    RigExecFrameInputs renamed = inputs;
+    renamed.values[1].path =
+        SdfPath("/Rig/A/Much/Longer/Path/To/The/Same/Control.avars:tx");
+    CHECK(bytes(renamed) == expected);
 }
 
 // A frame retained under other values of a listed external input
@@ -878,6 +1043,97 @@ TestRetainedPublishAndCompiledRigEviction()
     CHECK(cache.Lookup({8, 1}, &served));
     CHECK(cache.EvictCompiledRig(7) == 0);
     CHECK(cache.Stats().entryCount == 1);
+}
+
+// A table the frames share is charged once, with the array buffers it holds,
+// while any stored frame names it. The table built after an edit shares the
+// buffers the edit left alone, so it adds its own entries alone; and however
+// many edits follow, the tables the cache keeps alive stay under its cap.
+void
+TestSharedTablesChargeOnceWhileHeld()
+{
+    const VtVec3fArray mesh(1000, GfVec3f(1.0f));
+    const size_t meshBytes = 1000 * sizeof(GfVec3f);
+    const auto tableOf = [&mesh](double constant) {
+        auto table = std::make_shared<RigExecFrozenStaticSamples>();
+        for (const auto &[path, value] :
+             {std::pair<const char *, VtValue>{"/Rig/Geo.points",
+                                               VtValue(mesh)},
+              {"/Rig/A.rest:tx", VtValue(constant)}}) {
+            RigExecSampledInput entry;
+            entry.path = SdfPath(path);
+            entry.value = value;
+            entry.hasValue = true;
+            entry.staticSample = int32_t(table->samples.size());
+            table->level1.push_back(RigExecSampleDigest(entry));
+            table->digestible.push_back(1);
+            RigExecNoteSharedArray(entry.value, &table->arrays);
+            table->samples.push_back(entry);
+        }
+        return table;
+    };
+    const RigExecSharedFrame pose =
+        rigExecTest::ShareHandPose(MakePose(1.0, 4));
+    const auto publish =
+        [&pose](
+            RigExecFrameCache *cache, uint64_t digest,
+            const std::shared_ptr<const RigExecFrozenStaticSamples> &table) {
+            RigExecFrameInputs inputs;
+            inputs.staticSamples = table;
+            auto retained = std::make_shared<RigExecRetainedFrameState>(
+                RigExecCaptureRetainedState(std::move(inputs), {}, 7, 3, 0));
+            return cache->Publish({7, digest}, RigExecTicksOfTimeCodes(1), pose,
+                                  retained->RetainedCost(), retained);
+        };
+    const size_t frameBytes =
+        RigExecFrameBytes(*pose) + sizeof(RigExecRetainedFrameState);
+
+    RigExecFrameCache cache;
+    auto first = tableOf(1.0);
+    CHECK(first->arrays.size() == 1 && first->arrays[0].bytes == meshBytes);
+    CHECK(publish(&cache, 1, first));
+    const size_t tableBytes = cache.Stats().sharedBytes - meshBytes;
+    CHECK(cache.Stats().sharedBytes > meshBytes);
+    CHECK(cache.Stats().bytes == frameBytes + tableBytes + meshBytes);
+    CHECK(publish(&cache, 2, first));
+    CHECK(publish(&cache, 2, first));
+    CHECK(cache.Stats().bytes == 2 * frameBytes + tableBytes + meshBytes);
+
+    const auto second = tableOf(2.0);
+    CHECK(publish(&cache, 3, second));
+    CHECK(cache.Stats().bytes == 3 * frameBytes + 2 * tableBytes + meshBytes);
+    CHECK(cache.Evict({7, 1}));
+    CHECK(cache.Stats().sharedBytes == 2 * tableBytes + meshBytes);
+    // The last frame of a table: replaced under its key, then evicted.
+    CHECK(publish(&cache, 2, second));
+    CHECK(cache.Stats().bytes == 2 * frameBytes + tableBytes + meshBytes);
+    CHECK(cache.EvictCompiledRig(7) == 2);
+    CHECK(cache.Stats().bytes == 0 && cache.Stats().sharedBytes == 0);
+    CHECK(publish(&cache, 1, first));
+    cache.Clear();
+    CHECK(cache.Stats().bytes == 0 && cache.Stats().sharedBytes == 0);
+
+    // A frame that fits only without its tables is declined.
+    cache.SetByteCap(frameBytes + tableBytes + meshBytes - 1);
+    CHECK(!publish(&cache, 1, first));
+    CHECK(cache.Stats().bytes == 0);
+
+    // One frame per edit, with room for four edits beside the mesh.
+    const size_t cap = 4 * (frameBytes + tableBytes) + meshBytes;
+    cache.SetByteCap(cap);
+    std::vector<std::weak_ptr<const RigExecFrozenStaticSamples>> tables;
+    for (uint64_t edit = 0; edit < 200; ++edit) {
+        const auto table = tableOf(double(edit));
+        tables.push_back(table);
+        CHECK(publish(&cache, 100 + edit, table));
+        CHECK(cache.Stats().bytes <= cap);
+    }
+    size_t alive = 0;
+    for (const auto &table : tables) {
+        alive += table.expired() ? 0 : 1;
+    }
+    CHECK(alive == 4 && cache.Stats().entryCount == 4);
+    CHECK(cache.Stats().sharedBytes == 4 * tableBytes + meshBytes);
 }
 
 // The candidate sidecar maps (compiled rig, time) to the key a re-warm reuses.
@@ -1456,6 +1712,10 @@ main()
     TestRecomposedVersionSeedsSparseReuse();
     TestRetainedBytesUnchangedByTheOrder();
     TestRetainedBytesShareTheStaticTable();
+    TestRetainedFrameKeepsWhatReuseCompares();
+    TestOneBufferListedTwiceFitsOnce();
+    TestRetainedFrameSharesItsConstants();
+    TestSharedTablesChargeOnceWhileHeld();
     // The shared cone table.
     TestTheAffectedIndexSharesTheCones();
     if (failures == 0) {

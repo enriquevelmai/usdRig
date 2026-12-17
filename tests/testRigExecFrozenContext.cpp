@@ -2104,9 +2104,8 @@ TestBurstCacheMatchesPinnedSampling()
                 }
                 CHECK(points.Set(animated, UsdTimeCode(double(t))));
             }
-            // A second, static mesh and chain beside it: the stage memo
-            // path still engages (and the routing assertion below still
-            // holds) while the first chain's base varies.
+            // A second, static mesh and chain beside it: its base is served
+            // from the shared table while the first chain's varies.
             const SdfPath meshPath("/Asset/Geom/Mesh_1");
             const UsdPrim mesh = stage->DefinePrim(meshPath, TfToken("Mesh"));
             VtVec3fArray still(kTinyPointCount);
@@ -2188,17 +2187,18 @@ TestBurstCacheMatchesPinnedSampling()
                 CHECK(RigExecControlStateDigest(plain, overrides) ==
                       RigExecControlStateDigestWithBurstCache(burst, overrides,
                                                               &cache));
+                // A warmed frame keeps no more of its own than a live one:
+                // both leave the static samples to the shared table.
+                const size_t plainBytes = RigExecRetainedSourcesBytes(
+                    RigExecCaptureRetainedState(plain, overrides, 0, 0, 0));
+                const size_t burstBytes = RigExecRetainedSourcesBytes(
+                    RigExecCaptureRetainedState(burst, overrides, 0, 0, 0));
+                CHECK(burstBytes == plainBytes);
             }
             // The routing rules, pinned: the chainless rig caches mover
             // and topology reads through the resolved route; the chained
-            // rig caches chain bases through the stage route and never
-            // memoizes refreshed reads under chains.
-            if (rigArm == 0) {
-                CHECK(!cache.staticResolved.empty());
-            } else {
-                CHECK(!cache.staticStage.empty());
-                CHECK(cache.staticResolved.empty());
-            }
+            // rig never memoizes refreshed reads under chains.
+            CHECK(cache.staticResolved.empty() == (rigArm != 0));
         }
     }
 }
@@ -4523,6 +4523,89 @@ TestASourceBackedEditReachesTheNextVector()
     CHECK(after.staticSamples != nullptr &&
           after.staticSamples != before.staticSamples);
     CHECK(DigestMatchingPlainFold(after) != DigestMatchingPlainFold(before));
+    CHECK(StaticVerifyFailures(mark) == 0);
+}
+
+// The sampler serves a ladder whose reads the table all holds without
+// visiting its bindings. What it serves stays what a program compiled now
+// samples, value by value and digest by digest, past an edit, an override
+// and its release, and the first keys of an argument that was constant.
+void
+TestHeldLaddersFollowTheirArguments()
+{
+    UsdStageRefPtr stage = MakeTinyRig();
+    const SdfPath rig("/Asset/Rig"), control("/Asset/Rig/AlongY");
+    const TfToken name("rest:tx");
+    const UsdAttribute restTx =
+        stage->GetPrimAtPath(control).GetAttribute(name);
+    CHECK(restTx && restTx.Set(0.25));
+    TfErrorMark mark;
+    RigExecRigEvaluator evaluator(stage, rig);
+    CompileUnderStaticVerify(&evaluator, UsdTimeCode(1.0));
+    const auto sampleOf = [&](RigExecRigEvaluator *from, double t,
+                              const std::vector<RigExecValueOverride> &held) {
+        std::string error;
+        RigExecFrameInputs inputs;
+        CHECK(from->Evaluate(UsdTimeCode(t)).valid);
+        CHECK(RigExecSampleFrameInputs(*from, UsdTimeCode(t), held, &inputs,
+                                       &error));
+        return inputs;
+    };
+    // The digest of the vector at \p t, which must be a new program's.
+    const auto digestAt = [&](double t,
+                              const std::vector<RigExecValueOverride> &held) {
+        const RigExecFrameInputs inputs = sampleOf(&evaluator, t, held);
+        RigExecRigEvaluator now(stage, rig);
+        CHECK(now.Compile());
+        const RigExecFrameInputs fresh = sampleOf(&now, t, held);
+        CHECK(inputs.values.size() == fresh.values.size());
+        for (size_t i = 0; i < inputs.values.size() && i < fresh.values.size();
+             ++i) {
+            CHECK(inputs.values[i].path == fresh.values[i].path);
+            CHECK(inputs.values[i].hasValue == fresh.values[i].hasValue);
+            CHECK(RigExecBakedHeadValueSame(inputs.values[i].value,
+                                            fresh.values[i].value));
+        }
+        CHECK(DigestMatchingPlainFold(inputs) ==
+              DigestMatchingPlainFold(fresh));
+        return DigestMatchingPlainFold(inputs);
+    };
+    // The first vector records what the ladders sample, the rest are served.
+    digestAt(1.0, {});
+    const uint64_t at2 = digestAt(2.0, {});
+    CHECK(digestAt(2.0, {}) == at2);
+
+    RigExecValueOverride drag;
+    drag.prim = control;
+    drag.attribute = name;
+    drag.value = VtValue(4.0);
+    const uint64_t dragged = digestAt(2.0, {drag});
+    CHECK(dragged != at2);
+    drag.value = VtValue(5.0);
+    CHECK(digestAt(2.0, {drag}) != dragged);
+    CHECK(digestAt(2.0, {}) == at2);
+
+    CHECK(restTx.Set(0.5));
+    const uint64_t edited = digestAt(2.0, {});
+    CHECK(edited != at2);
+    CHECK(digestAt(2.0, {}) == edited);
+    CHECK(restTx.Set(0.25));
+    CHECK(digestAt(2.0, {}) == at2);
+
+    CHECK(restTx.Set(1.0, UsdTimeCode(2.0)));
+    CHECK(restTx.Set(2.0, UsdTimeCode(3.0)));
+    const auto keyedAt = [&](double t) {
+        const RigExecFrameInputs inputs = sampleOf(&evaluator, t, {});
+        const RigExecSampledInput *found =
+            FirstSampleNamed(inputs, restTx.GetPath());
+        return found && found->value.IsHolding<double>()
+                   ? found->value.UncheckedGet<double>()
+                   : -1.0;
+    };
+    CHECK(digestAt(2.0, {}) != at2);
+    CHECK(keyedAt(2.0) == 1.0);
+    digestAt(3.0, {});
+    CHECK(keyedAt(3.0) == 2.0);
     CHECK(StaticVerifyFailures(mark) == 0);
 }
 
@@ -11187,6 +11270,7 @@ main(int argc, char **argv)
     TestStaticLeavesFollowEdits();
     // Held source-backed, base and blend reads.
     TestASourceBackedEditReachesTheNextVector();
+    TestHeldLaddersFollowTheirArguments();
     if (argc > 1) {
         TestTheSamplerServesSourceBackedReads(argv[1]);
         TestTheSamplerServesStaticBasesAndBlends(argv[1]);

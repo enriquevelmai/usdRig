@@ -36,6 +36,7 @@ _Profiler(const RigExecCacheCall &call)
 RigExecBridgeFrameCache::RigExecBridgeFrameCache(const SdfPath &rigPath)
     : _rigPath(rigPath), _frameCache(std::make_shared<RigExecFrameCache>())
 {
+    _frameCache->SetByteCap(RigExecFrameCacheByteCapRequested());
 }
 
 void
@@ -209,9 +210,8 @@ RigExecBridgeFrameCache::CarryEntry(const RigExecCacheCall &call,
     }
     RigExecSharedFrame frame;
     std::shared_ptr<const void> retained;
-    size_t bytes = 0;
-    if (!_frameCache->Lookup(oldKey, &frame, &retained, &bytes) ||
-        !frame->IsValid() || !retained) {
+    if (!_frameCache->Lookup(oldKey, &frame, &retained) || !frame->IsValid() ||
+        !retained) {
         return false;
     }
     // The rewrite sequence: publish under the new key, evict the old,
@@ -225,8 +225,11 @@ RigExecBridgeFrameCache::CarryEntry(const RigExecCacheCall &call,
         carried.aliasTimes.clear();
         carried.aliasTimes.push_back(RigExecTicksOf(time));
     }
-    if (!_frameCache->Publish(newKey, RigExecTicksOf(time), frame, bytes,
-                              retained, &carried)) {
+    if (!_frameCache->Publish(
+            newKey, RigExecTicksOf(time), frame,
+            static_cast<const RigExecRetainedFrameState *>(retained.get())
+                ->RetainedCost(),
+            retained, &carried)) {
         return false;
     }
     _frameCache->Evict(oldKey);
@@ -333,7 +336,7 @@ RigExecBridgeFrameCache::_TrySparseServe(const RigExecCacheCall &call,
         provenance.unfoldedControlDigest = unfolded;
     }
     if (_frameCache->Publish(key, RigExecTicksOf(time), base,
-                             retained->RetainedBytes(), handle,
+                             retained->RetainedCost(), handle,
                              haveProvenance ? &provenance : nullptr)) {
         _warmIndex->NoteCompleted(_rigPath, stamped, key,
                                   _warmIndex->CurrentGeneration(_rigPath));
@@ -580,6 +583,10 @@ RigExecBridgeFrameCache::MemoizeLive(const RigExecCacheCall &call,
             return false;
         }
     }
+    // Built before the retained state takes the sampled vector.
+    RigExecFreshProof proof(key.controlDigest, memoUnfolded,
+                            haveInputs ? &memoInputs : nullptr,
+                            &call.overrides);
     bool stored = false;
     {
         RigExecProfileScope scope(_Profiler(call), "Imaging.FrameCachePublish",
@@ -591,19 +598,18 @@ RigExecBridgeFrameCache::MemoizeLive(const RigExecCacheCall &call,
             const RigExecProgramView view = call.evaluator.GetProgramView();
             RigExecRetainedFrameState retainedState =
                 RigExecCaptureRetainedState(
-                    memoInputs, call.overrides, key.compiledRigSignature,
-                    view.ClusterCount(),
+                    std::move(memoInputs), call.overrides,
+                    key.compiledRigSignature, view.ClusterCount(),
                     RigExecCompiledRigConstantDigest(
                         *call.evaluator.GetBakedProgram()));
             auto retained = std::make_shared<RigExecRetainedFrameState>(
                 std::move(retainedState));
-            const size_t retainedBytes = retained->RetainedBytes();
             RigExecEntryProvenance provenance =
                 RigExecFullEvalProvenance(view, RigExecTicksOf(time));
             provenance.unfoldedControlDigest = memoUnfolded;
-            stored = _frameCache->Publish(key, RigExecTicksOf(time),
-                                          std::move(frame), retainedBytes,
-                                          retained, &provenance);
+            stored = _frameCache->Publish(
+                key, RigExecTicksOf(time), std::move(frame),
+                retained->RetainedCost(), retained, &provenance);
         } else {
             stored = _frameCache->Publish(key, RigExecTicksOf(time),
                                           std::move(frame));
@@ -625,9 +631,7 @@ RigExecBridgeFrameCache::MemoizeLive(const RigExecCacheCall &call,
         _freshDigests.clear();
     }
     const double stamped = time.IsDefault() ? 0.0 : time.GetValue();
-    _freshDigests[{time.IsDefault(), stamped}] =
-        RigExecFreshProof(key.controlDigest, memoUnfolded,
-                          haveInputs ? &memoInputs : nullptr, &call.overrides);
+    _freshDigests[{time.IsDefault(), stamped}] = std::move(proof);
     // No override admission here: memoization runs only when no overrides
     // stand (the drag bypass), so the list is always empty. Admission
     // lives on the warming path, which samples under standing overrides.

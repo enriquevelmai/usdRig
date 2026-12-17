@@ -36,12 +36,12 @@ process-global and is now per context:
 | warm-frame index, warm budgets, burst prep slice | |
 
 **A context without an active rig owns no threads.** The scheduler, with two
-workers by default, starts when the context commits its first activation. It
-is released by `Deactivate`, and its last holder joins the workers outside
-every lock. Triggers and fenced clears hold a `shared_ptr` to the scheduler
-across their unlocked sections. The scheduler keys jobs by rig path within its
-own context, so equal paths on two stages never share a queue, generation or
-fence.
+workers, or four on a machine with 16 or more hardware threads, starts when the
+context commits its first activation. It is released by `Deactivate`, and its
+last holder joins the workers outside every lock. Triggers and fenced clears
+hold a `shared_ptr` to the scheduler across their unlocked sections. The
+scheduler keys jobs by rig path within its own context, so equal paths on two
+stages never share a queue, generation or fence.
 
 **Warming counters outlive the scheduler.** `GetBackgroundStats` and
 `GetWarmingCompletedCountForStage` count over the context's lifetime, not
@@ -195,6 +195,7 @@ Every name below carries the `RigExecImaging_` prefix.
 | `int SetTimeForStage(long long id, double frame)` | |
 | `int OnEditCommittedForStage(long long id)` | the primary warming trigger |
 | `int OnIdleForStage(long long id)` | the secondary warming trigger |
+| `int OnPlaybackAdvancedForStage(long long id)` | the warming trigger of a playing host, after `SetTimeForStage` for each frame played |
 | `int ServiceFrameDemandForStage(long long id)` | frames on demand: the entries added, -1 when inactive |
 | `int HasFrameDemandForStage(long long id)` | 1 while demand waits, 0 when none, -1 when inactive |
 | `int WriteProfileSummaryForStage(long long id, const char *path)` | |

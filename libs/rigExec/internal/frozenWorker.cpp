@@ -111,8 +111,7 @@ namespace {
 // its AvarConstant entries by.
 bool
 _PatchInputs(RigExecBakedProgramImpl &B, const RigExecFrozenProgram &snapshot,
-             const std::map<SdfPath, size_t> &index,
-             const RigExecFrameInputs &inputs,
+             const _SampleIndex &index, const RigExecFrameInputs &inputs,
              const RigExecFrozenAvarPatch *edits)
 {
     size_t walked = 0;
@@ -216,8 +215,7 @@ _PatchInputs(RigExecBakedProgramImpl &B, const RigExecFrozenProgram &snapshot,
 // declines: the vector was sampled for another program. No stage, no path
 // construction: the keys were built at Build.
 bool
-_PatchHeadLeaves(RigExecBakedProgramImpl &B,
-                 const std::map<SdfPath, size_t> &index,
+_PatchHeadLeaves(RigExecBakedProgramImpl &B, const _SampleIndex &index,
                  const RigExecFrameInputs &inputs)
 {
     for (RigExecBakedHeadLeaf &leaf : B.headLeaves) {
@@ -286,9 +284,8 @@ _PatchPathLeaves(RigExecBakedProgramImpl *B, RigExecBakedPathLeaves *leaves,
 // arithmetic, and property resolution happen in their declared graph bodies.
 bool
 _FrozenPrologue(_FrozenWorker *worker, const RigExecFrozenProgram &snapshot,
-                const RigExecFrameInputs &inputs,
-                const std::map<SdfPath, size_t> &index, UsdTimeCode time,
-                RigExecRigPose *pose)
+                const RigExecFrameInputs &inputs, const _SampleIndex &index,
+                UsdTimeCode time, RigExecRigPose *pose)
 {
     RigExecBakedProgramImpl &B = worker->B;
     const auto findSample = [&index, &inputs](const SdfPath &key) {
@@ -756,6 +753,32 @@ _FillRunReport(const RigExecBakedProgramImpl &B)
     }
 }
 
+// The worker's index of \p inputs. A sampler reads the same paths in the same
+// order frame after frame, so the last job's index answers until they differ.
+const _SampleIndex &
+_IndexSamples(_FrozenWorker *worker, const RigExecFrameInputs &inputs)
+{
+    const std::vector<RigExecSampledInput> &values = inputs.values;
+    std::vector<SdfPath> &paths = worker->samplePaths;
+    _SampleIndex &index = worker->sampleIndex;
+    if (std::equal(values.begin(), values.end(), paths.begin(), paths.end(),
+                   [](const RigExecSampledInput &value, const SdfPath &path) {
+                       return value.path == path;
+                   })) {
+        return index;
+    }
+    paths.clear();
+    paths.reserve(values.size());
+    index.clear();
+    index.reserve(values.size());
+    for (size_t i = 0; i < values.size(); ++i) {
+        paths.push_back(values[i].path);
+        // Of two samples at one path the first answers.
+        index.emplace(values[i].path, i);
+    }
+    return index;
+}
+
 // Runs one frozen frame: acquire, sample placement, common graph, publication.
 // False declines: incompatible transport, or a run whose result live would
 // not give; the pose publishes nothing. A frame that failed returns true with
@@ -880,10 +903,7 @@ _RunFrozenWith(const RigExecFrozenEvalContext &context,
     // arm): the clone's slots and outputs hold the snapshot's values.
     _FrozenPlaceUpstream(&B, inputs);
 
-    std::map<SdfPath, size_t> index;
-    for (size_t i = 0; i < inputs.values.size(); ++i) {
-        index.emplace(inputs.values[i].path, i);
-    }
+    const _SampleIndex &index = _IndexSamples(&worker, inputs);
     if (!_PatchInputs(B, snapshot, index, inputs, edits)) {
         return false;
     }

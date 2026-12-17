@@ -7,6 +7,7 @@
 #include "bridgeGuideGeometry.h"
 
 #include "rigExec/api/frameReader.h"
+#include "rigExec/api/parallel.h"
 #include "rigExec/api/usdTicks.h"
 #include "rigExec/api/rigEvaluator.h"
 #include "rigExecBinary/clothPlayback.h"
@@ -17,6 +18,7 @@
 #include "pxr/base/gf/rotation.h"
 #include "pxr/base/gf/vec3f.h"
 #include "pxr/base/tf/stringUtils.h"
+#include "pxr/base/work/loops.h"
 #include "pxr/usd/usd/relationship.h"
 #include "pxr/usd/usdGeom/xformable.h"
 #include "pxr/usd/usdGeom/xformCache.h"
@@ -24,6 +26,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
+#include <map>
+#include <utility>
+#include <vector>
 
 namespace rigExec {
 
@@ -31,6 +37,31 @@ namespace {
 // Namespace-scope so the token registry is interned once, not under a
 // function-local static guard on every forwarded notice.
 const TfToken kPurpose("purpose");
+
+// A snapshot's prims, each looked up beside the one before: a frame lists a
+// domain's paths in path order, so the lookup is a step and not a search
+// through path comparisons. A path out of order is searched for as ever.
+class PrimsInOrder {
+public:
+    explicit PrimsInOrder(RigExecImagingSnapshot *snapshot)
+        : _prims(snapshot->prims), _last(_prims.end())
+    {
+    }
+
+    RigExecPublishedPrim &operator[](const SdfPath &path)
+    {
+        if (_last == _prims.end() || _last->first != path) {
+            _last = _prims.try_emplace(_last == _prims.end() ? _prims.begin()
+                                                             : std::next(_last),
+                                       path);
+        }
+        return _last->second;
+    }
+
+private:
+    std::map<SdfPath, RigExecPublishedPrim> &_prims;
+    std::map<SdfPath, RigExecPublishedPrim>::iterator _last;
+};
 } // namespace
 
 RigExecBridgeGuides::RigExecBridgeGuides(const SdfPath &rigPath)
@@ -490,17 +521,28 @@ RigExecBridgeGuides::_FillGuides(const RigExecGuideCall &call,
     const std::map<SdfPath, std::vector<SdfPath>> &jointChildren =
         _JointChildren(call, reader);
 
+    PrimsInOrder jointPrims(snapshot);
     const size_t jointCount =
         reader.GetCount(RigExecFrameDomain::JointFrameFinal);
+    // Each joint's own entries are made first, in order; filling them reads
+    // the frame and the stage and writes nothing another joint holds.
+    std::vector<std::pair<_GuideInputs *, RigExecPublishedPrim *>> joints;
+    joints.reserve(jointCount);
     for (size_t joint = 0; joint < jointCount; ++joint) {
+        const SdfPath &jointPath =
+            reader.GetPath(RigExecFrameDomain::JointFrameFinal, joint);
+        joints.emplace_back(&_GuideInputsFor(call, jointPath),
+                            &jointPrims[jointPath]);
+    }
+    const auto fillJoint = [&](size_t joint) {
         const SdfPath &jointPath =
             reader.GetPath(RigExecFrameDomain::JointFrameFinal, joint);
         const RigExecPointFrame frame =
             reader.GetPointFrame(RigExecFrameDomain::JointFrameFinal, joint);
-        _GuideInputs &inputs = _GuideInputsFor(call, jointPath);
+        _GuideInputs &inputs = *joints[joint].first;
         const double authoredRadius =
             _GuideRadius(inputs, RigExecTimeCodeOf(reader.GetTicks()));
-        RigExecPublishedPrim &published = snapshot->prims[jointPath];
+        RigExecPublishedPrim &published = *joints[joint].second;
         bool any = false;
         const auto children = jointChildren.find(jointPath);
         if (children != jointChildren.end()) {
@@ -540,6 +582,16 @@ RigExecBridgeGuides::_FillGuides(const RigExecGuideCall &call,
             published.hasGuides = true;
             _ReadGuideStyleCached(inputs, reader, &published);
         }
+    };
+    const auto fillJoints = [&fillJoint](size_t begin, size_t end) {
+        for (size_t joint = begin; joint < end; ++joint) {
+            fillJoint(joint);
+        }
+    };
+    if (RigExecParallelEvaluationEnabled()) {
+        WorkParallelForN(jointCount, fillJoints, 64);
+    } else {
+        fillJoints(0, jointCount);
     }
     const size_t solverCount =
         reader.GetCount(RigExecFrameDomain::SolverFrames);
@@ -587,6 +639,7 @@ RigExecBridgeGuides::_FillControlGuides(const RigExecGuideCall &call,
     // only place the anchor gets recorded.
     snapshot->assetRoot = _rigPath.GetParentPath();
 
+    PrimsInOrder controlPrims(snapshot);
     const size_t controlCount =
         reader.GetCount(RigExecFrameDomain::ControlFrame);
     for (size_t control = 0; control < controlCount; ++control) {
@@ -598,7 +651,7 @@ RigExecBridgeGuides::_FillControlGuides(const RigExecGuideCall &call,
         const RigExecPointFrame identity;
         if (frame.IsValid() && !frame.IsDegenerate() &&
             RigExecPointsToMatrix(identity.points, frame.points, &evaluated)) {
-            auto &published = snapshot->prims[controlPath];
+            auto &published = controlPrims[controlPath];
             published.assetRoot = _rigPath.GetParentPath();
             published.hasControlFrame = true;
             published.controlFrame = evaluated;
@@ -736,7 +789,7 @@ RigExecBridgeGuides::_FillControlGuides(const RigExecGuideCall &call,
         if (!scaleOk) {
             continue;
         }
-        RigExecPublishedPrim &published = snapshot->prims[controlPath];
+        RigExecPublishedPrim &published = controlPrims[controlPath];
         published.assetRoot = _rigPath.GetParentPath();
         if (shape == TfToken(SchemaValueText::custom)) {
             size_t count = 0;
@@ -803,6 +856,7 @@ RigExecBridgeGuides::_FillControlGuides(const RigExecGuideCall &call,
     // Pose readers and manipulators consume final joint frames wherever the
     // joint sits. Preserve full evaluated matrices before guide rigidization.
     const RigExecPointFrame identityFrame;
+    PrimsInOrder jointPrims(snapshot);
     const size_t jointCount =
         reader.GetCount(RigExecFrameDomain::JointFrameFinal);
     for (size_t joint = 0; joint < jointCount; ++joint) {
@@ -814,7 +868,7 @@ RigExecBridgeGuides::_FillControlGuides(const RigExecGuideCall &call,
         GfMatrix4d evaluated(1.0);
         if (RigExecPointsToMatrix(identityFrame.points, frame.points,
                                   &evaluated)) {
-            auto &published = snapshot->prims[reader.GetPath(
+            auto &published = jointPrims[reader.GetPath(
                 RigExecFrameDomain::JointFrameFinal, joint)];
             published.assetRoot = _rigPath.GetParentPath();
             published.hasControlFrame = true;

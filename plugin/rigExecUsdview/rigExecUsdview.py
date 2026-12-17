@@ -2185,7 +2185,8 @@ class RigExecUsdviewContainer(PluginContainer):
         if getattr(self, "_previewWarmingPaused", False):
             return
         # Warming, from the frame loop: an edit since the last tick commits
-        # (neighbors plus sweep re-center on the playhead), otherwise the
+        # (neighbors plus sweep re-center on the playhead), a played frame
+        # hands over the frames about to be played, and otherwise the
         # tick is an idle sweep -- unless the recurring driver is already
         # ticking, in which case the frame yields to it instead of
         # serializing a second budgeted sweep into the scrub. Commits
@@ -2197,7 +2198,9 @@ class RigExecUsdviewContainer(PluginContainer):
             if self._warmingCommitPending:
                 self._warmingCommitPending = False
                 imaging.OnEditCommitted()
-            elif not self._WarmingDriverTicking() and not self._IsPlaying():
+            elif self._IsPlaying():
+                imaging.OnPlaybackAdvanced()
+            elif not self._WarmingDriverTicking():
                 imaging.OnIdle()
         except AttributeError:
             pass
