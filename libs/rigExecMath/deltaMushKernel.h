@@ -1789,8 +1789,19 @@ template <class Point> struct RigExecDeltaMushGroupPlan {
     std::vector<int> reads;
     /// The members (F dilated by `iterations` smoothing rings), ascending.
     std::vector<int> members;
-    /// Per member, its smoothing neighbors (local index, weight) in order.
-    std::vector<std::vector<std::pair<int, RigExecReal>>> memberNeighbors;
+    /// A point the smoothing moves: its local index and its neighbors,
+    /// ringIndex and ringWeight [ringBegin, ringEnd) in order.
+    struct Smoothed {
+        int point = 0, ringBegin = 0, ringEnd = 0;
+        RigExecReal influence = 1;
+        /// One over the sum of the ring's weights.
+        double inverseTotal = 1;
+    };
+    /// The members that are not pinned and have neighbors, ascending.
+    std::vector<Smoothed> smoothed;
+    /// The neighbors' local indices and smoothing weights.
+    std::vector<int> ringIndex;
+    std::vector<RigExecReal> ringWeight;
     /// Per group point, its local index.
     std::vector<int> active;
     /// Vertex and triangle transport: the faces touching the group in face
@@ -1903,14 +1914,31 @@ RigExecBuildDeltaMushGroupPlan(
                    : -1;
     };
     const bool smooths = restData.iterations && restData.step != 0 &&
-                         restData.neighbors.size() == restData.rest.size();
+                         restData.neighbors.size() == restData.rest.size() &&
+                         restData.pinned.size() == restData.rest.size();
+    const bool simple =
+        restData.settings.smoothing == RigExecDeltaMushSmoothing::Simple;
+    const std::vector<float> &smoothWeights = restData.settings.smoothWeights;
     for (int v : members) {
         plan->members.push_back(local(v));
-        std::vector<std::pair<int, RigExecReal>> ring;
-        if (smooths)
-            for (const auto &nb : restData.neighbors[size_t(v)])
-                ring.emplace_back(local(nb.first), nb.second);
-        plan->memberNeighbors.push_back(std::move(ring));
+        if (!smooths || restData.pinned[size_t(v)] ||
+            restData.neighbors[size_t(v)].empty())
+            continue;
+        typename RigExecDeltaMushGroupPlan<Point>::Smoothed point;
+        point.point = plan->members.back();
+        point.ringBegin = int(plan->ringIndex.size());
+        if (!smoothWeights.empty())
+            point.influence = RigExecReal(smoothWeights[size_t(v)]);
+        RigExecReal total = 0;
+        for (const auto &nb : restData.neighbors[size_t(v)]) {
+            const RigExecReal weight = simple ? RigExecReal(1) : nb.second;
+            plan->ringIndex.push_back(local(nb.first));
+            plan->ringWeight.push_back(weight);
+            total += weight;
+        }
+        point.inverseTotal = 1.0 / total;
+        point.ringEnd = int(plan->ringIndex.size());
+        plan->smoothed.push_back(point);
     }
     for (size_t i = begin; i < end; ++i)
         plan->active.push_back(local(int(i)));
@@ -2001,43 +2029,49 @@ RelaxGroupMembers(const std::vector<Point> &in,
     for (size_t l = 0; l < m; ++l)
         current[l] = Convert<Wide>(in[l]);
     nextValues = current;
-    const bool weighted = !settings.smoothWeights.empty();
+    using Scalar = typename Wide::ScalarType;
+    const int *ringIndex = plan.ringIndex.data();
+    const RigExecReal *ringWeight = plan.ringWeight.data();
+    const bool lengthWeighted =
+        settings.smoothing == RigExecDeltaMushSmoothing::LengthWeighted;
     for (int iteration = 0; iteration < restData.iterations; ++iteration) {
-        for (size_t member = 0; member < plan.members.size(); ++member) {
-            const size_t l = size_t(plan.members[member]);
-            const size_t i = size_t(plan.reads[l]);
-            const auto &ring = plan.memberNeighbors[member];
-            if (restData.pinned[i] || ring.empty())
-                continue;
-            const RigExecReal influence =
-                weighted ? RigExecReal(settings.smoothWeights[i])
-                         : RigExecReal(1.0);
-            Wide sum(0);
-            RigExecReal total = 0;
-            if (settings.smoothing ==
-                RigExecDeltaMushSmoothing::LengthWeighted) {
-                for (const auto &nb : ring) {
-                    const Wide edge = current[size_t(nb.first)] - current[l];
+        const Wide *from = current.data();
+        Wide *to = nextValues.data();
+        if (lengthWeighted) {
+            for (const auto &point : plan.smoothed) {
+                const Wide entering = from[point.point];
+                Wide sum(0);
+                RigExecReal total = 0;
+                for (int nb = point.ringBegin; nb < point.ringEnd; ++nb) {
+                    const Wide edge = from[ringIndex[nb]] - entering;
                     const RigExecReal length = RigExecToReal(edge.GetLength());
                     sum += edge * length;
                     total += length;
                 }
-                const RigExecReal divisor = total * ring.size();
-                nextValues[l] = current[l];
+                const RigExecReal divisor =
+                    total * size_t(point.ringEnd - point.ringBegin);
+                to[point.point] = entering;
                 if (divisor > std::numeric_limits<float>::epsilon() * 10)
-                    nextValues[l] +=
-                        sum * (2 * restData.step * influence / divisor);
-            } else {
-                for (const auto &nb : ring) {
-                    const RigExecReal w =
-                        settings.smoothing == RigExecDeltaMushSmoothing::Simple
-                            ? 1
-                            : nb.second;
-                    sum += current[size_t(nb.first)] * w;
-                    total += w;
+                    to[point.point] +=
+                        sum * (2 * restData.step * point.influence / divisor);
+            }
+        } else {
+            for (const auto &point : plan.smoothed) {
+                // By component: a vector times a weight goes through double,
+                // which rounds to these same products.
+                Scalar x = 0, y = 0, z = 0;
+                for (int nb = point.ringBegin; nb < point.ringEnd; ++nb) {
+                    const Wide &p = from[ringIndex[nb]];
+                    const Scalar w = Scalar(ringWeight[nb]);
+                    x += p[0] * w;
+                    y += p[1] * w;
+                    z += p[2] * w;
                 }
-                nextValues[l] = current[l] + restData.step * influence *
-                                                 (sum / total - current[l]);
+                const Wide sum(x, y, z);
+                const Wide entering = from[point.point];
+                to[point.point] =
+                    entering + restData.step * point.influence *
+                                   (sum * point.inverseTotal - entering);
             }
         }
         current.swap(nextValues);
