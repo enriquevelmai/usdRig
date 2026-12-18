@@ -1952,13 +1952,19 @@ def MakeGroupTarget(stage, prims, channels, writer, solverPosed=None):
     deltas are zero, and RotationState() passes the member's rings
     through.
     """
+    # ONE rig walk for the whole selection: the members share most of
+    # their ancestry. The frame dict alone shares only the frames; the
+    # scope also shares the avar, matrix and space memos, which a plain
+    # dict rebuilds per member. Nothing is authored while it is open.
+    with gizmoFrames.MemoScope(stage):
+        return _MakeGroupTarget(stage, prims, channels, writer, solverPosed)
+
+
+def _MakeGroupTarget(stage, prims, channels, writer, solverPosed):
     members = []
     skipped = []
     written = set()
     lead = None
-    # ONE rig walk for the whole selection: the members share most of
-    # their ancestry, and ComputeRigFrames recomposes the entire chain
-    # per prim asked about unless it is handed this.
     frameCache = {}
     for prim in prims:
         target, reason = MakeTarget(stage, prim, channels, writer,

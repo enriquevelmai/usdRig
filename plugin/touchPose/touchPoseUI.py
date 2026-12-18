@@ -264,6 +264,21 @@ def _PreviewModule():
         return None
 
 
+def HoverPickerOwns(event, usdviewApi=None):
+    """True when `usdviewApi`'s session's hover picker takes this mouse
+    event (a button, a tab handle or the opacity knob is under it) or is
+    mid-drag. READ-ONLY, through pickerHoverUI.Owns; any failure answers
+    False."""
+    try:
+        import pickerHoverUI
+    except Exception:
+        return False
+    try:
+        return bool(pickerHoverUI.Owns(event, usdviewApi))
+    except Exception:
+        return False
+
+
 def GizmoOwns(x, y, ratio=1.0, usdviewApi=None):
     """True when `usdviewApi`'s session's viewport gizmo (without an api:
     the current session's) would take a press at this pixel.
@@ -480,6 +495,8 @@ class TouchPoseController(QtCore.QObject,
         self._opacity = HIGHLIGHT_OPACITY
         self._error = None
         self._hover = None
+        self._occluders = None
+        self._occluderNotice = None
         self._lead = None
         self._consumedPress = False
         self._guarding = False
@@ -671,6 +688,7 @@ class TouchPoseController(QtCore.QObject,
             highlight.Enable(False)
         for model in self._models:
             model.Close()
+        self._DropOccluders()
         self._highlights = []
         self._models = []
         self._highlight = None
@@ -1034,12 +1052,22 @@ class TouchPoseController(QtCore.QObject,
         Three casts rather than one, and the two extra meshes are 384
         faces each against body_geo's 26,274; a cast is a BVH descent, so
         the cost is in the log of the face count, not the count.
+
+        Skin behind an occluder answers nothing, as if off the character.
         """
-        if not self._models:
+        model, region, face, hidden = self._Cast(x, y)
+        if hidden:
             return None, None, -1
+        return model, region, face
+
+    def _Cast(self, x, y):
+        """(model, region, face, hidden): `CastAt`, keeping a hit that is
+        behind an occluder, flagged `hidden`."""
+        if not self._models:
+            return None, None, -1, False
         ray = self.RayAt(x, y)
         if ray is None:
-            return None, None, -1
+            return None, None, -1, False
         best, bestFace, bestT = None, -1, None
         for model in self._models:
             face, t = model.Cast(ray[0], ray[1])
@@ -1048,8 +1076,81 @@ class TouchPoseController(QtCore.QObject,
             if bestT is None or t < bestT:
                 best, bestFace, bestT = model, face, t
         if best is None:
-            return None, None, -1
-        return best, best.RegionOfFace(bestFace), bestFace
+            return None, None, -1, False
+        return (best, best.RegionOfFace(bestFace), bestFace,
+                self._Hidden(ray, bestT))
+
+    def _Hidden(self, ray, t):
+        """True when a mesh without touch regions -- a prop, hair, a hand
+        held up to the face -- is in front of the skin `t` along `ray`:
+        what is behind it is not what the cursor is on. Cast on the CPU
+        against the pose the viewport draws, like the touch meshes."""
+        time = None
+        for occluder in self._Occluders():
+            if time is None:
+                time = self._Time()
+            try:
+                occluder.SyncPose(time)
+                face, hit = occluder.Cast(ray[0], ray[1])
+            except Exception:
+                continue
+            if face >= 0 and hit < t:
+                return True
+        return False
+
+    def _Occluders(self):
+        """The meshes without touch regions, any purpose but guide, that
+        are visible at the frame they are collected on. Collected again
+        after a prim is added or removed or a visibility or purpose
+        opinion changes; animated visibility is read at collection."""
+        if self._occluders is not None:
+            return self._occluders
+        stage = self._Stage()
+        if stage is None:
+            return []
+        from pxr import UsdGeom
+        self._occluders = []
+        self._occluderNotice = Tf.Notice.Register(
+            Usd.Notice.ObjectsChanged, self._OnOccludersChanged, stage)
+        import touchPoseNative
+        touched = set(str(model.mesh_path) for model in self._models)
+        time = self._Time()
+        for prim in stage.Traverse():
+            if not prim.IsA(UsdGeom.Mesh) or str(prim.GetPath()) in touched:
+                continue
+            imageable = UsdGeom.Imageable(prim)
+            if imageable.ComputeVisibility(time) == UsdGeom.Tokens.invisible:
+                continue
+            if imageable.ComputePurpose() == UsdGeom.Tokens.guide:
+                continue
+            try:
+                mesh = touchPoseNative.NativeMesh.FromStage(
+                    stage, prim.GetPath())
+                mesh.SyncPose(time, force=True)
+            except Exception:
+                continue
+            self._occluders.append(mesh)
+        return self._occluders
+
+    def _OnOccludersChanged(self, notice, _stage):
+        from pxr import UsdGeom
+        watched = (UsdGeom.Tokens.visibility, UsdGeom.Tokens.purpose)
+        for path in notice.GetResyncedPaths():
+            if not path.IsPropertyPath() or path.name in watched:
+                self._DropOccluders()
+                return
+        for path in notice.GetChangedInfoOnlyPaths():
+            if path.IsPropertyPath() and path.name in watched:
+                self._DropOccluders()
+                return
+
+    def _DropOccluders(self):
+        notice, self._occluderNotice = self._occluderNotice, None
+        if notice is not None:
+            notice.Revoke()
+        for occluder in self._occluders or []:
+            occluder.Close()
+        self._occluders = None
 
     # -- painting --------------------------------------------------------
 
@@ -1202,7 +1303,7 @@ class TouchPoseController(QtCore.QObject,
             return 0
         origin, direction = ray
         face, t = self._model.Cast(origin, direction)
-        if face < 0:
+        if face < 0 or self._Hidden(ray, t):
             return 0
         length = sum(c * c for c in direction) ** 0.5 or 1.0
         hit = [origin[i] + direction[i] / length * t for i in range(3)]
@@ -1493,9 +1594,13 @@ class TouchPoseController(QtCore.QObject,
         docstring: while the mode is on, the mesh is not selectable.
         """
         self.SyncPose()
-        region, face = self.RegionAt(x, y)
+        _model, region, face, hidden = self._Cast(x, y)
         if face < 0:
             return False            # nothing of the character there
+        if hidden:
+            # Behind a prop the skin is still the character's: the press
+            # is not handed to usdview, which would select the prop.
+            region = None
         if region is None:
             # On the skin, off every region. A plain click there CLEARS,
             # the way clicking empty space in any picker does; a Shift or
@@ -1687,10 +1792,16 @@ class TouchPoseController(QtCore.QObject,
             return []
         self.SyncPose()
         caught = []
+        occluded = bool(self._Occluders())
+        band = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
         for model in self._models:
-            caught.extend(model.RegionsInRect(
+            regions = model.RegionsInRect(
                 matrix, width, height, (eye[0], eye[1], eye[2]),
-                x0, y0, x1, y1))
+                x0, y0, x1, y1)
+            if occluded:
+                regions = [r for r in regions if self._SeenInBand(
+                    model, r, matrix, frustum, width, height, band)]
+            caught.extend(regions)
 
         # A band catches a region when one of its face CENTROIDS is
         # inside, which is the right test at any useful size and the
@@ -1708,6 +1819,35 @@ class TouchPoseController(QtCore.QObject,
         if middle is not None and not any(r is middle for r in caught):
             caught.append(middle)
         return caught
+
+    def _SeenInBand(self, model, region, matrix, frustum, width, height,
+                    band):
+        """True when a face of `region` inside `band` is the front-most
+        skin at its pixel and no occluder is in front of it. Pixels as in
+        RigExecTouchPoseMesh::RegionsInRect."""
+        x0, y0, x1, y1 = band
+        for face in region.faces:
+            centroid = model.FaceCentroid(int(face))
+            if centroid is None:
+                continue
+            clip = Gf.Vec4d(float(centroid[0]), float(centroid[1]),
+                            float(centroid[2]), 1.0) * matrix
+            if not clip[3] > 1e-9:
+                continue
+            px = (clip[0] / clip[3] * 0.5 + 0.5) * width - 0.5
+            py = (0.5 - clip[1] / clip[3] * 0.5) * height - 0.5
+            if px < x0 or px > x1 or py < y0 or py > y1:
+                continue
+            ray = touchPoseModel.RayThroughPixel(frustum, px, py,
+                                                 width, height)
+            if ray is None:
+                continue
+            hit, t = model.Cast(ray[0], ray[1])
+            if hit < 0 or model.RegionOfFace(hit) is not region:
+                continue
+            if not self._Hidden(ray, t):
+                return True
+        return False
 
     def Select(self, region, add=False):
         """One region, replacing or toggling. A `Pick` of one.
@@ -1747,10 +1887,11 @@ class TouchPoseController(QtCore.QObject,
                 self._PollDrag()
                 return False
             x, y = self._Position(event)
-            if GizmoOwns(x, y, self._Ratio(), self._api):
-                # The gizmo is drawing its own pre-selection highlight on
-                # this pixel; lighting a region behind it as well reads
-                # as two things being aimed at.
+            if HoverPickerOwns(event, self._api) or \
+                    GizmoOwns(x, y, self._Ratio(), self._api):
+                # The picker or the gizmo is drawn on this pixel; lighting
+                # a region behind it as well reads as two things being
+                # aimed at.
                 if self._ClearHover():
                     self._Redraw()
                 self._hover = None
@@ -1771,6 +1912,12 @@ class TouchPoseController(QtCore.QObject,
             if modifiers & QtCore.Qt.AltModifier:
                 return False
             if event.button() != QtCore.Qt.LeftButton:
+                return False
+            # THE HOVER PICKER WINS over everything: it is drawn on top,
+            # and a marquee armed under it would eat its drag (moving a
+            # tab, fading it).
+            if HoverPickerOwns(event, self._api):
+                self._consumedPress = False
                 return False
             x, y = self._Position(event)
             # THE GIZMO WINS. Checked before anything else is done, so a
@@ -1801,7 +1948,9 @@ class TouchPoseController(QtCore.QObject,
             self._pressAt = (x, y)
             self._pressMode = self.ModeFor(modifiers)
             self._band = None
-            self._consumedPress = self.RegionAt(x, y)[1] >= 0
+            # Hidden skin included: usdview picks on the press, and Click
+            # takes the release for it, so both must agree.
+            self._consumedPress = self._Cast(x, y)[2] >= 0
             return self._consumedPress
         if kind == QtCore.QEvent.MouseMove and self._painting is not None:
             x, y = self._Position(event)

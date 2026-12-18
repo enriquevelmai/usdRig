@@ -148,6 +148,7 @@ class GizmoController(QtCore.QObject):
         view = StageView(usdviewApi)
         self._view = view
         self._viewDestroyed = False
+        self._switchingLimbs = 0
         self._connections = []
         self._controlPicking = self.overlay = self.statusBar = self.toolbar = None
         self._releaseHover = None
@@ -1396,9 +1397,6 @@ class GizmoController(QtCore.QObject):
         self._hover = None
         if self._ClearEditFrame():
             self._frame = self.usdviewApi.frame
-        # Selecting a control of the half a limb is not driving with
-        # switches the limb to it, matched; _SwitchPresentedLimbs
-        # refreshes nothing itself, so the one refresh below covers both.
         self._SwitchPresentedLimbs()
         self.RefreshTarget()
 
@@ -1475,6 +1473,9 @@ class GizmoController(QtCore.QObject):
             self._solverPosed.InvalidateResynced(resynced)
         if changed:
             self._solverPosed.InvalidateChanged(changed)
+        # The limb switch's own edit: its caller refreshes the target once.
+        if self._switchingLimbs:
+            return
         # A missing target may be exactly what this notice creates, and a
         # SELECTION that no longer matches needs the full re-resolve --
         # compared as the whole set, not just the focus prim, because a
@@ -1521,7 +1522,8 @@ class GizmoController(QtCore.QObject):
         # view hold focus, so they arrive through the application-level
         # ViewportHotkeyFilter instead.
         if kind == QtCore.QEvent.HoverMove:
-            self._UpdateHover(self._Position(event))
+            self._UpdateHover(None if self._HoverPickerOwns(event)
+                              else self._Position(event))
             return False
         if kind in (QtCore.QEvent.Leave, QtCore.QEvent.HoverLeave):
             self._UpdateHover(None)
@@ -1532,6 +1534,11 @@ class GizmoController(QtCore.QObject):
             # it returns: a plain selection click is the commonest way
             # into this and it claims nothing.
             self._DropTypingFocus()
+            if self._HoverPickerOwns(event):
+                # The hover picker is drawn over everything, handles
+                # included: its press arms neither a drag nor a marquee
+                # here, or the marquee would eat the picker's drag.
+                return False
             return self._OnPress(event)
         if kind == QtCore.QEvent.MouseMove:
             return self._OnMove(event)
@@ -1633,7 +1640,8 @@ class GizmoController(QtCore.QObject):
             return False
         if event.buttons():
             return False              # a camera or picking drag
-        self._UpdateHover(self._Position(event))
+        self._UpdateHover(None if self._HoverPickerOwns(event)
+                          else self._Position(event))
         return False
 
     def _UpdateHover(self, point):
@@ -1746,6 +1754,15 @@ class GizmoController(QtCore.QObject):
             controller = touchPoseUI.TouchPoseController.ForApi(
                 self.usdviewApi)
             return controller is not None and bool(controller.active)
+        except Exception:
+            return False
+
+    def _HoverPickerOwns(self, event):
+        """True when this session's hover picker takes `event`, a press
+        or a hover over its buttons, tab handles or opacity knob."""
+        try:
+            import pickerHoverUI
+            return bool(pickerHoverUI.Owns(event, self.usdviewApi))
         except Exception:
             return False
 
@@ -2828,8 +2845,16 @@ class GizmoController(QtCore.QObject):
         driving with: switch that limb to it, matched (ikfkMatch), as its
         own undo entry, so the control drives from where it is drawn.
         False when no selected control is presented, or no values could
-        be read.
+        be read. The switch's commit notice does not re-resolve the
+        target: the caller refreshes it once.
         """
+        self._switchingLimbs += 1
+        try:
+            return self._SwitchPresentedLimbsNow()
+        finally:
+            self._switchingLimbs -= 1
+
+    def _SwitchPresentedLimbsNow(self):
         stage = self.usdviewApi.stage
         prims = self._SelectedPrims() if stage else []
         if not prims:

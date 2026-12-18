@@ -13,6 +13,9 @@
 #     them about it, double-clicking collapses and expands the tab;
 #   * middle-dragging a button fades that tab only, and the corner knob
 #     fades every tab;
+#   * a press or hover on the picker arms no gizmo marquee and lights no
+#     gizmo handle, even when the gizmo's filter runs first, and empty
+#     viewport still does both;
 #   * hovering a button lights it and hovering a handle names its tab;
 #   * P shows and hides it;
 #   * the layout is saved per user and comes back as it was left;
@@ -146,6 +149,88 @@ def _SelectableButtons(controller, tab):
 def _Selected(api):
     return set(str(p.GetPath())
                for p in api.dataModel.selection.getPrims())
+
+
+def _GizmoMarqueeStandsDown(appController, api, view, mouse, controller,
+                            first, firstLayout, a, knob):
+    import gizmoUI
+    gizmoUI.InstallViewportTools(api, None)
+    appController._processEvents()
+    gizmo = gizmoUI.GetController(api)
+    _Check(gizmo is not None, "the viewport gizmo is installed")
+    # The gizmo's filter newest, so it sees every press first.
+    view.removeEventFilter(gizmo)
+    view.installEventFilter(gizmo)
+
+    selection = _Selected(api)
+    hover = QtGui.QHoverEvent(QtCore.QEvent.HoverMove,
+                              QtCore.QPointF(firstLayout.x, firstLayout.y),
+                              QtCore.QPointF(firstLayout.x, firstLayout.y))
+    gizmo.eventFilter(view, hover)
+    _Check(gizmo._hoverPoint is None,
+           "hovering a picker handle lights no gizmo handle")
+    press = _Event(view, QtCore.QEvent.MouseButtonPress,
+                   (firstLayout.x, firstLayout.y))
+    _Check(not gizmo.eventFilter(view, press) and
+           not gizmo.IsMarqueePending(),
+           "a press on a picker handle arms no gizmo marquee")
+
+    handle = (firstLayout.x, firstLayout.y)
+    mouse.Drag(handle, (handle[0] + 30.0, handle[1] + 20.0))
+    _Check(abs(firstLayout.x - handle[0] - 30.0) < 1e-6 and
+           abs(firstLayout.y - handle[1] - 20.0) < 1e-6,
+           "with the gizmo's filter first, dragging a handle still moves "
+           "the tab: %r" % ((firstLayout.x, firstLayout.y),))
+    _Check(not gizmo.IsMarqueePending(), "and left no marquee behind")
+    _Check(_Selected(api) == selection,
+           "and selected nothing: %s" % sorted(_Selected(api)))
+
+    mouse.Drag(knob, (knob[0] - 100.0, knob[1]))
+    _Check(abs(controller.Layout().opacity - 0.5) < 1e-6,
+           "the knob still fades with the gizmo's filter first: %.3f"
+           % controller.Layout().opacity)
+    _Check(_Selected(api) == selection, "and selected nothing")
+    mouse.DoubleClick(knob)
+
+    point = _Centre(controller, first, a)
+    opacity = firstLayout.opacity
+    mouse.Drag(point, (point[0] - 50.0, point[1]),
+               button=QtCore.Qt.MiddleButton)
+    _Check(firstLayout.opacity < opacity - 1e-6,
+           "middle-dragging a button still fades its tab: %.3f -> %.3f"
+           % (opacity, firstLayout.opacity))
+    firstLayout.opacity = opacity
+    import pickerHoverUI
+    pickerHoverUI.SaveLayout(controller.Layout())
+
+    # Off the picker the gizmo's marquee still arms as before. Nothing
+    # selected, so no gizmo handle can take the press instead.
+    stage = api.stage
+    api.ClearPrimSelection()
+    appController._processEvents()
+    _Check(not gizmo.Handles(), "no selection draws no gizmo handles")
+    empty = (view.width() * 0.5, view.height() * 0.5)
+    while controller.Hit(empty) is not None:
+        empty = (empty[0] + 37.0, empty[1] + 23.0)
+    hover = QtGui.QHoverEvent(QtCore.QEvent.HoverMove,
+                              QtCore.QPointF(*empty), QtCore.QPointF(*empty))
+    gizmo.eventFilter(view, hover)
+    _Check(gizmo._hoverPoint is not None,
+           "hovering empty viewport still reaches the gizmo")
+    press = _Event(view, QtCore.QEvent.MouseButtonPress, empty)
+    gizmo.eventFilter(view, press)
+    _Check(gizmo.IsMarqueePending(),
+           "a press on empty viewport still arms the gizmo marquee")
+    gizmo.CancelGesture()
+    release = _Event(view, QtCore.QEvent.MouseButtonRelease, empty,
+                     buttons=QtCore.Qt.NoButton)
+    QtWidgets.QApplication.sendEvent(view, release)
+    for path in sorted(selection):
+        api.AddPrimToSelection(stage.GetPrimAtPath(path))
+    # The picker's filter newest again, as the later steps expect.
+    view.removeEventFilter(controller)
+    view.installEventFilter(controller)
+    appController._processEvents()
 
 
 def testUsdviewInputFunction(appController):
@@ -294,6 +379,14 @@ def _Run(appController, api, hm, pickerHoverUI):
     mouse.DoubleClick(knob)
     _Check(abs(controller.Layout().opacity - 1.0) < 1e-9,
            "double-clicking the knob put it back to full")
+
+    # --- 4b. the gizmo's marquee stands down over the picker -------------
+    # In a session the gizmo's stage-view filter is usually installed
+    # after the picker's, and Qt runs the newest filter first. Its marquee
+    # used to arm on every press off its handles, then swallow the drag:
+    # moving a tab or fading it box-selected instead.
+    _GizmoMarqueeStandsDown(appController, api, view, mouse, controller,
+                            first, firstLayout, a, knob)
 
     # --- 5. saved per user, and off means off ----------------------------
     _Check(pickerHoverUI.LoadLayout().ToJson() ==

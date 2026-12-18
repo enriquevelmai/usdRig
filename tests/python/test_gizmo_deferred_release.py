@@ -74,6 +74,7 @@ class Controller(gizmoUI.GizmoController):
         self._view = self.overlay = self._rubber = None
         self._releaseHover = None
         self._controlPicking = None; self._viewDestroyed = False
+        self._switchingLimbs = 0
         self._snapGeom = {}; self._solverPosed = types.SimpleNamespace(Clear=lambda: None)
         self._warnings = []; self._hoverRigStage = None
         self._openGraphEditor = lambda: 'opened'

@@ -415,12 +415,23 @@ def testUsdviewInputFunction(appController):
     jointsBefore = [ikfkMatch.JointFrame(evaluate({}, frame), j)
                     for j in limb.joints]
     api.ClearPrimSelection()
-    api.AddPrimToSelection(stage.GetPrimAtPath(limb.ikControl))
     appController._processEvents()
+    refreshes = []
+    refreshTarget = gizmo.RefreshTarget
+    gizmo.RefreshTarget = lambda *a, **kw: (refreshes.append(1),
+                                            refreshTarget(*a, **kw))[1]
+    try:
+        api.AddPrimToSelection(stage.GetPrimAtPath(limb.ikControl))
+        appController._processEvents()
+    finally:
+        gizmo.RefreshTarget = refreshTarget
     RefreshPickerHandles()
     _Check(float(switchAttr.Get(frame)) == limb.ikValue,
            "selecting L_ArmIK put L_Arm in IK, got %g"
            % float(switchAttr.Get(frame)))
+    _Check(len(refreshes) == 1,
+           "the select switch resolved the target once, got %d"
+           % len(refreshes))
     moved = max((a.ExtractTranslation() - ikfkMatch.JointFrame(
         evaluate({}, frame), j).ExtractTranslation()).GetLength()
         for a, j in zip(jointsBefore, limb.joints))
@@ -446,6 +457,23 @@ def testUsdviewInputFunction(appController):
            "undo put L_Arm back in FK, in the picker too: %g %r %r"
            % (float(switchAttr.Get(frame)), view._modes.get(armDial),
               arm.value))
+    # A grab switches through the same call; _BeginDrag refreshes once
+    # after it, so the switch's own notice must refresh nothing.
+    refreshes = []
+    gizmo.RefreshTarget = lambda *a, **kw: (refreshes.append(1),
+                                            refreshTarget(*a, **kw))[1]
+    try:
+        switched = gizmo._SwitchPresentedLimbs()
+    finally:
+        gizmo.RefreshTarget = refreshTarget
+    _Check(switched and float(switchAttr.Get(frame)) == limb.ikValue,
+           "grabbing L_ArmIK in FK switched L_Arm to IK")
+    _Check(not refreshes,
+           "the grab switch's notice resolved the target %d times"
+           % len(refreshes))
+    _Check(gizmo.undoStack.Undo(), "the grab switch is one undo entry")
+    appController._processEvents()
+    RefreshPickerHandles()
     api.ClearPrimSelection()
 
 

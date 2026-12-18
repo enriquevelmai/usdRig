@@ -266,6 +266,30 @@ class HoverPickerController(QtCore.QObject):
         return bool(self._view is not None
                     and self.eventFilter(self._view, event))
 
+    def OwnsPress(self, event):
+        """True when this picker takes `event`, a mouse press: it is over
+        a button, a handle or the knob and `_Press` would claim it, or a
+        picker gesture is already running. Read-only. Mirrors `_Press`."""
+        if not self.IsShown():
+            return False
+        if self._gesture is not None:
+            return True
+        mouse = event.button()
+        if mouse not in (QtCore.Qt.LeftButton, QtCore.Qt.MiddleButton):
+            return False
+        hit = self.Hit(_EventPoint(event))
+        if hit is None:
+            return False
+        if event.modifiers() & _CAMERA_MODIFIERS and \
+                (mouse != QtCore.Qt.LeftButton or hit[0] != "button"):
+            return False
+        return True
+
+    def IsGestureActive(self):
+        """A drag that started on the picker (move, scale, opacity or a
+        marquee within a tab) is running."""
+        return self._gesture is not None
+
     def CancelGesture(self):
         self._gesture = None
         self._Update()
@@ -818,6 +842,38 @@ def InstallHotkey(usdviewApi, undoStack=None):
 
 def GetController(usdviewApi):
     return stageViewReady.Controller(usdviewApi, "hoverPicker")
+
+
+def Owns(event, usdviewApi=None):
+    """True when the session's hover picker takes this mouse event: a
+    press it would claim, a hover or move over a button, a handle or the
+    knob, or anything while a drag of its own is running.
+
+    For the other stage-view filters (the gizmo's marquee and hover,
+    TouchPose): the picker is drawn on top of the viewport, so the
+    pixels under it are the picker's. Its filter may run after theirs --
+    Qt runs the most recently installed filter first -- and a marquee
+    armed on the press would then swallow the drag the picker needs to
+    move a tab or fade it. Never builds a picker; any failure answers
+    False.
+    """
+    try:
+        controller = GetController(usdviewApi)
+        if controller is None:
+            return False
+        if event.type() in (QtCore.QEvent.MouseButtonPress,
+                            QtCore.QEvent.MouseButtonDblClick):
+            return controller.OwnsPress(event)
+        if not controller.IsShown():
+            return False
+        if controller.IsGestureActive():
+            return True
+        if event.type() in (QtCore.QEvent.HoverMove,
+                            QtCore.QEvent.MouseMove):
+            return controller.Hit(_EventPoint(event)) is not None
+        return False
+    except Exception:
+        return False
 
 
 def InstallHoverPicker(usdviewApi, undoStack=None):

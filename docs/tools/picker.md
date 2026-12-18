@@ -92,6 +92,10 @@ per user; nothing is written to the stage. A tab is anchored to the viewport
 corner it was put down nearest, so it follows that corner as the window
 resizes, and it is kept on screen when the viewport shrinks.
 
+The hover picker is drawn over everything, gizmo handles included, so a press
+on a button, a handle or the knob is the picker's: the gizmo and TouchPose
+start no drag or box-select there.
+
 !!! tip "Gizmo group pivot"
     ++p++ belongs to the hover picker. The gizmo's group-pivot cycle is
     ++shift+p++.

@@ -99,6 +99,29 @@ def TestGroupTransformDelta():
                    "%s authored %s" % (prim.GetName(), name))
 
 
+def TestGroupTargetSharesOneScope():
+    # The group is built inside one MemoScope; its members must match the
+    # same controls built alone, and the scope must be closed again before
+    # a drag can author.
+    stage, first, second = _PairStage()
+    time = Usd.TimeCode.Default()
+    writer = gizmoTargets.Writer(stage, time, gizmoTargets.WRITE_DEFAULT)
+    group, reason = gizmoTargets.MakeGroupTarget(
+        stage, [first, second], gizmoTargets.CHANNELS_POSE, writer)
+    _Check(group is not None, "pair refused: %s" % reason)
+    _Check(not gizmoFrames._openScopes, "the scope is closed on return")
+    for member in group.members:
+        alone, why = gizmoTargets.MakeTarget(
+            stage, member.prim, gizmoTargets.CHANNELS_POSE, writer)
+        _Check(alone is not None, "%s refused: %s" % (member.label, why))
+        for name in ("GizmoMatrix", "ObjectFrame", "ChannelFrame"):
+            got, want = getattr(member, name)(), getattr(alone, name)()
+            _Check(all(_Close(got[r][c], want[r][c], 1e-9)
+                       for r in range(4) for c in range(4)),
+                   "%s %s in the group matches it alone: %s vs %s"
+                   % (member.label, name, got, want))
+
+
 def TestWriterAuthorsTimeSample():
     stage, first, _second = _PairStage()
     frame = Usd.TimeCode(1001.0)
@@ -285,6 +308,7 @@ def main():
     _RegisterSchema()
     groups = [
         ("group transform delta", TestGroupTransformDelta),
+        ("group target shares one scope", TestGroupTargetSharesOneScope),
         ("writer authors a time sample", TestWriterAuthorsTimeSample),
         ("proxy avars", TestProxyAvars),
         ("proxy avars in a selection", TestProxySelections),

@@ -33,7 +33,10 @@ The rules are the Control Picker's, to the letter.
 { .rx-keys }
 
 While TouchPose is on, the character's mesh is not selectable: a click on the
-skin belongs to TouchPose. TouchPose stands down while a gizmo drag or a scrub
+skin belongs to TouchPose. Skin behind another mesh (a prop, hair, a hand held up
+to the face) is hidden: it does not light, paint or box-select, and a click
+there selects nothing rather than the mesh in front. Turn TouchPose off to
+select that mesh. TouchPose stands down while a gizmo drag or a scrub
 is in progress, and comes back when it ends.
 
 ## Painting regions
