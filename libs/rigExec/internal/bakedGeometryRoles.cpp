@@ -1409,12 +1409,15 @@ AssignChainRoles(RigExecBakedProgramImpl *program, const RoleReads &reads,
             revision.groupWritten = std::move(written);
         }
         // Each group smooths the points around it too, a ring more per
-        // iteration. When that is more work, shared among the reference
-        // concurrency, than one pass over the mesh, the mush runs whole: in
-        // live and export alike, so both bake the same steps.
-        if (revision.op == RigExecRevisionOp::DeltaMush && !revision.opWhole &&
-            BuildMushHalo(reads, *chain, &revision, points) / points >=
-                kRigExecBakedReferenceConcurrency) {
+        // iteration. When that is kRigExecBakedWholeMushPasses times the mesh
+        // or more, the mush runs whole: in live and export alike, so both
+        // bake the same steps. The halo is built either way, since the groups
+        // that stay read it.
+        const size_t smoothed =
+            revision.op == RigExecRevisionOp::DeltaMush && !revision.opWhole
+                ? BuildMushHalo(reads, *chain, &revision, points)
+                : 0;
+        if (RigExecBakedMushRunsWhole(smoothed, points)) {
             revision.opWhole = true;
             revision.haloGroups.clear();
             // What the classification pinned; the gate's own pin stays.

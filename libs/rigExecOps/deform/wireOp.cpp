@@ -144,6 +144,9 @@ PoseDrivers(const RigExecArray<Mat4r> &table, size_t t, size_t s, size_t bt,
     const auto weightAt = [&](const RigExecArray<float> *w, size_t j) {
         return !w || w->Size() == 0 ? 1.0f : (*w)[pick(w->Size(), j)];
     };
+    // Kept by driver and space alone. That is enough because the base curve's
+    // drivers and the curve's are different entries of the table, and every
+    // driver of the curve is measured the same way in one call.
     state->measured.clear();
     const auto measured = [&](size_t first, size_t count, size_t spaceFirst,
                               size_t spaceCount, size_t j, bool inPosedSpace) {

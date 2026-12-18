@@ -98,6 +98,21 @@ void RigExecBakedAssignStepCosts(RigExecBakedProgramImpl *program,
 /// depend on the baking machine; 8 reproduces the
 /// clustering of every bake made with 8 or fewer workers.
 constexpr size_t kRigExecBakedReferenceConcurrency = 8;
+
+/// How many times over its groups may smooth a delta mush's mesh before the
+/// mush is baked whole (AssignChainRoles). The steps of a bake follow it, so
+/// changing it changes what every heavy mush bakes to: it does not move with
+/// kRigExecBakedReferenceConcurrency, though both are 8.
+constexpr size_t kRigExecBakedWholeMushPasses = 8;
+
+/// Whether a delta mush whose groups smooth \p smoothed points between them,
+/// of a mesh of \p points, is baked whole.
+constexpr bool
+RigExecBakedMushRunsWhole(size_t smoothed, size_t points)
+{
+    return points > 0 && smoothed / points >= kRigExecBakedWholeMushPasses;
+}
+
 constexpr double kRigExecBakedInlineRunUs = 50;
 double RigExecBakedScheduleInlineUs();
 

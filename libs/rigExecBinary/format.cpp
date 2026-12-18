@@ -5623,7 +5623,13 @@ private:
 
     /// What the op steps read through their nodes: the values other nodes
     /// compute for them, and the poses, matrices, chains and solver frames
-    /// their inputs name. Only what the step declares counts.
+    /// their inputs name. Of what DeclarePortReads (bakedOpNodes.cpp)
+    /// declares for a node it follows the values of other nodes, the chain
+    /// and matrix inputs, and the Matrix, FrameRecord, ConstraintDelta and
+    /// RevisionLeaf ChainBase and DriverFrames lookups; it does not follow a
+    /// blend sample's or a blend channel's reads. A read added there must be
+    /// added here. It may name more than a step reads, since _BodyRead keeps
+    /// only what the step declares.
     void _CollectNodeBodyReads()
     {
         using D = fb::SlotDomain;
@@ -5685,6 +5691,19 @@ private:
                         const auto &index =
                             g.revisionIndex[size_t(lookup.object)];
                         read(D::ChainBase, uint64_t(index.first));
+                        // DriverFrames: the frames of the revision's solver,
+                        // whose index nothing here checked: _BodyRead drops
+                        // one the step does not declare.
+                        if (lookup.read == 56 && _Has(g.chains, index.first) &&
+                            _Has(g.chains[size_t(index.first)].revisions,
+                                 index.second)) {
+                            const int32_t solver =
+                                g.chains[size_t(index.first)]
+                                    .revisions[size_t(index.second)]
+                                    .driverFramesSolver;
+                            if (solver >= 0)
+                                read(D::Aggregate, uint64_t(solver));
+                        }
                     }
                     break;
                 case 13: // CommitRecordGate

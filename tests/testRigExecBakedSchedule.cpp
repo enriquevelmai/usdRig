@@ -5569,6 +5569,10 @@ TestADeltaMushGroupReadsItsRegion()
         CHECK(whole.program->Run(UsdTimeCode(2.0), &wholePose));
         CHECK(wholeChain.revisions[1].rangeRefusals == 0);
 
+        // The rule itself, at its edge: eight times the mesh is whole.
+        static_assert(!RigExecBakedMushRunsWhole(7999, 1000) &&
+                      RigExecBakedMushRunsWhole(8000, 1000) &&
+                      !RigExecBakedMushRunsWhole(8000, 0));
         const struct {
             int iterations;
             bool sparse, opWhole;

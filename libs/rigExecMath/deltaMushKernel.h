@@ -1794,7 +1794,10 @@ template <class Point> struct RigExecDeltaMushGroupPlan {
     struct Smoothed {
         int point = 0, ringBegin = 0, ringEnd = 0;
         RigExecReal influence = 1;
-        /// One over the sum of the ring's weights.
+        /// One over the sum of the ring's weights. Multiplying by it gives the
+        /// bits dividing by the sum did, because dividing a vector by a
+        /// number multiplies by that same reciprocal (RrVec3T and GfVec3d both).
+        /// Were that to become a true division, this must divide as well.
         double inverseTotal = 1;
     };
     /// The members that are not pinned and have neighbors, ascending.

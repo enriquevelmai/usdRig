@@ -1697,6 +1697,170 @@ def RigExecRoot "Rig"
     CHECK(file && file->providerProgram && file->propertyChains.size() == 1);
 }
 
+// A curve mover writes a curve from a solver's frames, a ribbon rides that
+// curve, and a channel measures one of the ribbon's joints. The solver's
+// first control is held by a constraint whose source takes its frame from
+// an expression, so the file's check reaches the expression's steps only
+// through the frames the curve mover's node reads from the solver. Without
+// that case in the check the bake stops at the expression's step.
+static void
+TestAChannelMeasuredBehindASolversFramesBakes()
+{
+    const UsdStageRefPtr stage = UsdStage::CreateInMemory();
+    CHECK(stage->GetRootLayer()->ImportFromString(R"usda(#usda 1.0
+def RigExecRoot "Rig"
+{
+    def RigExecControl "Source"
+    {
+        double avars:tx = 2
+    }
+    def RigExecCopyFrame "Copy"
+    {
+        rel rigExec:poseInputs = </Rig/Source>
+        rel rigExec:source = </Rig/Source>
+    }
+    def RigExecJoint "Driver"
+    {
+        matrix4d posed:space.connect = </Rig/Copy.outputs:matrix>
+    }
+    def RigExecControl "A" (
+        prepend apiSchemas = ["RigExecControlAPI"]
+    )
+    {
+    }
+    def RigExecControl "B" (
+        prepend apiSchemas = ["RigExecControlAPI"]
+    )
+    {
+        matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 3, 0, 1) )
+    }
+    def RigExecControl "C" (
+        prepend apiSchemas = ["RigExecControlAPI"]
+    )
+    {
+        matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.2, 6, 0, 1) )
+    }
+    def RigExecControl "D" (
+        prepend apiSchemas = ["RigExecControlAPI"]
+    )
+    {
+        matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.5, 9, 0, 1) )
+    }
+    def RigExecFkChain "Frames"
+    {
+        rel rigExec:controls = [</Rig/A>, </Rig/B>, </Rig/C>, </Rig/D>]
+    }
+    def RigExecJoint "Base"
+    {
+    }
+    def RigExecJoint "Tip"
+    {
+        matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.5, 9, 0, 1) )
+    }
+    def RigExecRibbon "Ride"
+    {
+        rel rigExec:driverCurve = </Geom/Guides>
+        rel rigExec:startFrame = </Rig/Base>
+        rel rigExec:endFrame = </Rig/Tip>
+        uniform token rigExec:frameTransport = "rotationMinimizing"
+        uniform token rigExec:parameterization = "arcLength"
+        int rigExec:sampleCount = 2
+        rel rigExec:joints = [</Rig/Follower>, </Rig/Follower/End>]
+    }
+    def RigExecJoint "Follower"
+    {
+        def RigExecJoint "End"
+        {
+            matrix4d rest:space = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.5, 9, 0, 1) )
+        }
+    }
+    def Scope "Channels"
+    {
+        float length = 0
+    }
+    def RigExecPoseInterpolator "Measure"
+    {
+        rel rigExec:driver = </Rig/Follower> (
+            rigExecReadPhase = "final"
+        )
+        bool rigExec:enableRotation = 0
+        bool rigExec:enableTranslation = 1
+        uniform token rigExec:kernel = "linear"
+        bool rigExec:normalize = 0
+        def RigExecPose "rest"
+        {
+            float outputs:weight
+            float rigExec:translationRadius = 10
+        }
+    }
+    def Scope "Movers"
+    {
+        def RigExecPositionConstraint "Hold" (
+            prepend apiSchemas = ["RigExecMoverAPI"]
+        )
+        {
+            rel rigExec:moves = </Rig/A>
+            rel rigExec:sources = </Rig/Driver>
+        }
+        def RigExecCurveMover "Emit" (
+            prepend apiSchemas = ["RigExecMoverAPI"]
+        )
+        {
+            rel rigExec:driverFrames = </Rig/Frames>
+            uniform token rigExec:mode = "emitGuidePoints"
+            rel rigExec:moves = </Geom/Guides.points>
+        }
+        def RigExecFloatMathMover "Length" (
+            prepend apiSchemas = ["RigExecMoverAPI"]
+        )
+        {
+            float inputs:value (
+                rigExecReadPhase = "final"
+            )
+            float inputs:value.connect = </Rig/Measure/rest.outputs:weight>
+            rel rigExec:moves = </Rig/Channels.length>
+            uniform token rigExec:operation = "blend"
+        }
+    }
+}
+def Scope "Geom"
+{
+    def BasisCurves "Guides"
+    {
+        uniform token basis = "bspline"
+        int[] curveVertexCounts = [4]
+        point3f[] points = [(0, 0, 0), (0, 3, 0), (0.2, 6, 0), (0.5, 9, 0)]
+        uniform token type = "cubic"
+        float[] widths = [0.2, 0.2, 0.2, 0.2] (
+            interpolation = "vertex"
+        )
+    }
+}
+)usda"));
+    std::vector<uint8_t> bytes;
+    const bool baked = _BakeAtOne(stage, &bytes);
+    CHECK(baked);
+    if (!baked) {
+        return;
+    }
+    const std::unique_ptr<fb::RigExecWireFile> file = RigExecTestUnpack(bytes);
+    CHECK(file && file->providerProgram && file->propertyChains.size() == 1);
+    if (!file) {
+        return;
+    }
+    // The curve mover's node does read a solver's frames, as a step of
+    // its own or as its chain's head.
+    bool reads = false;
+    for (const auto &step : file->steps) {
+        for (const fb::SlotRange &range : step.reads) {
+            reads = reads || ((step.kind == fb::StepKind::OpNode ||
+                               step.kind == fb::StepKind::OpChainHead) &&
+                              range.domain() == fb::SlotDomain::Aggregate);
+        }
+    }
+    CHECK(reads);
+}
+
 // Two transform constraints whose envelopes no mover binds: a StaticWeight
 // at 0.5 and a DynamicWeight whose driver connects to an animated double.
 // Both become envelope-only entries read the Resolved way, and the oracle's
@@ -4321,6 +4485,7 @@ main(int argc, char **argv)
     TestExtendedDeformerSettingsBake();
     TestAffineFrameRecords();
     TestAChannelMeasuredBehindAConstraintBakes();
+    TestAChannelMeasuredBehindASolversFramesBakes();
     TestEnumeratedReadThroughPropertyResult();
     TestStaticReportRevisionReads();
     TestStaticReportAnsweredBlendSamples();

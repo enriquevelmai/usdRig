@@ -116,6 +116,19 @@ in usdRig history.
 Versions 6 and 11–16 never appeared on `main`. Files written before version 80
 are outside every current reader: bake them again.
 
+### Results that changed without a version
+
+A fix that changes what a rig evaluates to, in records the format already
+had, does not move the version. The result then follows the library that
+plays the file, not the day it was baked: baking again changes nothing, the
+same file gives the old result in a build before the fix and the new one
+after it, and a point cache made with an older build differs from what the
+rig gives now.
+
+| Date | Commit | What changed | Which rigs |
+|---|---|---|---|
+| 2026-12-17 | `8884ebc8` | a wire curve mover with `rigExec:driverDeltaFrame = "posed"` measures each driver where its space has carried the curve, so a turned or scaled driver keeps its place when the space moves; base drivers are always measured as a local offset, and with `rigExec:space` a posed offset is not carried again ([Curve Mover](nodes/curve_mover.md)) | those with a `wire` curve mover whose drivers have `rigExec:driverTransformSpaces` and the `posed` delta frame |
+
 ## Mover plugin API history (retired)
 
 The mover plugin API was removed after API 8: plugin movers now ship as op
